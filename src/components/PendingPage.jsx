@@ -378,7 +378,12 @@ function CreditTab({ credit, balances, vendorName, onOpen }) {
 
 // ------------------------------------------------------------------- 화면
 
-export default function PendingPage({ tx, vendors, onOpenTx, initialTab = "pending" }) {
+/**
+ * compact — SO+ 발주 변환 옆에 띄우는 칸(11/29 세원: "so+ 발주 변환에서 미송·매입금 많이 보는데 왔다갔다 불편해")에서 제목·아래 안내를 뺀다.
+ * vendorIds — 이 거래처들 장끼만 본다(이번 발주 매장만). null 이면 전부.
+ */
+export default function PendingPage({ tx: allTx, vendors, onOpenTx, initialTab = "pending", compact = false, vendorIds = null }) {
+  const tx = useMemo(() => (vendorIds ? allTx.filter((t) => vendorIds.has(t.vendorId)) : allTx), [allTx, vendorIds]);
   const [tab, setTab] = useState(initialTab);
   // 매입 장부 위 불량 카드에서 넘어오면 불량 탭으로 연다
   useEffect(() => {
@@ -399,17 +404,19 @@ export default function PendingPage({ tx, vendors, onOpenTx, initialTab = "pendi
 
   const open = (txId) => {
     const t = tx.find((x) => x.id === txId);
-    if (t) onOpenTx(t);
+    if (t && onOpenTx) onOpenTx(t);
   };
 
   return (
     <div>
-      <div className="mb-4">
-        <h2 className="text-xl font-bold text-stone-900">미송 · 매입금</h2>
-        <p className="mt-0.5 text-sm text-stone-500">
-          돈은 지나갔는데 아직 안 끝난 것들. 여기서 안 보면 같은 값을 두 번 내게 돼요.
-        </p>
-      </div>
+      {!compact && (
+        <div className="mb-4">
+          <h2 className="text-xl font-bold text-stone-900">미송 · 매입금</h2>
+          <p className="mt-0.5 text-sm text-stone-500">
+            돈은 지나갔는데 아직 안 끝난 것들. 여기서 안 보면 같은 값을 두 번 내게 돼요.
+          </p>
+        </div>
+      )}
 
       <div className="mb-4 flex gap-1 rounded-xl bg-stone-100 p-1">
         {TABS.map(([key, label, Icon]) => (
@@ -427,6 +434,7 @@ export default function PendingPage({ tx, vendors, onOpenTx, initialTab = "pendi
         <CreditTab credit={credit} balances={balances} vendorName={vendorName} onOpen={open} />
       )}
 
+      {!compact && (
       <p className="mt-5 flex items-start gap-1.5 rounded-lg bg-stone-50 px-3 py-2.5 text-xs leading-relaxed text-stone-500">
         <Info size={13} className="mt-0.5 shrink-0" />
         <span>
@@ -436,6 +444,7 @@ export default function PendingPage({ tx, vendors, onOpenTx, initialTab = "pendi
           <b className="font-semibold">당일합계에 안 들어갑니다</b> — 이미 낸 돈이니까요. 불량 표시 줄은 매입이라 그대로 들어가요.
         </span>
       </p>
+      )}
     </div>
   );
 }

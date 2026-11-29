@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileSpreadsheet, Copy, Check, X, Loader2, RotateCcw, Info, Save, Undo2, Trash2 } from "lucide-react";
+import { FileSpreadsheet, Copy, Check, X, Loader2, RotateCcw, Info, Save, Undo2, Trash2, Wallet } from "lucide-react";
 import { won } from "../lib/sales";
 import { loadKey, changeKey, upsert, remove, FIELD } from "../lib/shoot";
 import { newId } from "../lib/id";
@@ -8,10 +8,12 @@ import SoSaved from "./SoSaved";
 import { dayKey } from "../lib/journal";
 import { fileToCsv, fileFromDrop } from "../lib/tabular";
 import { parseOrder, findPrice, memoryKey, soLines, splitName, sameVendor, SO_TYPES, misongFor, misongOpt, orderKey, orderStamp, stampLabel, diffOrder, splitOpt, joinOpt, colorKey, vendorColors, colorMatch, optSize, sizeKey, vendorSizes, isFreeSize, misongOnlyRow, MISONG_OLD_DAYS } from "../lib/soOrder";
-import { flowBoard } from "../lib/pending";
+import { flowBoard, creditBoard, balanceRuns } from "../lib/pending";
+import { todayISO } from "../lib/calc";
 import { displayName } from "../lib/stock";
 import { RESTOCK_CONF, DEFAULT_RESTOCK, restockFor, missingRestock, saleKey } from "../lib/restock";
 import SoRestock from "./SoRestock";
+import SoPendingSide from "./SoPendingSide";
 
 /**
  * 돈 › 매입 › SO+ 발주 변환 (lib/soOrder.js 머리말).
@@ -23,6 +25,7 @@ const DRAFT = "poclo_so_draft";
 const MEMORY = "so_prices";
 const INDEX = "so_orders"; // 저장한 발주 목록(요약) — 한 발주 전체는 'so_order_<id>'
 const VIEW = "poclo_so_view";
+const SIDE = "poclo_so_side";
 const readDraft = () => {
   try {
     const d = JSON.parse(localStorage.getItem(DRAFT) || "null");
@@ -124,8 +127,16 @@ const nameKey = (r) => storeKey(r) + "|" + squashKey(String(r.name || "").replac
 // 색상 칸 폭 = 글자 폭(한글 1em · 그 밖 0.6em) — 칸이 글자보다 넓으면 '[ 아이보리 ]' 처럼 빈칸이 생긴다
 const optWidth = (s) => Math.max(2, [...String(s || "")].reduce((w, c) => w + (/[가-힣ㄱ-ㅎ]/.test(c) ? 1 : 0.6), 0));
 
-export default function SoOrderPage({ tx, vendors, pricing, online }) {
+export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) {
   const [draft, setDraft] = useState(readDraft);
+  // 옆 '미송 · 매입금' 칸 (11/29 세원) — 열어 둔 채로 두면 다음에도 열려 있다(기기마다)
+  const [side, setSide] = useState(() => {
+    try {
+      return { open: localStorage.getItem(SIDE) === "1", tab: "pending", n: 0 };
+    } catch {
+      return { open: false, tab: "pending", n: 0 };
+    }
+  });
   const [memory, setMemory] = useState({});
   const [stores, setStores] = useState({}); // 제조사 → 지난번 적은 매장명
   const [colors, setColors] = useState({}); // '제조사|도매 상품|원래 색' → 거래처가 부르는 색 (10/13)
@@ -685,6 +696,67 @@ export default function SoOrderPage({ tx, vendors, pricing, online }) {
     }
   };
 
+  // ---- 미송 · 매입금 (11/29 세원: "so+ 발주 변환 칸에서 미송, 매입금 많이 보는데 계속 왔다갔다 봐야 돼서 불편해")
+  // 매장 칸에 그 거래처 매입금·잔액을 바로 적고, 머리 단추로 돈 › 미송·매입금 화면을 오른쪽에 띄운다(SoPendingSide).
+  const credits = useMemo(
+    () => new Map(creditBoard(tx || [], (id) => vname[id] || "", todayISO()).open.map((v) => [v.vendorId, v])),
+    [tx, vname],
+  );
+  const balances = useMemo(() => {
+    const m = new Map();
+    for (const [id, runs] of balanceRuns(tx || [])) {
+      const v = runs.at(-1)?.after || 0;
+      if (v) m.set(id, v);
+    }
+    return m;
+  }, [tx]);
+  // 발주 줄 → 매입 장부 거래처 id. SO+ 매장명으로 먼저 찾고, 없으면 제조사 이름으로(제조사는 우리 머리말일 때가 있어서)
+  const idsOf = useCallback(
+    (r) => {
+      if (r.vendorId) return [r.vendorId];
+      const vs = vendors || [];
+      let hit = r.store ? vs.filter((v) => sameVendor(v.name, r.store)) : [];
+      if (!hit.length && r.vendor) hit = vs.filter((v) => sameVendor(v.name, r.vendor));
+      return hit.map((v) => v.id);
+    },
+    [vendors],
+  );
+  // 이번 발주 매장 = 발주 줄 + 미송만 받을 줄의 거래처(삼촌이 들르는 곳). 발주를 안 넣었으면 비움(옆 칸은 전체)
+  const orderIds = useMemo(() => {
+    const ids = new Set();
+    if (draft) for (const r of rows) for (const id of idsOf(r)) ids.add(id);
+    return ids;
+  }, [draft, rows, idsOf]);
+  const moneyOf = (group) => {
+    const ids = [...new Set(group.flatMap(idsOf))];
+    const many = ids.length > 1;
+    const out = [];
+    for (const id of ids) {
+      const c = credits.get(id);
+      const b = balances.get(id);
+      const who = many ? `${vname[id] || ""} ` : "";
+      if (c) out.push({ id: "c" + id, kind: "credit", who, c });
+      if (b) out.push({ id: "b" + id, kind: "bal", who, b });
+    }
+    return out;
+  };
+  const openSide = (tab) => {
+    setSide((v) => ({ open: true, tab: tab || v.tab, n: v.n + 1 }));
+    try {
+      localStorage.setItem(SIDE, "1");
+    } catch {
+      /* 기억 못 해도 된다 */
+    }
+  };
+  const closeSide = useCallback(() => {
+    setSide((v) => ({ ...v, open: false }));
+    try {
+      localStorage.setItem(SIDE, "0");
+    } catch {
+      /* 기억 못 해도 된다 */
+    }
+  }, []);
+
   return (
     <div
       onDragOver={(e) => {
@@ -704,15 +776,28 @@ export default function SoOrderPage({ tx, vendors, pricing, online }) {
           <h2 className="text-xl font-bold text-stone-900">SO+ 발주 변환</h2>
           <p className="mt-0.5 text-sm text-stone-500">이지어드민 발주 엑셀을 넣으면 한 장 단가까지 채워서 SO+ '엑셀 붙여넣기' 칸 모양으로 복사해요. 수량 × 단가는 SO+ 가 곱해요.</p>
         </div>
-        {draft && view === "make" && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => (isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 새로 넣을까요?")) && setDraft(null)}
-            className="flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-1.5 text-sm text-stone-600 hover:border-rose-300 hover:text-rose-800"
+            onClick={() => (side.open ? closeSide() : openSide())}
+            title="돈 › 미송·매입금 화면을 오른쪽에 띄워요 — 화면을 옮기지 않고 같이 봐요"
+            className={
+              "flex items-center gap-1 rounded-lg border px-3 py-1.5 text-sm font-semibold " +
+              (side.open ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-stone-200 bg-white text-stone-700 hover:border-emerald-300 hover:text-emerald-800")
+            }
           >
-            <RotateCcw size={14} /> 새 발주 넣기
+            <Wallet size={14} /> 미송 · 매입금 {side.open ? "닫기" : "보기"}
           </button>
-        )}
+          {draft && view === "make" && (
+            <button
+              type="button"
+              onClick={() => (isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 새로 넣을까요?")) && setDraft(null)}
+              className="flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-1.5 text-sm text-stone-600 hover:border-rose-300 hover:text-rose-800"
+            >
+              <RotateCcw size={14} /> 새 발주 넣기
+            </button>
+          )}
+        </div>
       </div>
 
       {msg && (
@@ -921,6 +1006,39 @@ export default function SoOrderPage({ tx, vendors, pricing, online }) {
                             </div>
                           )}
                         </div>
+                        {moneyOf(group).map((m) => {
+                          if (m.kind === "credit") {
+                            const { balance, expiry, daysLeft, expired } = m.c;
+                            const tone = expired
+                              ? "bg-rose-50 text-rose-800 ring-rose-200"
+                              : daysLeft != null && daysLeft <= 7
+                                ? "bg-amber-50 text-amber-900 ring-amber-200"
+                                : "bg-emerald-50 text-emerald-800 ring-emerald-200";
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => openSide("credit")}
+                                title={`매입금(차감권) ${won(balance)}원 남음${expiry ? ` · ${expiry}까지` : ""} — 누르면 원장`}
+                                className={"mt-1 block max-w-[8.5rem] rounded-md px-1.5 py-0.5 text-left text-[11px] leading-tight font-semibold ring-1 ring-inset " + tone}
+                              >
+                                {m.who}매입금 {won(balance)}원
+                                {expiry && <span className="font-normal"> · {expired ? "기한 지남" : `D-${daysLeft}`}</span>}
+                              </button>
+                            );
+                          }
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => openSide("credit")}
+                              title={m.b > 0 ? "장끼 당잔 — 덜 낸 돈(다음에 더 내요)" : "장끼 당잔 — 더 낸 돈(다음에 깎아요)"}
+                              className={"mt-1 block max-w-[8.5rem] text-left text-[11px] leading-tight hover:underline " + (m.b > 0 ? "text-amber-700" : "text-emerald-700")}
+                            >
+                              {m.who}잔액 {won(Math.abs(m.b))}원 {m.b > 0 ? "덜 냄" : "더 냄"}
+                            </button>
+                          );
+                        })}
                       </td>
                   ) : null;
                   if (r.misOnly) {
@@ -1364,6 +1482,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online }) {
           </button>
         </p>
       )}
+      {side.open && <SoPendingSide tx={tx} vendors={vendors} onOpenTx={onOpenTx} ids={orderIds} tab={side.tab} tabKey={side.n} onClose={closeSide} />}
     </div>
   );
 }

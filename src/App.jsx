@@ -588,7 +588,7 @@ pg === "home" ? (
               ) : pg === "parttime" ? (
                 <PartTimePage online={L.mode === "remote" && !!L.session} onPage={go} />
               ) : pg === "soOrder" ? (
-                <SoOrderPage tx={tx} vendors={vendors} pricing={S.pricing} online={L.mode === "remote" && !!L.session} />
+                <SoOrderPage tx={tx} vendors={vendors} pricing={S.pricing} online={L.mode === "remote" && !!L.session} onOpenTx={editTx} />
               ) : pg === "orderCalc" ? (
                 <OrderCalcPage tx={tx} vendors={vendors} pricing={S.pricing} stats={S.productStats} online={L.mode === "remote" && !!L.session} />
               ) : pg === "orders" ? (
