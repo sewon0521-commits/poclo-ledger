@@ -49,6 +49,16 @@ const STUDIO_TEXT = `
 - 그래서 장면(shot)은 이 스튜디오에서 바로 찍을 수 있게 — 흰 벽 앞 전신·상반신, 우드 바닥이 보이게 걸어오는 컷, 폰 거치 셀카, 손에 든 셀카 등. 옷 색이 흰 벽·밝은 우드와 붙어 보이면 각도·거리로 대비를 살리라고 한 줄.
 - 야외·카페 등 다른 장소가 꼭 필요한 기획이면 그렇게 적고 왜 필요한지 한 줄. 메모(세원 지시)에 장소·촬영 방식이 있으면 메모를 따른다.`;
 
+/**
+ * 영상의 목적 (세원 12/1: "릴스를 만드는 이유는 '소재' 때문이야 … 지금 우리가 진짜 나오고 잇는 매출처는 광고 …
+ * 리소스를 생각해서 소재를 릴스로 올릴거야. 즉 소재가 릴스보다 주다.")
+ * 기획(angles·product·adapt·revise)마다 같이 준다. 메타 광고는 위 약 14%·아래 약 35%에 문구·버튼이 겹친다.
+ */
+const PURPOSE_TEXT = `
+--- 이 영상의 목적 ---
+- 이 영상의 목적은 **메타 광고 소재**다. 인스타 릴스 업로드는 그 소재를 다시 쓰는 것이다.
+- 자막·핵심 글자는 **화면 위에서 15~65% 안**에 둔다(메타 광고는 위 약 14%·아래 약 35%에 문구·버튼이 겹친다).`;
+
 /** 요즘 트렌드 메모 (세원 10/2) — 앱의 '요즘 트렌드' 칸에 적은 것. 기획할 때마다 같이 준다 */
 const trendText = (body) =>
   body.trends ? `\n--- 요즘 트렌드·우리 방향 (세원·쇼만마 단톡에서 모은 메모 — 이 상품·구조에 맞는 것만 살리고, 억지로 다 넣지 말 것. 메모(세원 지시)와 부딪히면 메모가 먼저) ---\n${String(body.trends).slice(0, 2500)}` : "";
@@ -977,6 +987,7 @@ export default async function handler(req, res) {
         `해시태그: ${(plan.hashtags || []).join(" ")}`,
         trendText(body),
         STUDIO_TEXT,
+        PURPOSE_TEXT,
         history.length ? `\n--- 앞서 나눈 대화 ---\n${history.map((h) => `${h.role === "me" ? "세원" : "AI"}: ${h.text}`).join("\n")}` : "",
         `\n--- 이번 요청 ---\n${ask1}`,
       ].join("\n");
@@ -1012,6 +1023,7 @@ export default async function handler(req, res) {
         noProductText(body),
         body.memo ? `\n--- 메모 (세원 지시) ---\n${String(body.memo).slice(0, 1500)}` : "",
         trendText(body),
+        PURPOSE_TEXT,
       ].join("\n");
       const r = await ask(client, [{ type: "text", text }], AnglesSchema, "low");
       return res.status(200).json(parsedOf(r, "방향 고르기"));
@@ -1058,6 +1070,7 @@ export default async function handler(req, res) {
         angleText(body),
         trendText(body),
         STUDIO_TEXT,
+        PURPOSE_TEXT,
         redoText(body),
       ].join("\n");
       const imgs = photos.urls;
@@ -1114,6 +1127,7 @@ export default async function handler(req, res) {
         angleText(body),
         trendText(body),
         STUDIO_TEXT,
+        PURPOSE_TEXT,
         redoText(body),
       ].join("\n");
 
