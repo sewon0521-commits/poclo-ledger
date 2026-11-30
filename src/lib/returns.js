@@ -242,7 +242,59 @@ export function payWay(x, method = "") {
   return { mode: "deduct", label: `환불금에서 ${won(x.fee.amount)} 차감`, text: `${name} 결제 — 환불할 때 배송비를 빼고 환불해요(문자 필요 없음)${after > 0 ? ` · 환불 약 ${won(after)}` : ""}`, after };
 }
 
-/** 줄 + 표시 → 화면용. ctx = {npRows, jobs:{[rid]: 마지막 접수}, methods:{[주문번호]: 결제수단 글}} */
+/**
+ * 카페24 자사몰 반품 ERP 버튼 (11/30 세원, 방향성 창 전달 · 사무실 PC poclo-cafe24/c24_return.py 머리말)
+ *  ① 반품접수 — 카페24 '반품신청'(R00) 줄: 반품 처리 → 반품접수 → 구분(보통 고객변심 · 불량이면 상품불량) → 확인. 네이버페이·톡체크아웃 주문은 안 함.
+ *     오배송·불량 사유는 미리 고르지 않는다(세원이 사진·상품 확인 뒤 고름).
+ *  ② 반품 처리 — 넥스트팩 '양품' 뒤: 총 배송비 상세보기 → 환불액에서 차감 4,000(주문 때 배송비 냄) / 7,000(무료배송) → 확인.
+ *     불량·오배송 · 넥스트팩 불량·보류 · 도서산간 · 무료배송인데 남는 상품이 7만↑(무료배송 그대로일 수 있음)은 버튼 대신 '확인 필요'.
+ *     ⛔ 결제 취소(돈 돌려주기)는 안 한다 — 카페24 주문상세 카드취소 버튼은 세원이.
+ */
+export const C24_CS = [
+  ["A", "고객변심"],
+  ["K", "상품불량"],
+];
+export function c24Of(x) {
+  if (x.kind !== "R" || x.mno || x.channel !== "카페24") return null;
+  const out = {};
+  if (x.s === "R00") {
+    const cs = x.cls === "change" ? "A" : "";
+    const check = x.cls === "wrong" ? "손님이 오배송이라고 했어요 — 받은 상품 확인 뒤 구분을 골라요" : x.cls === "defect" ? "불량 사유 — 사진 확인 뒤 구분을 골라요" : x.flag || "";
+    out.accept = { cs, check };
+  }
+  if (x.cc && /^R(1\d|2\d)$/.test(x.s || "")) {
+    const g = x.np?.grade || "";
+    const keep = Number(x.keep) || 0;
+    let deduct = null;
+    let why = "";
+    let check = "";
+    if (x.cls !== "change") check = `${CLS[x.cls] || x.cls} 사유 — 차감 없이(포클로 부담) 세원이 카페24에서`;
+    else if (g === "bad" || g === "hold") check = `넥스트팩 ${x.np?.stat || "불량·보류"} — 세원 확인 필요`;
+    else if (x.remote) check = "도서·산간 주문 — 배송비가 달라서 세원 확인 필요";
+    else if (x.shipPaid > 0) {
+      deduct = 4000;
+      why = `주문 때 배송비 ${won(x.shipPaid)}를 냈어요 → 반품 배송비 4,000원`;
+    } else if (keep >= FREE_SHIP) check = `무료배송 주문인데 남는 상품이 ${won(keep)} — 무료배송이 그대로라 4,000원일 수도 있어요(세원 확인)`;
+    else {
+      deduct = 7000;
+      why = keep > 0 ? `무료배송 주문 · 부분 반품(남는 상품 ${won(keep)}) → 왕복 7,000원` : "무료배송 주문 반품 → 왕복 7,000원";
+    }
+    out.process = { ready: g === "good", stat: x.np?.stat || "", deduct, why, check };
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** 반품 줄마다 카페24 버튼 일감(c24_return) — {accept, process} 각각 마지막 것 */
+export function c24JobsByReturn(v) {
+  const out = {};
+  for (const j of v?.items || []) {
+    if (!j.rid || !j.kind) continue;
+    const o = (out[j.rid] ||= {});
+    if (!o[j.kind] || String(j.at) > String(o[j.kind].at)) o[j.kind] = j;
+  }
+  return out;
+}
+
+/** 줄 + 표시 → 화면용. ctx = {npRows, jobs:{[rid]: 마지막 접수}, methods:{[주문번호]: 결제수단 글}, c24Jobs} */
 export function decorate(r, mark = {}, today, ctx = {}) {
   const np = npMatch(r, ctx.npRows || []);
   const job = (ctx.jobs || {})[r.id] || null;
@@ -265,10 +317,13 @@ export function decorate(r, mark = {}, today, ctx = {}) {
     stale: (limit != null && waited > limit) || np?.state === "redo" || job?.status === "error",
     channel: placeOf(r.place),
     fee: feeOf(r, cls),
+    shipPaid: Number(r.fee) || 0, // 주문 때 낸 배송비(카페24) — fee 는 위에서 반품 배송비 판단으로 덮인다
     w7: r.kind === "C" ? null : within7(r),
     needNp: (r.kind === "R" || r.kind === "E") && st.stage === "req",
   };
   base.pay = payWay(base, (ctx.methods || {})[r.order] || "");
+  base.c24 = c24Of(base);
+  base.c24Job = (ctx.c24Jobs || {})[r.id] || {};
   return base;
 }
 

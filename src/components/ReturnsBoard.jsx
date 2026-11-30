@@ -4,7 +4,7 @@ import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
-import { returnRows, returnSummary, exchStock, draftOf, draftBlank, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
+import { c24JobsByReturn, C24_CS, returnRows, returnSummary, exchStock, draftOf, draftBlank, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -13,8 +13,8 @@ import { Sheet, SheetHead } from "./ShootBits";
  * 세원 버튼은 ERP 기록만(넥스트팩 회수 접수함 · 입고됨 · 메모 · 사유 고침). 환불·손님에게 보내기·넥스트팩 입력은 안 한다.
  */
 
-const KEYS = ["returns_live", "returns_stats", "returns_marks", "stock", "cs_templates", "np_returns", "np_pickup", "orders_track"];
-const FALLBACK = { returns_marks: { marks: {} }, stock: null, cs_templates: null, returns_live: null, returns_stats: null, np_returns: null, np_pickup: { items: [] }, orders_track: null };
+const KEYS = ["returns_live", "returns_stats", "returns_marks", "stock", "cs_templates", "np_returns", "np_pickup", "orders_track", "c24_return"];
+const FALLBACK = { returns_marks: { marks: {} }, stock: null, cs_templates: null, returns_live: null, returns_stats: null, np_returns: null, np_pickup: { items: [] }, orders_track: null, c24_return: { items: [] } };
 function useReturnsData(online) {
   const [d, setD] = useState({});
   useEffect(() => {
@@ -85,7 +85,7 @@ export default function ReturnsBoard({ online }) {
   const live = D.returns_live;
   const marks = useMemo(() => D.returns_marks?.marks || {}, [D.returns_marks]);
   const methods = useMemo(() => Object.fromEntries((D.orders_track?.rows || []).map((o) => [o.id, o.method || ""])), [D.orders_track]);
-  const ctx = useMemo(() => ({ npRows: D.np_returns?.rows || [], jobs: jobsByReturn(D.np_pickup), methods }), [D.np_returns, D.np_pickup, methods]);
+  const ctx = useMemo(() => ({ npRows: D.np_returns?.rows || [], jobs: jobsByReturn(D.np_pickup), methods, c24Jobs: c24JobsByReturn(D.c24_return) }), [D.np_returns, D.np_pickup, methods, D.c24_return]);
   const list = useMemo(() => (live ? returnRows(live, marks, today, ctx) : []), [live, marks, today, ctx]);
   const [pickOf, setPickOf] = useState(null);
   const npLive = D.np_pickup?.mode === "live";
@@ -97,6 +97,34 @@ export default function ReturnsBoard({ online }) {
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "np_pickup", at: item.at }] }), { items: [] });
     D.reload("np_pickup");
     setMsg(npLive && form.kind === "return" ? "넥스트팩 수거 접수를 사무실 PC에 맡겼어요 — 다른 화면으로 가도 돼요. 1~2분 뒤 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(세원 확인 뒤 켜요).");
+  };
+  // 11/30 세원 — 카페24 자사몰 반품접수 · 반품 처리(차감)를 ERP 버튼으로(lib/returns c24Of 머리말 · 사무실 PC c24_return.py)
+  const [acceptOf, setAcceptOf] = useState(null);
+  const c24Live2 = !!D.c24_return?.live2;
+  const queueC24 = async (x, kind, extra) => {
+    const id = newId("c24");
+    const item = { id, rid: x.id, order: x.order, claim: x.cc || "", kind, name: x.name, items: x.items.map((it) => ({ n: it.n, o: it.o, q: it.q })), at: new Date().toISOString(), status: "queued", ...extra };
+    await changeKey("c24_return", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []).slice(-80), item] }), { items: [] });
+    await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "c24_return", at: item.at }] }), { items: [] });
+    D.reload("c24_return");
+    setMsg(
+      kind === "accept"
+        ? "카페24 반품접수를 사무실 PC에 맡겼어요 — 다른 화면으로 가도 돼요. 1분쯤 뒤 결과가 떠요."
+        : c24Live2
+          ? "카페24 반품 처리를 맡겼어요 — 1분쯤 뒤 결과가 떠요. 결제 취소(환불)는 세원이 카페24에서."
+          : "반품 처리 미리보기를 맡겼어요 — 사무실 PC가 차감 금액만 넣어 보고 확인은 안 눌러요.",
+    );
+  };
+  const processC24 = (x) => {
+    const p = x.c24?.process;
+    if (!p?.deduct) return;
+    if (c24Live2 && !window.confirm(`환불액에서 ${won(p.deduct)} 차감하고 카페24 '반품 처리' 확인까지 누를까요?\n(${x.name || "손님"} · ${x.order})\n\n결제 취소(돈 돌려주기)는 안 해요 — 세원이 카페24 주문상세에서.`)) return;
+    queueC24(x, "process", { deduct: p.deduct });
+  };
+  const liveC24 = async () => {
+    if (!window.confirm("미리보기가 맞았어요? 다음부터 [카페24 반품 처리]를 누르면 사무실 PC가 카페24 확인까지 눌러요(결제 취소는 여전히 세원이).")) return;
+    await changeKey("c24_return", online, (v) => ({ ...(v || {}), live2: true }), { items: [] });
+    D.reload("c24_return");
   };
   const npRefresh = async () => {
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id: newId("q"), kind: "np_recent", at: new Date().toISOString() }] }), { items: [] });
@@ -188,12 +216,13 @@ export default function ReturnsBoard({ online }) {
           ) : (
             <ul className="space-y-2.5 px-3 pb-4 sm:px-4">
               {shown.map((x) => (
-                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} onPickup={() => setPickOf(x)} />
+                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} onPickup={() => setPickOf(x)} c24={{ live2: c24Live2, onAccept: () => setAcceptOf(x), onProcess: () => processC24(x), onLive: liveC24 }} />
               ))}
             </ul>
           )}
         </>
       )}
+      {acceptOf && <AcceptSheet x={acceptOf} onClose={() => setAcceptOf(null)} onGo={(cs) => queueC24(acceptOf, "accept", { cs }).then(() => setAcceptOf(null))} />}
       {pickOf && <PickupSheet x={pickOf} live={npLive} onClose={() => setPickOf(null)} onGo={(f) => queuePickup(pickOf, f).then(() => setPickOf(null))} />}
     </section>
   );
@@ -248,7 +277,7 @@ const NEXT = {
   check: "넥스트팩 검수 뒤 환불·교환은 세원이 카페24·네이버에서",
   done: "끝났어요",
 };
-function Row({ x, open, onToggle, mark, stock, tpl, onPickup }) {
+function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24 }) {
   const waitText = x.stage === "done" ? `${md(x.since)} 끝` : `${md(x.since)}부터 평일 ${x.waited}일째`;
   const staleWhy = x.stale ? (x.np?.state === "redo" ? "넥스트팩 다시 신청 필요" : x.job?.status === "error" ? "넥스트팩 접수 실패" : STALE[x.stage] != null ? `오래 멈춤 — 기준 ${STALE[x.stage]}일` : "오래 멈춤") : "";
   return (
@@ -289,6 +318,7 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup }) {
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <Actions x={x} mark={mark} onPickup={onPickup} />
           </div>
+          {x.c24 && c24 && <C24Box x={x} {...c24} />}
           <button type="button" onClick={onToggle} className="flex items-center gap-0.5 self-start rounded-lg px-1.5 py-1 text-xs font-semibold text-stone-500 hover:bg-stone-100 hover:text-stone-800 sm:self-end">
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} 판단 보기
           </button>
@@ -389,6 +419,140 @@ function Actions({ x, mark, onPickup }) {
       </>
     );
   return null;
+}
+
+const C24_JOB = {
+  queued: ["사무실 PC 대기", "bg-sky-100 text-sky-900"],
+  running: ["카페24 처리 중…", "bg-sky-100 text-sky-900"],
+  preview: ["미리보기 끝 · 확인 안 누름", "bg-stone-100 text-stone-700"],
+  done: ["카페24 처리됨", "bg-emerald-100 text-emerald-800"],
+  error: ["카페24 처리 실패", "bg-rose-100 text-rose-800"],
+};
+const c24Busy = (j) => j && ["queued", "running"].includes(j.status);
+const csName = (k) => (C24_CS.find(([c]) => c === k) || [])[1] || k;
+function C24Chip({ j, what }) {
+  if (!j) return null;
+  const [label, tone] = C24_JOB[j.status] || [j.status, "bg-stone-100 text-stone-600"];
+  return (
+    <span title={j.error || j.note || ""} className={"rounded-full px-2 py-0.5 text-[11px] font-semibold " + tone}>
+      {what} · {label}
+    </span>
+  );
+}
+/** 11/30 카페24 자사몰 — ① 반품접수 단추 · ② 넥스트팩 양품 뒤 반품 처리(차감 금액 크게). 계산은 lib/returns c24Of */
+function C24Box({ x, live2, onAccept, onProcess, onLive }) {
+  const c = x.c24;
+  const ja = x.c24Job?.accept;
+  const jp = x.c24Job?.process;
+  const p = c.process;
+  return (
+    <div className="flex w-full flex-col items-stretch gap-1.5 sm:items-end">
+      {c.accept && (
+        <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+          {ja && <C24Chip j={ja} what="반품접수" />}
+          <button type="button" disabled={c24Busy(ja)} onClick={onAccept} className="rounded-lg bg-stone-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-900 disabled:opacity-50">
+            {c24Busy(ja) ? "반품접수 맡김" : "카페24 반품접수"}
+          </button>
+        </div>
+      )}
+      {!c.accept && ja?.status === "done" && <span className="text-[11px] text-emerald-700 sm:text-right">카페24 반품접수함 · {csName(ja.cs)}</span>}
+      {ja?.status === "error" && <span className="text-[11px] text-rose-700 sm:text-right">{ja.error}</span>}
+      {p && (p.ready || jp) && (
+        <div className={"w-full rounded-xl border px-3 py-2 text-left " + (p.check ? "border-rose-200 bg-rose-50" : "border-emerald-200 bg-emerald-50/70")}>
+          <p className="text-[11px] font-semibold text-stone-500">넥스트팩 {p.stat || "양품"} · 카페24 반품 처리</p>
+          {p.check ? (
+            <p className="mt-0.5 text-xs font-semibold text-rose-800">확인 필요 — {p.check}</p>
+          ) : (
+            <>
+              <p className="mt-0.5 text-sm text-stone-700">
+                환불액에서 <b className="text-lg text-stone-900 tabular-nums">{won(p.deduct)}</b> 차감
+              </p>
+              <p className="text-[11px] text-stone-500">{p.why}</p>
+              <button type="button" disabled={c24Busy(jp)} onClick={onProcess} className="mt-1.5 w-full rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
+                {c24Busy(jp) ? "맡김 — 처리 중" : live2 ? "카페24 반품 처리" : "반품 처리 미리보기"}
+              </button>
+              <p className="mt-1 text-[10px] text-stone-400">결제 취소(돈 돌려주기)는 세원이 카페24 주문상세에서</p>
+            </>
+          )}
+          {jp && (
+            <div className="mt-1.5 space-y-0.5">
+              <C24Chip j={jp} what="반품 처리" />
+              {jp.preview?.before != null && (
+                <p className="text-[11px] text-stone-600 tabular-nums">
+                  총 환불액 {won(jp.preview.before)} → {won(jp.preview.after)}
+                </p>
+              )}
+              {jp.note && <p className="text-[11px] font-semibold text-amber-800">{jp.note}</p>}
+              {jp.status === "error" && <p className="text-[11px] text-rose-700">{jp.error}</p>}
+              {!live2 && jp.status === "preview" && (
+                <button type="button" onClick={onLive} className="text-[11px] font-semibold text-emerald-800 underline">
+                  미리보기 맞아요 — 다음부터 확인까지 누르기
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** ① 카페24 반품접수 — 구분 고르기(보통 고객변심 · 불량이면 상품불량). 오배송·불량 사유는 미리 안 고름 */
+function AcceptSheet({ x, onClose, onGo }) {
+  const a = x.c24?.accept || {};
+  const [cs, setCs] = useState(a.cs || "");
+  const [busy, setBusy] = useState(false);
+  const { body, pick } = reasonParts(x.reason);
+  return (
+    <Sheet onClose={onClose}>
+      <SheetHead title={`카페24 반품접수 · ${x.name || "손님"}`} onClose={onClose} />
+      <div className="space-y-4 overflow-y-auto p-4 text-sm">
+        <p className="text-xs text-stone-500">
+          주문 <span className="font-mono">{x.order}</span> · 사무실 PC가 카페24 관리자에서 반품 처리 → 반품접수 → 구분 → 확인까지 눌러요. 환불은 안 해요.
+        </p>
+        <ul className="space-y-1">
+          {x.items.map((it, i) => (
+            <li key={i} className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-stone-900">{shortName(it.n)}</span>
+              {it.o && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{it.o}</span>}
+              <span className="text-xs text-stone-500">{it.q}장</span>
+            </li>
+          ))}
+        </ul>
+        <div className="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-700">
+          손님 사유: {body && body !== "." ? `“${body}”` : "적지 않음"}
+          {pick && <span className="ml-1 text-stone-500">· 고른 사유 {pick}</span>}
+        </div>
+        {a.check && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">{a.check}</p>}
+        <div>
+          <p className="mb-1 text-xs font-semibold text-stone-700">반품 접수 구분</p>
+          <div className="flex gap-1">
+            {C24_CS.map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setCs(k)} className={"rounded-full px-3 py-1 text-xs font-semibold " + (cs === k ? "bg-rose-700 text-white" : "bg-stone-100 text-stone-600")}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="flex justify-end gap-2 border-t border-stone-200 px-4 py-3">
+        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm text-stone-500">
+          닫기
+        </button>
+        <button
+          type="button"
+          disabled={busy || !cs}
+          onClick={async () => {
+            setBusy(true);
+            await onGo(cs);
+          }}
+          className="rounded-lg bg-rose-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+        >
+          {cs ? `${csName(cs)}로 반품접수 맡기기` : "구분을 골라 주세요"}
+        </button>
+      </div>
+    </Sheet>
+  );
 }
 
 /** 넥스트팩 수거 접수 — 넥스트팩 '반품 교환 신청' 칸 그대로(종류 · 상품 · 반품 사유 · 메모). 수거지·연락처·상자·수거일은 넥스트팩이 주문으로 채운다 */
