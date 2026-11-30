@@ -85,7 +85,7 @@ export default function App() {
 
   const S = useSales(L.session, tx);
 
-  // 11/11 사무실 PC 의 CS 알림(poclo-cafe24/pc_notify.py)을 누르면 …/#cs 로 열린다 → 바로 일 › CS 관리
+  // 11/11 사무실 PC 의 CS 알림(poclo-cafe24/pc_notify.py)을 누르면 …/#cs 로 열린다 → 바로 CS 관리(11/30부터 큰 갈래)
   const [page, setPage] = useState(() => (window.location.hash === "#cs" ? "cs" : "home"));
   useEffect(() => {
     const toCs = () => {
