@@ -40,7 +40,8 @@ export function useOps(online) {
  * [새로고침] (11/30 세원: "CS관리에서 네이버 톡톡 멈춘거 열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게")
  * 세원이 어사이드에서 직접 로그인 → 이 단추 → cs_queue 에 ops_retry 일감 → 사무실 PC(cs_worker.ops_retry)가 바로 다시 읽음(읽기만, 로그인은 안 함).
  *   됨 = ops_alerts 에 '풀림' 줄 → 빨간 줄이 사라짐 · 안 됨 = cs_worker.retry[kind] 에 '아직 로그인 안 됨' → 빨간 줄은 그대로, 그 말만 잠깐.
- * PC 코드가 아직 예전 것(cs_worker.caps 에 ops_retry 없음 — PocloReels 다시 켜기 전)이면 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림).
+ * PC 코드가 아직 예전 것(cs_worker.caps 에 ops_retry:<종류> 없음 — PocloReels 다시 켜기 전)이면 톡톡·네이버페이는 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림), 재고는 안내만.
+ * 11/30 오후: 네이버페이센터(고객문의 읽기 → 되면 발송기한도) · 이지어드민 재고(현 재고조회 읽기 → 되면 ERP 재고·오늘출발)도 같은 단추.
  */
 const WAIT_MS = 150000;
 const FLASH_MS = 8000;
@@ -99,7 +100,13 @@ function useRetry(online, data) {
       return;
     }
     const id = `ops_retry_${a.kind}_${Date.now().toString(36)}`;
-    const knows = (worker?.caps || []).includes("ops_retry");
+    const caps = worker?.caps || [];
+    const knows = caps.includes(`ops_retry:${a.kind}`) || (a.kind === "talk" && caps.includes("ops_retry"));
+    // 예전 PC 코드: 톡톡·네이버페이 문의는 '지금 모으기'가 같이 읽어서 그걸로 대신, 재고는 대신할 게 없어서 안내만
+    if (!knows && a.kind === "stock") {
+      setSt((v) => ({ ...v, [a.kind]: { busy: false, msg: "사무실 PC 프로그램(PocloReels)을 다시 켜야 이 단추가 돼요", at: Date.now() } }));
+      return;
+    }
     const job = knows ? { id, kind: "ops_retry", target: a.kind } : { id: "collect", kind: "collect" };
     setSt((v) => ({ ...v, [a.kind]: { id, name: a.name, busy: true, since: Date.now(), msg: "" } }));
     try {

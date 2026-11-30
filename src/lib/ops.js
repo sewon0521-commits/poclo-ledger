@@ -5,11 +5,12 @@
 // PC 자체가 꺼지면 ops_alerts 도 못 쓰니까 cs_worker.at(1분마다 살아 있음)이 오래되면 그것도 알린다(9~23시만 — 밤엔 PC 를 끄기도 함).
 
 export const OPS = {
-  npay: { name: "네이버페이센터", fix: "어사이드에서 네이버페이센터 다시 로그인", url: "https://admin.pay.naver.com/o/v3/n/sale/delivery" },
+  // 11/30 오후 세원 "ㅇㅇ 변경해줘" — 네이버페이센터 · 이지어드민 재고도 톡톡처럼 [새로고침](카톡·신마는 그대로)
+  npay: { name: "네이버페이센터", fix: "어사이드에서 네이버페이센터에 로그인한 뒤 [새로고침]", url: "https://admin.pay.naver.com/o/v3/n/sale/delivery", retry: true },
   // 11/30 세원 "열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게" — retry: 빨간 줄에 [새로고침](사무실 PC 가 톡톡을 바로 다시 읽음, 읽기만)
   talk: { name: "네이버 톡톡", fix: "어사이드에서 톡톡 파트너센터에 로그인한 뒤 [새로고침]", url: "https://partner.talk.naver.com/web/accounts/102608245/chat?state=wait", retry: true },
   kakao: { name: "카톡 채널", fix: "카카오비즈니스 화면을 직접 확인한 뒤 CS 관리에서 [카톡 다시 켜기]", url: "https://business.kakao.com/space/10151425/channel/_xixaxbRX/chats" },
-  stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민 다시 로그인", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100" },
+  stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민에 로그인한 뒤 [새로고침]", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100", retry: true },
   // 11/25 [신마에서 찾기] — 사무실 PC(sinma_worker)가 신마 로그아웃·보안 확인으로 멈추면 fail, 다시 찾으면 ok
   sinma: { name: "신마에서 찾기", fix: "어사이드 신마 화면에서 로그인·보안 확인을 직접 한 뒤 소싱 관리 회차에서 [이어서]", url: "https://sinsangmarket.kr" },
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
