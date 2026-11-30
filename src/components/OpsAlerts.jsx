@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { AlertOctagon, ExternalLink } from "lucide-react";
-import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { useCallback, useEffect, useState } from "react";
+import { AlertOctagon, CheckCircle2, ExternalLink, RefreshCw } from "lucide-react";
+import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { opsDown } from "../lib/ops";
 
 /**
@@ -8,14 +8,13 @@ import { opsDown } from "../lib/ops";
  * useOps = settings ops_alerts + cs_worker(살아 있음) 를 보고 지금 멈춘 것 목록. 알림 종(NotifyBell)과 CS 관리 맨 위(OpsBanner)가 같이 쓴다.
  * 폰 푸시는 포클로_방향성 창이 30분마다 ops_alerts 를 읽어 보낸다(여기선 안 함).
  */
-export function useOps(online) {
+function useOpsData(online) {
   const [ops, setOps] = useState(null);
   const [worker, setWorker] = useState(null);
   const [now, setNow] = useState(() => Date.now());
+  const loadOps = useCallback(() => loadKey("ops_alerts", online, { items: [] }).then((v) => setOps(v)).catch(() => {}), [online]);
+  const loadW = useCallback(() => loadKey("cs_worker", online, {}).then((v) => setWorker(v)).catch(() => {}), [online]);
   useEffect(() => {
-    let alive = true;
-    const loadOps = () => loadKey("ops_alerts", online, { items: [] }).then((v) => alive && setOps(v)).catch(() => {});
-    const loadW = () => loadKey("cs_worker", online, {}).then((v) => alive && setWorker(v)).catch(() => {});
     loadOps();
     loadW();
     const off1 = onSettingsChange((k) => (k === "ops_alerts" ? loadOps() : k === "cs_worker" ? loadW() : null));
@@ -25,19 +24,126 @@ export function useOps(online) {
       if (!document.hidden) loadW();
     }, 60000);
     return () => {
-      alive = false;
       off1();
       off2();
       clearInterval(t);
     };
-  }, [online]);
-  return opsDown(ops, worker, now);
+  }, [loadOps, loadW]);
+  return { down: opsDown(ops, worker, now), worker, loadOps, loadW };
 }
 
-/** CS 관리 맨 위 빨간 줄 — 멈춘 게 없으면 안 그림 */
+export function useOps(online) {
+  return useOpsData(online).down;
+}
+
+/**
+ * [새로고침] (11/30 세원: "CS관리에서 네이버 톡톡 멈춘거 열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게")
+ * 세원이 어사이드에서 직접 로그인 → 이 단추 → cs_queue 에 ops_retry 일감 → 사무실 PC(cs_worker.ops_retry)가 바로 다시 읽음(읽기만, 로그인은 안 함).
+ *   됨 = ops_alerts 에 '풀림' 줄 → 빨간 줄이 사라짐 · 안 됨 = cs_worker.retry[kind] 에 '아직 로그인 안 됨' → 빨간 줄은 그대로, 그 말만 잠깐.
+ * PC 코드가 아직 예전 것(cs_worker.caps 에 ops_retry 없음 — PocloReels 다시 켜기 전)이면 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림).
+ */
+const WAIT_MS = 150000;
+const FLASH_MS = 8000;
+
+function useRetry(online, data) {
+  const { down, worker, loadOps, loadW } = data;
+  const [st, setSt] = useState({}); // kind → {id, busy, since, msg, ok}
+  const [okFlash, setOkFlash] = useState(null); // {name, msg}
+  const busy = Object.values(st).some((x) => x.busy);
+
+  // 기다리는 동안만 3초마다 작은 두 키를 다시 읽는다
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => {
+      loadW();
+      loadOps();
+    }, 3000);
+    return () => clearInterval(t);
+  }, [busy, loadW, loadOps]);
+
+  useEffect(() => {
+    for (const [kind, s] of Object.entries(st)) {
+      if (!s.busy) continue;
+      const res = worker?.retry?.[kind];
+      const gone = !down.some((a) => a.kind === kind);
+      const finish = (patch) => setSt((v) => ({ ...v, [kind]: { ...v[kind], busy: false, ...patch } }));
+      if (gone || (res && res.id === s.id && res.ok)) {
+        finish({ ok: true, msg: "" });
+        setOkFlash({ name: s.name, msg: res?.id === s.id ? res.msg : "다시 읽혔어요" });
+        loadOps();
+      } else if (res && res.id === s.id) {
+        finish({ ok: false, msg: /로그인/.test(res.msg || "") ? "아직 로그인 안 됨" : res.msg || "아직 안 됨", at: Date.now() });
+      } else if (Date.now() - s.since > WAIT_MS) {
+        finish({ ok: false, msg: "사무실 PC 답이 아직 없어요 — 잠시 뒤 다시 눌러 주세요", at: Date.now() });
+      }
+    }
+  }, [st, worker, down, loadOps]);
+
+  // 안 됨 · 됨 글은 잠깐만
+  useEffect(() => {
+    const ids = Object.entries(st).filter(([, s]) => !s.busy && s.msg);
+    if (!ids.length) return;
+    const t = setTimeout(() => setSt((v) => Object.fromEntries(Object.entries(v).map(([k, s]) => [k, s.busy ? s : { ...s, msg: "" }]))), FLASH_MS);
+    return () => clearTimeout(t);
+  }, [st]);
+  useEffect(() => {
+    if (!okFlash) return;
+    const t = setTimeout(() => setOkFlash(null), FLASH_MS);
+    return () => clearTimeout(t);
+  }, [okFlash]);
+
+  const run = async (a) => {
+    const pcOn = worker?.at && Date.now() - new Date(worker.at).getTime() < 3 * 60000;
+    if (!pcOn) {
+      setSt((v) => ({ ...v, [a.kind]: { busy: false, msg: "사무실 PC가 꺼져 있어요 — PC를 켠 뒤 눌러 주세요", at: Date.now() } }));
+      return;
+    }
+    const id = `ops_retry_${a.kind}_${Date.now().toString(36)}`;
+    const knows = (worker?.caps || []).includes("ops_retry");
+    const job = knows ? { id, kind: "ops_retry", target: a.kind } : { id: "collect", kind: "collect" };
+    setSt((v) => ({ ...v, [a.kind]: { id, name: a.name, busy: true, since: Date.now(), msg: "" } }));
+    try {
+      await changeKey(
+        "cs_queue",
+        online,
+        (v) => ({ ...v, items: [...(v.items || []).filter((j) => !(j.kind === job.kind && (j.target || "") === (job.target || ""))), { ...job, at: new Date().toISOString() }] }),
+        { items: [] },
+      );
+    } catch (e) {
+      setSt((v) => ({ ...v, [a.kind]: { busy: false, msg: "맡기지 못했어요 — " + (e?.message || "다시 눌러 주세요"), at: Date.now() } }));
+    }
+  };
+  return { st, okFlash, run };
+}
+
+function RetryButton({ a, s, onRun }) {
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => onRun(a)}
+        disabled={s?.busy}
+        title="어사이드에서 로그인한 뒤 누르면 사무실 PC가 바로 다시 읽어요(로그인은 직접)"
+        className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100 disabled:opacity-70"
+      >
+        <RefreshCw size={11} className={s?.busy ? "animate-spin" : ""} /> {s?.busy ? "다시 읽는 중…" : "새로고침"}
+      </button>
+      {!s?.busy && s?.msg && <span className="text-xs font-semibold text-rose-700">{s.msg}</span>}
+    </>
+  );
+}
+
+/** CS 관리 맨 위 빨간 줄 — 멈춘 게 없으면 안 그림(방금 새로고침으로 풀렸으면 초록 한 줄만 잠깐) */
 export function OpsBanner({ online }) {
-  const down = useOps(online);
-  if (!down.length) return null;
+  const data = useOpsData(online);
+  const { st, okFlash, run } = useRetry(online, data);
+  const { down } = data;
+  if (!down.length)
+    return okFlash ? (
+      <p role="status" className="flex items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
+        <CheckCircle2 size={15} className="shrink-0 text-emerald-600" /> <b>{okFlash.name}</b> {okFlash.msg}
+      </p>
+    ) : null;
   return (
     <div role="alert" className="space-y-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3">
       {down.map((a) => (
@@ -45,14 +151,23 @@ export function OpsBanner({ online }) {
           <AlertOctagon size={15} className="shrink-0 text-rose-700" />
           <b>{a.line}</b>
           <span className="text-rose-800">· {a.fix}</span>
-          {a.url && (
-            <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100">
-              <ExternalLink size={11} /> 열기
-            </a>
+          {a.retry ? (
+            <RetryButton a={a} s={st[a.kind]} onRun={run} />
+          ) : (
+            a.url && (
+              <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100">
+                <ExternalLink size={11} /> 열기
+              </a>
+            )
           )}
           {a.msg && <span className="w-full pl-6 text-[11px] text-rose-700/80">{a.msg}</span>}
         </div>
       ))}
+      {okFlash && (
+        <p className="flex items-center gap-1.5 pt-0.5 text-xs text-emerald-800">
+          <CheckCircle2 size={13} className="shrink-0 text-emerald-600" /> <b>{okFlash.name}</b> {okFlash.msg}
+        </p>
+      )}
     </div>
   );
 }

@@ -6,7 +6,8 @@
 
 export const OPS = {
   npay: { name: "네이버페이센터", fix: "어사이드에서 네이버페이센터 다시 로그인", url: "https://admin.pay.naver.com/o/v3/n/sale/delivery" },
-  talk: { name: "네이버 톡톡", fix: "어사이드에서 톡톡 파트너센터 다시 로그인", url: "https://partner.talk.naver.com/web/accounts/102608245/chat?state=wait" },
+  // 11/30 세원 "열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게" — retry: 빨간 줄에 [새로고침](사무실 PC 가 톡톡을 바로 다시 읽음, 읽기만)
+  talk: { name: "네이버 톡톡", fix: "어사이드에서 톡톡 파트너센터에 로그인한 뒤 [새로고침]", url: "https://partner.talk.naver.com/web/accounts/102608245/chat?state=wait", retry: true },
   kakao: { name: "카톡 채널", fix: "카카오비즈니스 화면을 직접 확인한 뒤 CS 관리에서 [카톡 다시 켜기]", url: "https://business.kakao.com/space/10151425/channel/_xixaxbRX/chats" },
   stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민 다시 로그인", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100" },
   // 11/25 [신마에서 찾기] — 사무실 PC(sinma_worker)가 신마 로그아웃·보안 확인으로 멈추면 fail, 다시 찾으면 ok
@@ -44,7 +45,7 @@ export function opsDown(ops, worker, now = Date.now()) {
     if (kind === "kakao" && ch?.ok && new Date(ch.at || 0).getTime() > new Date(last.at || 0).getTime()) continue;
     const meta = OPS[kind] || { name: last.name || kind, fix: "확인 필요", url: "" };
     const name = meta.name || last.name || kind;
-    out.push({ kind, name, since: rows[i].at, msg: last.msg || "", fix: meta.fix, url: meta.url, line: `${name}${iga(name)} ${sinceText(rows[i].at, now)}부터 멈췄어요` });
+    out.push({ kind, name, since: rows[i].at, msg: last.msg || "", fix: meta.fix, url: meta.url, retry: !!meta.retry, line: `${name}${iga(name)} ${sinceText(rows[i].at, now)}부터 멈췄어요` });
   }
   // 사무실 PC 가 아예 응답 없음(ops_alerts 도 못 씀) — 9~23시만
   const h = new Date(now).getHours();

@@ -4349,3 +4349,17 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   계산은 돈 › 미송·매입금과 같음(`creditBoard`·`balanceRuns`). 거래처 찾기 = 줄의 vendorId(미송 줄) → SO+ 매장명 → 제조사 이름(`sameVendor`).
 - 확인(이 기기 저장 모드 + 서버 장끼·거래처 읽기 사본 + 11/29 실제 발주 파일, scratchpad `so_side/ui.mjs` 15개): 발주 전 전체만 · 발주 12줄 · 이번 발주 매장 6곳 · 블리스 매장 칸 '매입금 58,000원 · D-30' ·
   전체 매입금 원장 4곳 · 원장 줄 → 장끼 창 → Esc 한 번은 장끼 창만 · 두 번째 Esc 옆 칸 닫힘 · 새로고침 뒤 열린 채 · 오류 0.
+
+## 116. 멈춤 줄 톡톡 [새로고침] (2026-11-30, 포클로_방향성 창)
+
+세원(11/30): "CS관리에서 네이버 톡톡 멈춘거 열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게."
+- CS 관리 맨 위 빨간 줄(`OpsAlerts.OpsBanner`)에서 **톡톡 줄만** '열기' 링크 → **[새로고침]** (`lib/ops.js` OPS.talk `retry: true`). 알림 종의 톡톡 줄도 '열기'를 숨김('CS 관리' 링크만).
+- 흐름: 세원이 어사이드에서 톡톡 파트너센터에 **직접 로그인** → [새로고침] → `cs_queue` 일감 `{kind: "ops_retry", target: "talk"}` →
+  사무실 PC `poclo-cafe24/cs_worker.ops_retry` 가 톡톡만 바로 다시 읽음(`chat_collect.collect(kakao=False)`, **읽기만 — 비밀번호 입력·로그인 우회 없음**).
+  되면 `ops_ok` → ops_alerts '풀림' 줄 → 빨간 줄이 사라지고 초록 '네이버 톡톡 다시 읽힘 · 새 문의 N건'(8초), 새 문의는 cs_inbox 로.
+  안 되면 `cs_worker.retry.talk = {id, at, ok:false, msg}` → 빨간 줄 그대로 + 옆에 '아직 로그인 안 됨'(8초).
+- 기다리는 동안만 3초마다 cs_worker·ops_alerts 를 읽음, 150초 넘으면 'PC 답이 아직 없어요'. PC 가 3분 넘게 조용하면 맡기지 않고 'PC가 꺼져 있어요'.
+- PC 코드가 예전 것(cs_worker.caps 에 `ops_retry` 없음 — PocloReels 다시 켜기 전)이면 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림, 안 됨은 150초 뒤에야 앎).
+- 네이버페이센터·이지어드민 재고·카톡·신마 줄은 아직 '열기' 그대로 — 세원에게 묻고 같은 방식(`retry: true` + ops_retry 의 target)으로 붙인다.
+- 확인(이 기기 저장 모드, PC 답은 흉내, scratchpad `so_side/retry.mjs` 14개): 톡톡 줄 새로고침 · 네이버페이 줄 열기 그대로 · 일감 ops_retry/talk · 다시 읽는 중 · 안 됨 → '아직 로그인 안 됨' + 줄 그대로 ·
+  다시 누르면 일감 하나만 · 됨 → 줄 사라지고 초록 · 예전 PC 코드 → collect · PC 꺼짐 안내 · 오류 0. PC 쪽 고치기 전 `poclo-cafe24/_보관/코드백업/cs_worker_백업_261130.py`.
