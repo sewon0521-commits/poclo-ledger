@@ -153,16 +153,18 @@ export function BigSlides({ urls, start = 0, onClose, noZoom = false, swipeClose
     else setDrop(0);
   };
   useEffect(() => {
+    // 12/2 Esc 는 크게 보기만 닫는다 — 붙잡기 단계에서 먼저 받아 아래 창(Sheet 등 document 에서 Esc 받는 창)까지 같이 닫히지 않게
     const k = (e) => {
       if (e.key !== "Escape") return;
+      e.stopPropagation();
       if (zoom) setZoom(null);
       else onClose();
     };
-    document.addEventListener("keydown", k);
+    window.addEventListener("keydown", k, true);
     const keep = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      document.removeEventListener("keydown", k);
+      window.removeEventListener("keydown", k, true);
       document.body.style.overflow = keep;
     };
   }, [zoom, onClose]);

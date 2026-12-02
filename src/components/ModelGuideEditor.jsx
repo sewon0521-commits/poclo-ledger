@@ -25,6 +25,8 @@ export function SectionEdit({ x, i, n, online, urlOf, onChange, onMove, onRemove
   const [pending, setPending] = useState([]);
   const [err, setErr] = useState("");
   const [picking, setPicking] = useState(false);
+  // 12/2 세원: "촬영 관리 › 포즈에서 칸 누르고 사진 누르면 크게 보여주게" — 사진을 누르면 이 칸 사진 전부 넘겨 보기(BigSlides)
+  const [big, setBig] = useState(null); // {urls, at}
   const hot = useRef(false);
   const fileRef = useRef(null);
   const latest = useRef(x);
@@ -77,6 +79,12 @@ export function SectionEdit({ x, i, n, online, urlOf, onChange, onMove, onRemove
     setPicking(false);
   };
   const rows = Math.min(14, Math.max(3, String(x.text || "").split("\n").length + 1));
+  // 주소를 아직 못 받은 사진은 빼고, 누른 사진부터
+  const openBig = (k) => {
+    const all = photos.map((p) => urlOf(p.key));
+    if (!all[k]) return;
+    setBig({ urls: all.filter(Boolean), at: all.slice(0, k).filter(Boolean).length });
+  };
   return (
     <div
       onMouseEnter={() => (hot.current = true)}
@@ -110,7 +118,9 @@ export function SectionEdit({ x, i, n, online, urlOf, onChange, onMove, onRemove
       <div className="mt-2 flex flex-wrap items-start gap-2">
         {photos.map((p, k) => (
           <div key={p.key.slice(0, 80) + k} className="group relative w-24">
-            <span className="block aspect-[3/4] overflow-hidden rounded-lg bg-stone-100">{urlOf(p.key) && <img src={urlOf(p.key)} alt="" className="h-full w-full object-cover" />}</span>
+            <button type="button" onClick={() => openBig(k)} disabled={!urlOf(p.key)} aria-label="사진 크게 보기" title="크게 보기" className="block aspect-[3/4] w-full cursor-zoom-in overflow-hidden rounded-lg bg-stone-100 disabled:cursor-default">
+              {urlOf(p.key) && <img src={urlOf(p.key)} alt="" className="h-full w-full object-cover" />}
+            </button>
             {/* 11/16 사진 순서 (세원: "포즈 사진을 우리가 변경할 수 있나?") — 앞으로 · 뒤로 */}
             {photos.length > 1 && (
               <span className="absolute top-1 left-1 flex gap-0.5 opacity-0 group-hover:opacity-100 max-sm:opacity-80">
@@ -162,6 +172,7 @@ export function SectionEdit({ x, i, n, online, urlOf, onChange, onMove, onRemove
       </div>
       {err && <p className="mt-1.5 text-xs text-rose-700">{err}</p>}
       {picking && <RefPick d={d} picked={photos.map((p) => p.refId).filter(Boolean)} startFolder={x.cloth ? d.folders.find((f) => f.name === x.cloth)?.id : ""} onDone={pickDone} onClose={() => setPicking(false)} />}
+      {big && <BigSlides urls={big.urls} start={big.at} onClose={() => setBig(null)} />}
       {/* 참고 영상 — 세원: "거울 셀카 다양한 포즈 및 구도는 내가 레퍼런스를 첨부해야 될 듯" */}
       <details className="group mt-3 rounded-xl border border-stone-200 px-3 py-2" open={videoOpen || (x.clips || []).length + (x.links || []).length > 0}>
         <summary className="cursor-pointer text-xs font-semibold text-stone-600 select-none group-open:mb-2">
