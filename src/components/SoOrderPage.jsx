@@ -15,6 +15,7 @@ import { RESTOCK_CONF, DEFAULT_RESTOCK, restockFor, missingRestock, saleKey } fr
 import SoRestock from "./SoRestock";
 import SoPendingSide from "./SoPendingSide";
 import SoInbox from "./SoInbox";
+import { SoRunBar, SoPlusBar } from "./SoRun";
 
 /**
  * 돈 › 매입 › SO+ 발주 변환 (lib/soOrder.js 머리말).
@@ -820,6 +821,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       </div>
 
       {/* 12/2 밤 자동 발주 파일 — 사무실 PC(ez_order.py)가 받아 둔 전표 엑셀. 불러오기 = 끌어다 놓은 것과 같음 */}
+      {/* 12/2 세원 — 발주 버튼(사무실 PC 가 이지오토부터 이 칸까지) · components/SoRun.jsx */}
+      {view === "make" && <SoRunBar online={online} />}
       {view === "make" && <SoInbox online={online} onFile={(f) => read([f])} confirmReplace={() => !draft || isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 이 파일을 넣을까요?")} />}
 
       {view === "saved" ? (
@@ -1456,6 +1459,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
               </div>
             </div>
             <p className="mt-2 text-[11px] text-stone-400">복사하면 이 날짜로 저장도 같이 돼요(같은 발주는 덮어써요). 저장한 발주는 위 '저장한 발주'에서 날짜별로 보고, 다시 복사하거나 불러와서 고쳐요.</p>
+            {/* 12/2 세원 — 저장 뒤 SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭 → 다시 변환까지(사무실 PC, 저장 단추는 안 누름) */}
+            <SoPlusBar online={online} savedId={draft.savedId} title={draft.title} isSaved={isSaved} />
             <details className="mt-3">
               <summary className="cursor-pointer text-xs text-stone-500">복사되는 내용 보기</summary>
               <textarea readOnly value={text} rows={Math.min(14, lines.length + 1)} className="mt-2 w-full rounded-lg border border-stone-200 bg-stone-50 p-2 font-mono text-[11px] leading-5 text-stone-700" />
