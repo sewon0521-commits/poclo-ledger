@@ -235,7 +235,9 @@ export function SoRunBar({ online }) {
       {!active && (!pc.ok || pc.ezauto === false) && <div className="mt-1.5 text-xs text-amber-800">{pc.why}</div>}
       {job && (
         <div className="mt-1 text-[11px] text-stone-400">
-          {fmtTime(job.createdAt)} 누름{job.finishedAt ? ` · ${fmtTime(job.finishedAt)} ${job.status === "done" ? "끝" : "멈춤"}` : ""}
+          {job.by && job.by !== "ERP" ? `${job.by} · ` : ""}
+          {fmtTime(job.createdAt)} {job.by && job.by !== "ERP" ? "시작" : "누름"}
+          {job.finishedAt ? ` · ${fmtTime(job.finishedAt)} ${job.status === "done" ? "끝" : "멈춤"}` : ""}
         </div>
       )}
       <Steps steps={job?.steps} />
@@ -266,6 +268,11 @@ export function SoRunBar({ online }) {
           <span className="font-semibold">{String(r.title || "").split("_포클로")[0]}</span> · {r.products}줄 · {r.qty}장 · 새 주문 {r.orders ?? "?"}건 · 매칭 {r.matched ?? 0}건
           {r.answered ? `(세원이 고름 ${r.answered})` : ""}
           {r.kept ? ` · 남겨 둠 ${r.kept}건` : ""} — 아래 '밤 자동 발주 파일'에서 불러오기
+          {job.chain && (
+            <div className="mt-0.5 text-emerald-800">
+              {job.plusQueued ? "저장 확인 → 'SO+ 변환까지'로 넘겼어요(아래 저장 단추 옆에서 진행)." : "불러와서 미송·입금 고르고 저장하면 'SO+ 변환까지'가 저절로 돌아요."}
+            </div>
+          )}
         </div>
       )}
       <JobTail
@@ -326,7 +333,8 @@ export function SoPlusBar({ online, savedId, title, isSaved }) {
         <>
           <div className="mt-1 text-[11px] text-stone-400">
             {job.title ? String(job.title).split("_포클로")[0] + " · " : ""}
-            {fmtTime(job.createdAt)} 누름{!mine ? " (지금 발주와 다른 발주)" : ""}
+            {job.by ? `${job.by} · ` : ""}
+            {fmtTime(job.createdAt)} 시작{!mine ? " (지금 발주와 다른 발주)" : ""}
           </div>
           <Steps steps={job.steps} />
           {job.status === "ask" && (

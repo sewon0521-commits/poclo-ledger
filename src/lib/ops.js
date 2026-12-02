@@ -13,6 +13,8 @@ export const OPS = {
   stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민에 로그인한 뒤 [새로고침]", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100", retry: true },
   // 11/25 [신마에서 찾기] — 사무실 PC(sinma_worker)가 신마 로그아웃·보안 확인으로 멈추면 fail, 다시 찾으면 ok
   sinma: { name: "신마에서 찾기", fix: "어사이드 신마 화면에서 로그인·보안 확인을 직접 한 뒤 소싱 관리 회차에서 [이어서]", url: "https://sinsangmarket.kr" },
+  // 12/2 '발주' · 'SO+ 변환까지'(13시 예약 포함) — 사무실 PC(ez_order_job · soplus_job)가 멈추면 fail, 끝나면 ok
+  order: { name: "발주 자동", fix: "일 › SO+ 발주 변환의 '발주' · 'SO+ 변환까지' 칸에서 멈춘 이유를 보고 [이어서 하기]", url: "" },
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
 };
 export const PC_STALE_MIN = 15;
