@@ -14,6 +14,7 @@ import { displayName } from "../lib/stock";
 import { RESTOCK_CONF, DEFAULT_RESTOCK, restockFor, missingRestock, saleKey } from "../lib/restock";
 import SoRestock from "./SoRestock";
 import SoPendingSide from "./SoPendingSide";
+import SoInbox from "./SoInbox";
 
 /**
  * 돈 › 매입 › SO+ 발주 변환 (lib/soOrder.js 머리말).
@@ -817,6 +818,9 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
           저장한 발주 <span className="text-stone-400">{saved.length}</span>
         </Tab>
       </div>
+
+      {/* 12/2 밤 자동 발주 파일 — 사무실 PC(ez_order.py)가 받아 둔 전표 엑셀. 불러오기 = 끌어다 놓은 것과 같음 */}
+      {view === "make" && <SoInbox online={online} onFile={(f) => read([f])} confirmReplace={() => !draft || isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 이 파일을 넣을까요?")} />}
 
       {view === "saved" ? (
         <SoSaved items={saved} loaded={savedLoaded} online={online} onLoad={openSaved} onDelete={deleteSaved} copyText={copyText} />
