@@ -345,6 +345,15 @@ function PlusSave({ job, beat, pc, change, editedAfter }) {
       setErr(e.message);
     }
   };
+  // 확인 필요(check)일 때 — PC 가 저장 단추는 안 누르고 신청건만 다시 읽는다(clickAt 이 있으면 PC 는 절대 다시 안 누름)
+  const recheck = async () => {
+    setErr("");
+    try {
+      await change(patchJob(job.id, (j) => (j.save?.status === "check" && j.save?.clickAt ? { ...j, save: { ...j.save, status: "queued", requestedAt: now(), recheck: true } } : j)));
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
   const res = sv.result || {};
   return (
     <div className="mt-2 rounded-xl border border-indigo-200 bg-white p-2.5 text-stone-800">
@@ -403,7 +412,7 @@ function PlusSave({ job, beat, pc, change, editedAfter }) {
           </label>
         </div>
       )}
-      {editedAfter && !savedNow && !savedBefore && <div className="mt-1 text-[11px] text-amber-700">화면에서 고친 내용은 저장 전이라 안 들어가요 — 변환한 글 그대로 저장해요(고친 걸 넣으려면 저장 → [SO+ 변환까지]부터).</div>}
+      {editedAfter && !savedNow && !savedBefore && !unsure && !active && <div className="mt-1 text-[11px] text-amber-700">화면에서 고친 내용은 저장 전이라 안 들어가요 — 변환한 글 그대로 저장해요(고친 걸 넣으려면 저장 → [SO+ 변환까지]부터).</div>}
       {dup.state === "unknown" && !sv.status && <div className="mt-1 text-[11px] text-stone-500">변환 때 SO+ 신청건을 못 읽었어요 — 누르면 PC가 저장 전에 다시 확인해요.</div>}
 
       {!savedNow && !savedBefore && !unsure && !active && (
@@ -423,7 +432,7 @@ function PlusSave({ job, beat, pc, change, editedAfter }) {
       {sv.status && (
         <>
           {(active || sv.steps?.length > 0) && <Steps steps={sv.steps} />}
-          {sv.status === "queued" && <div className="mt-1 text-xs text-indigo-800">사무실 PC에 맡겼어요 — 곧 시작해요.</div>}
+          {sv.status === "queued" && <div className="mt-1 text-xs text-indigo-800">{sv.clickAt ? "사무실 PC가 신청건을 다시 읽어요(누르지 않음)." : "사무실 PC에 맡겼어요 — 곧 시작해요."}</div>}
           {active && !sv.clickAt && (
             <button type="button" onClick={cancel} className="mt-1 flex items-center gap-1 text-xs text-stone-500 hover:text-rose-700">
               <Square size={11} /> 취소(아직 안 눌렀을 때만)
@@ -435,7 +444,22 @@ function PlusSave({ job, beat, pc, change, editedAfter }) {
             </div>
           )}
           {sv.status === "dup" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900">이미 저장됨 — {sv.note}</div>}
-          {unsure && <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800">확인 필요 — {sv.note}</div>}
+          {unsure && (
+            <div className="mt-2 rounded-xl border-2 border-rose-400 bg-rose-50 px-3 py-2.5 text-rose-900">
+              <div className="flex items-center gap-1.5 text-base font-bold">
+                <TriangleAlert size={18} /> {sv.maybe ? "눌렸을 수도 있어요 — 손으로 다시 누르지 마세요" : "저장 확인이 안 됐어요 — 손으로 다시 누르지 마세요"}
+              </div>
+              <div className="mt-1 text-xs">{sv.note}</div>
+              <div className="mt-1 text-xs font-semibold">
+                SO+ 신청건 화면에서 오늘 {(r.storeRows || []).map((x) => x.store).slice(0, 4).join(" · ") || "이 발주"} 줄이 있는지 먼저 보고, 없을 때만 SO+에서 직접 저장해 주세요.
+              </div>
+              {sv.clickAt && (
+                <button type="button" onClick={recheck} className="mt-1.5 flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 hover:border-rose-500">
+                  <RotateCcw size={12} /> 신청건 다시 확인(누르지 않고 읽기만)
+                </button>
+              )}
+            </div>
+          )}
           {(sv.status === "error" || sv.status === "expired") && <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">안 눌렀어요 — {sv.note} (다시 누를 수 있어요)</div>}
         </>
       )}
