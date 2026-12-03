@@ -42,6 +42,7 @@ export function useOps(online) {
  *   됨 = ops_alerts 에 '풀림' 줄 → 빨간 줄이 사라짐 · 안 됨 = cs_worker.retry[kind] 에 '아직 로그인 안 됨' → 빨간 줄은 그대로, 그 말만 잠깐.
  * PC 코드가 아직 예전 것(cs_worker.caps 에 ops_retry:<종류> 없음 — PocloReels 다시 켜기 전)이면 톡톡·네이버페이는 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림), 재고는 안내만.
  * 11/30 오후: 네이버페이센터(고객문의 읽기 → 되면 발송기한도) · 이지어드민 재고(현 재고조회 읽기 → 되면 ERP 재고·오늘출발)도 같은 단추.
+ * 12/3: 카톡 채널도 '열기'(크롬으로 열려서 소용없음) 대신 이 단추 — cs_state.kakaoStop 지우기 + collect 일감(run 의 kakao 갈래).
  */
 const WAIT_MS = 150000;
 const FLASH_MS = 8000;
@@ -70,7 +71,7 @@ function useRetry(online, data) {
       const finish = (patch) => setSt((v) => ({ ...v, [kind]: { ...v[kind], busy: false, ...patch } }));
       if (gone || (res && res.id === s.id && res.ok)) {
         finish({ ok: true, msg: "" });
-        setOkFlash({ name: s.name, msg: res?.id === s.id ? res.msg : "다시 읽혔어요" });
+        setOkFlash({ name: s.name, msg: res?.id === s.id ? res.msg : s.okMsg || "다시 읽혔어요" });
         loadOps();
       } else if (res && res.id === s.id) {
         finish({ ok: false, msg: /로그인/.test(res.msg || "") ? "아직 로그인 안 됨" : res.msg || "아직 안 됨", at: Date.now() });
@@ -100,6 +101,19 @@ function useRetry(online, data) {
       return;
     }
     const id = `ops_retry_${a.kind}_${Date.now().toString(36)}`;
+    // 12/3 카톡 [새로고침] = 예전 [카톡 다시 켜기] + '지금 모으기'(PC 코드 그대로 됨, 다시 켤 필요 없음).
+    // 카톡 멈춤은 카카오 제한·경고 때문일 수도 있어서, 예전처럼 화면을 봤는지 한 번 묻는다.
+    if (a.kind === "kakao") {
+      if (!window.confirm("어사이드에서 카카오비즈니스 화면을 확인했어요?\n카톡 읽기·보내기를 다시 켜고 바로 다시 읽어요.")) return;
+      setSt((v) => ({ ...v, kakao: { id, name: a.name, busy: true, since: Date.now(), msg: "", okMsg: "다시 켰어요 — 지금 카톡 목록을 다시 읽어요(또 안 읽히면 이 줄이 다시 떠요)" } }));
+      try {
+        await changeKey("cs_state", online, (v) => ({ ...(v || {}), kakaoStop: null, kakaoResumedAt: new Date().toISOString() }), {});
+        await changeKey("cs_queue", online, (v) => ({ ...v, items: [...(v.items || []).filter((j) => j.kind !== "collect"), { id: "collect", kind: "collect", at: new Date().toISOString() }] }), { items: [] });
+      } catch (e) {
+        setSt((v) => ({ ...v, kakao: { busy: false, msg: "다시 켜지 못했어요 — " + (e?.message || "다시 눌러 주세요"), at: Date.now() } }));
+      }
+      return;
+    }
     const caps = worker?.caps || [];
     const knows = caps.includes(`ops_retry:${a.kind}`) || (a.kind === "talk" && caps.includes("ops_retry"));
     // 예전 PC 코드: 톡톡·네이버페이 문의는 '지금 모으기'가 같이 읽어서 그걸로 대신, 재고는 대신할 게 없어서 안내만

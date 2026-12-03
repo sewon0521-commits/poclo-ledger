@@ -466,7 +466,6 @@ function CsInbox({ products = [], D, online, focus = null }) {
   const sendReady = approvedList.filter((x) => pcState(w, x.channel)?.ok);
   const sendBlocked = approvedList.filter((x) => !pcState(w, x.channel)?.ok);
   const closingList = D.inbox.filter((x) => inTab(x, "todo") && closingOf(x, threadOf(x)));
-  const kakaoStop = w.channels?.kakao?.stop || null; // 11/17 카카오에서 제한·경고·이상한 화면 → 사무실 PC 가 카톡 읽기·보내기를 멈춤
   const sendAll = async () => {
     if (!sendReady.length) return;
     const byCh = {};
@@ -589,23 +588,7 @@ ${lines}
           </button>
         </section>
       )}
-      {kakaoStop && (
-        <p className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-900 ring-1 ring-rose-200">
-          <AlertTriangle size={14} className="shrink-0" /> <b>카톡 읽기·보내기 멈춤</b> {kakaoStop.why || ""}
-          {kakaoStop.at ? ` · ${when(kakaoStop.at)}` : ""} — 카카오비즈니스 화면을 세원이 직접 확인한 뒤 다시 켜요
-          <button
-            type="button"
-            onClick={async () => {
-              if (!window.confirm("카카오비즈니스 화면을 확인했어요? 카톡 읽기·보내기를 다시 켤까요?")) return;
-              await changeKey("cs_state", online, (v) => ({ ...(v || {}), kakaoStop: null, kakaoResumedAt: new Date().toISOString() }), {});
-              setMsg("카톡을 다시 켰어요 — 다음 읽기 차례부터 돌아요.");
-            }}
-            className="ml-auto rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800"
-          >
-            카톡 다시 켜기
-          </button>
-        </p>
-      )}
+      {/* 12/3 카톡 멈춤은 맨 위 빨간 줄(OpsBanner — 카톡 채널 … [새로고침])로만. 여기 따로 있던 '카톡 다시 켜기' 줄은 같은 일을 해서 없앰 */}
       {tab === "approved" && approvedList.length > 0 && (
         <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
           <div className="min-w-0 flex-1 text-sm text-sky-950">

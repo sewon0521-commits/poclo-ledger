@@ -150,7 +150,7 @@ export default function NotifyBell({ online, onPage }) {
                     <span className="block text-sm font-semibold text-rose-900">{a.line}</span>
                     <span className="block text-[11px] text-rose-800">{a.fix}</span>
                     <span className="mt-1 flex gap-2 text-[11px]">
-                      {a.url && !a.retry && ( // 11/30 톡톡 등 [새로고침] 있는 줄은 '열기' 대신 CS 관리에서 새로고침
+                      {a.url && !a.retry && ( // 11/30 톡톡 등 [새로고침] 있는 줄은 '열기' 대신 CS 관리에서 새로고침 (12/3 카톡도 — 열기는 크롬으로 열려서 소용없음)
                         <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-rose-700 hover:underline">
                           <ExternalLink size={10} /> 열기
                         </a>

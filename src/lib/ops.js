@@ -9,7 +9,9 @@ export const OPS = {
   npay: { name: "네이버페이센터", fix: "어사이드에서 네이버페이센터에 로그인한 뒤 [새로고침]", url: "https://admin.pay.naver.com/o/v3/n/sale/delivery", retry: true },
   // 11/30 세원 "열기 링크 달지말고 새로고침 달아줘. 로그인하고 누를 수 있게" — retry: 빨간 줄에 [새로고침](사무실 PC 가 톡톡을 바로 다시 읽음, 읽기만)
   talk: { name: "네이버 톡톡", fix: "어사이드에서 톡톡 파트너센터에 로그인한 뒤 [새로고침]", url: "https://partner.talk.naver.com/web/accounts/102608245/chat?state=wait", retry: true },
-  kakao: { name: "카톡 채널", fix: "카카오비즈니스 화면을 직접 확인한 뒤 CS 관리에서 [카톡 다시 켜기]", url: "https://business.kakao.com/space/10151425/channel/_xixaxbRX/chats" },
+  // 12/3 세원 "열기 누르면 크롬으로 연결되는데 우리는 어사이드 창으로 하잖아 — 어사이드로 랜딩하든 새로고침으로" → 카톡도 [새로고침]
+  //   (= 예전 [카톡 다시 켜기]: cs_state.kakaoStop 지우기 + '지금 모으기' → 사무실 PC 가 어사이드에서 카톡 목록을 새 탭으로 다시 읽음, PC 코드 그대로)
+  kakao: { name: "카톡 채널", fix: "어사이드에서 카카오비즈니스 화면(로그인)을 확인한 뒤 [새로고침]", url: "https://business.kakao.com/space/10151425/channel/_xixaxbRX/chats", retry: true },
   stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민에 로그인한 뒤 [새로고침]", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100", retry: true },
   // 11/25 [신마에서 찾기] — 사무실 PC(sinma_worker)가 신마 로그아웃·보안 확인으로 멈추면 fail, 다시 찾으면 ok
   sinma: { name: "신마에서 찾기", fix: "어사이드 신마 화면에서 로그인·보안 확인을 직접 한 뒤 소싱 관리 회차에서 [이어서]", url: "https://sinsangmarket.kr" },
@@ -49,6 +51,18 @@ export function opsDown(ops, worker, now = Date.now()) {
     const meta = OPS[kind] || { name: last.name || kind, fix: "확인 필요", url: "" };
     const name = meta.name || last.name || kind;
     out.push({ kind, name, since: rows[i].at, msg: last.msg || "", fix: meta.fix, url: meta.url, retry: !!meta.retry, line: `${name}${iga(name)} ${sinceText(rows[i].at, now)}부터 멈췄어요` });
+  }
+  // 12/3 카톡 멈춤(cs_worker.channels.kakao.stop)인데 ops_alerts 에 그 뒤 줄이 없으면(60줄 넘어 밀려남) 여기서 채운다 —
+  // CS 관리의 따로 있던 '카톡 다시 켜기' 줄을 없애서, 멈춤은 늘 이 빨간 줄(+ [새로고침])로만 보인다
+  const kst = worker?.channels?.kakao;
+  const kAt = kst?.stop?.at ? new Date(kst.stop.at).getTime() : 0;
+  if (kAt && !kst.ok && !out.some((x) => x.kind === "kakao")) {
+    const kRows = byKind.kakao || [];
+    const kLast = kRows[kRows.length - 1];
+    if (!kLast || new Date(kLast.at || 0).getTime() < kAt - 5000) {
+      const m = OPS.kakao;
+      out.push({ kind: "kakao", name: m.name, since: kst.stop.at, msg: kst.stop.why ? `멈춤: ${kst.stop.why}` : "", fix: m.fix, url: m.url, retry: true, line: `${m.name}${iga(m.name)} ${sinceText(kst.stop.at, now)}부터 멈췄어요` });
+    }
   }
   // 사무실 PC 가 아예 응답 없음(ops_alerts 도 못 씀) — 9~23시만
   const h = new Date(now).getHours();
