@@ -10,12 +10,17 @@ import { loadKey, changeKey, watchKeys } from "../lib/shoot";
  *   settings so_plus  {job:{id, orderId, …}}                                        — 저장한 발주 글 → SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭 → 다시 변환
  *   settings so_run_worker {at, host, ezauto, ezautoBtn, busy}                        — PC 살아 있음(1분마다)
  * 애매한 매칭(이지어드민 상품·SO+ 매장)은 PC 가 손대지 않고 status 'ask' 로 후보를 올린다 → 여기서 고르면 answers + resume.
- * ⛔ SO+ '변환내용을 저장합니다'(사입신청 — 삼촌에게 감)는 넣지 않는다(세원이 SO+ 화면에서 직접).
+ * 12/3 밤 [사입신청 저장](세원 "맨 마지막에 저장까지 눌러야지 잘 들어가져" — 방향성 전달): 변환이 끝나면 결과 칸에 매장·줄·장수·대납비를 보여 주고,
+ *   세원이 누르면 job.save {status:"queued", requestedAt, expect} → PC(soplus_job.save_work)가 신청건으로 중복 확인 → 다시 변환해 표 맞추기 →
+ *   '변환내용을 저장합니다' 한 번 → 신청건 다시 읽어 확인. 일꾼이 혼자 저장하는 길은 없다(돈이 나가는 주문 — 매번 세원이 금액 보고).
+ *   오늘 신청건에 같은 발주가 이미 있으면(손으로 저장한 것 포함, result.dup) 단추를 막고 '이미 저장됨'. 13시 낮발주(전표 전까지)와는 상관없음.
  */
 const RUN = "so_run";
 const PLUS = "so_plus";
 const BEAT = "so_run_worker";
 const ACTIVE = ["queued", "running", "ask"];
+const SAVE_ACTIVE = ["queued", "running"];
+const SO_INQ = "https://qop.sosolution.net/inquiry/lastest_table";
 const now = () => new Date().toISOString();
 const newJobId = () => "j" + Date.now().toString(36);
 const fmtTime = (iso) => {
@@ -23,6 +28,7 @@ const fmtTime = (iso) => {
   return Number.isNaN(+d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 const won = (n) => (Number(n) || 0).toLocaleString("ko-KR") + "원";
+const hoursSince = (iso) => (Date.now() - Date.parse(iso || 0)) / 3600000;
 
 function useJob(key, online) {
   const [val, setVal] = useState(null);
@@ -294,17 +300,169 @@ export function SoRunBar({ online }) {
   );
 }
 
-/** 저장 옆 — 저장한 발주를 SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭 → 다시 변환까지 (저장 단추는 안 누름) */
+/** 변환 결과 아래 [사입신청 저장] — 세원이 금액을 보고 한 번 누르면 PC 가 SO+ '변환내용을 저장합니다'를 한 번 누르고 신청건으로 확인 */
+function PlusSave({ job, beat, pc, change, editedAfter }) {
+  const r = job.result || {};
+  const sv = job.save || {};
+  const dup = r.dup || {};
+  const [force, setForce] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const capOk = (beat?.caps || []).includes("plusSave");
+  const stale = !(hoursSince(job.finishedAt) < 12);
+  const active = SAVE_ACTIVE.includes(sv.status);
+  const savedNow = sv.status === "done" || sv.status === "dup";
+  const savedBefore = !sv.status && (dup.state === "full" || dup.state === "saved");
+  const unsure = sv.status === "check";
+  const partial = sv.status === "partial" ? sv.result?.dup : !sv.status && dup.state === "partial" ? dup : null;
+  const sameLines = partial?.lines || [];
+  const diff = r.erpTotal != null && r.total !== r.erpTotal;
+  const block = savedNow || savedBefore ? "이미 저장됐어요" : unsure ? "SO+ 신청건 화면에서 먼저 확인해 주세요" : active ? "" : !pc.ok ? pc.why : !capOk ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜면 눌려요" : stale ? "변환한 지 12시간이 넘었어요 — [SO+ 변환까지]를 다시 눌러 주세요" : partial && !force ? "같은 줄이 있어도 저장할지 골라 주세요" : "";
+  const press = async () => {
+    setErr("");
+    setBusy(true);
+    try {
+      await change(
+        patchJob(job.id, (j) => {
+          const cur = j.save || {};
+          if (SAVE_ACTIVE.includes(cur.status)) throw new Error("이미 사무실 PC에 맡겼어요.");
+          if (cur.status === "done" || cur.status === "dup" || cur.status === "check") throw new Error("이미 눌렀어요 — 화면을 새로고침해 보세요.");
+          return { ...j, save: { status: "queued", requestedAt: now(), by: "ERP", force: !!partial && force, expect: { stores: r.stores, lines: r.lines, total: r.total } } };
+        }),
+      );
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = async () => {
+    setErr("");
+    try {
+      await change(patchJob(job.id, (j) => (j.save?.clickAt || !SAVE_ACTIVE.includes(j.save?.status) ? j : { ...j, save: { ...j.save, status: "error", note: "취소했어요.", finishedAt: now() } })));
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+  const res = sv.result || {};
+  return (
+    <div className="mt-2 rounded-xl border border-indigo-200 bg-white p-2.5 text-stone-800">
+      <div className="text-sm font-semibold text-stone-900">사입신청 저장</div>
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-stone-600">
+        <span>
+          매장 <b className="text-stone-900">{r.stores}곳</b>
+        </span>
+        <span>
+          <b className="text-stone-900">{r.lines}줄</b>
+        </span>
+        {r.pieces != null && (
+          <span>
+            <b className="text-stone-900">{r.pieces}장</b>
+          </span>
+        )}
+        <span>
+          대납비 합계 <b className="text-base tabular-nums text-stone-900">{won(r.total)}</b>
+        </span>
+        <span className={diff ? "font-semibold text-amber-700" : "text-emerald-700"}>{diff ? `ERP ${won(r.erpTotal)}과 달라요 — SO+ 표 확인` : "ERP 합계와 같아요"}</span>
+      </div>
+      {r.left?.length ? <div className="mt-1 text-xs text-amber-800">직접 할 매장(PC가 매칭 안 한 곳): {r.left.join(", ")}</div> : null}
+      {r.storeRows?.length ? (
+        <div className="mt-1">
+          <button type="button" onClick={() => setOpen((o) => !o)} className="text-[11px] text-indigo-700 underline decoration-dotted">
+            {open ? "매장별 접기" : "매장별 보기"}
+          </button>
+          {open && (
+            <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-[11px] text-stone-600 sm:grid-cols-2">
+              {r.storeRows.map((x, i) => (
+                <li key={i} className="flex justify-between gap-2">
+                  <span className="truncate">{x.store}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {x.lines}줄 · {/\d/.test(x.pay) ? won(String(x.pay).replace(/\D/g, "")) : x.pay}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
+      {savedBefore && (
+        <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900">
+          이미 저장됨 — {dup.state === "saved" ? "이 발주는 [사입신청 저장]으로 저장했어요." : `오늘 SO+ 신청건에 이 발주 줄 ${dup.hit}개가 다 있어요(손으로 저장한 것 같아요).`}
+        </div>
+      )}
+      {partial && !savedNow && (
+        <div className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+          <div className="font-semibold">
+            오늘 SO+ 신청건에 같은 줄이 {partial.hit}개 있어요 (이 발주 {partial.total}줄 중)
+          </div>
+          {sameLines.length ? <div className="mt-0.5 text-amber-800">{sameLines.join(" · ")}</div> : null}
+          <label className="mt-1 flex items-center gap-1.5 font-semibold">
+            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> 같은 줄이 있어도 저장할게요(새로 들어온 주문이에요)
+          </label>
+        </div>
+      )}
+      {editedAfter && !savedNow && !savedBefore && <div className="mt-1 text-[11px] text-amber-700">화면에서 고친 내용은 저장 전이라 안 들어가요 — 변환한 글 그대로 저장해요(고친 걸 넣으려면 저장 → [SO+ 변환까지]부터).</div>}
+      {dup.state === "unknown" && !sv.status && <div className="mt-1 text-[11px] text-stone-500">변환 때 SO+ 신청건을 못 읽었어요 — 누르면 PC가 저장 전에 다시 확인해요.</div>}
+
+      {!savedNow && !savedBefore && !unsure && !active && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!!block || busy}
+            onClick={press}
+            title={block}
+            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:bg-stone-300"
+          >
+            {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} 사입신청 저장 · {won(r.total)}
+          </button>
+          <span className="text-[11px] text-stone-500">{block || "누르면 PC가 중복 확인 → 표 맞추기 → SO+ '변환내용을 저장합니다'를 한 번 눌러요."}</span>
+        </div>
+      )}
+      {sv.status && (
+        <>
+          {(active || sv.steps?.length > 0) && <Steps steps={sv.steps} />}
+          {sv.status === "queued" && <div className="mt-1 text-xs text-indigo-800">사무실 PC에 맡겼어요 — 곧 시작해요.</div>}
+          {active && !sv.clickAt && (
+            <button type="button" onClick={cancel} className="mt-1 flex items-center gap-1 text-xs text-stone-500 hover:text-rose-700">
+              <Square size={11} /> 취소(아직 안 눌렀을 때만)
+            </button>
+          )}
+          {sv.status === "done" && (
+            <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900">
+              사입신청 저장됨 — 신청건 +{res.newOrders}건 · 대납비 {won(res.newCost)} · 줄 다 들어감 ({fmtTime(sv.finishedAt)})
+            </div>
+          )}
+          {sv.status === "dup" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900">이미 저장됨 — {sv.note}</div>}
+          {unsure && <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800">확인 필요 — {sv.note}</div>}
+          {(sv.status === "error" || sv.status === "expired") && <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">안 눌렀어요 — {sv.note} (다시 누를 수 있어요)</div>}
+        </>
+      )}
+      {(savedNow || savedBefore || unsure) && (
+        <a href={SO_INQ} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 underline decoration-dotted">
+          <ExternalLink size={11} /> SO+ 신청건 화면 열기
+        </a>
+      )}
+      {err && <div className="mt-1 text-xs text-rose-700">{err}</div>}
+    </div>
+  );
+}
+
+/** 저장 옆 — 저장한 발주를 SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭 → 다시 변환 → (세원이 누르면) 사입신청 저장 */
 export function SoPlusBar({ online, savedId, title, isSaved }) {
   const { job, beat, change } = useJob(PLUS, online);
   const [err, setErr] = useState("");
   const pc = pcState(beat);
-  const active = ACTIVE.includes(job?.status);
+  const active = ACTIVE.includes(job?.status) || SAVE_ACTIVE.includes(job?.save?.status);
   const mine = job && job.orderId === savedId;
   const go = async () => {
     setErr("");
     try {
-      await change(startJob({ orderId: savedId, title: title || "" }));
+      await change((v) => {
+        if (SAVE_ACTIVE.includes(v.job?.save?.status)) throw new Error("사입신청 저장이 도는 중이에요 — 끝난 뒤에 다시 눌러 주세요.");
+        return startJob({ orderId: savedId, title: title || "" })(v);
+      });
     } catch (e) {
       setErr(e.message);
     }
@@ -323,7 +481,7 @@ export function SoPlusBar({ online, savedId, title, isSaved }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-stone-800">SO+ 변환까지 (사무실 PC)</div>
-          <div className="text-[11px] text-stone-500">저장한 발주를 SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭(확실한 것만) → 다시 변환. '변환내용을 저장합니다'는 SO+ 화면에서 직접 눌러요.</div>
+          <div className="text-[11px] text-stone-500">저장한 발주를 SO+ 엑셀 붙여넣기 → 변환 → 매장 매칭(확실한 것만) → 다시 변환. 끝나면 금액을 보고 [사입신청 저장]을 누르면 SO+ 저장까지 해요.</div>
         </div>
         <button
           type="button"
@@ -332,7 +490,7 @@ export function SoPlusBar({ online, savedId, title, isSaved }) {
           title={!isSaved ? "먼저 저장해 주세요" : !pc.ok ? pc.why : ""}
           className="flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-800 hover:border-indigo-500 disabled:border-stone-200 disabled:text-stone-400"
         >
-          {active ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} {active ? "SO+ 변환 중" : "SO+ 변환까지"}
+          {active ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} {SAVE_ACTIVE.includes(job?.save?.status) ? "사입신청 저장 중" : active ? "SO+ 변환 중" : "SO+ 변환까지"}
         </button>
       </div>
       {!isSaved && <div className="mt-1 text-[11px] text-amber-700">지금 발주를 먼저 저장해야 눌려요(저장한 글 그대로 넣어요).</div>}
@@ -379,10 +537,12 @@ export function SoPlusBar({ online, savedId, title, isSaved }) {
               ) : (
                 <>아직 매칭 안 된 매장이 있어요 — {(r.stillUnmatched || []).join(", ")}. SO+ 에서 직접 매칭한 뒤 변환해 주세요.</>
               )}
-              {r.todayBefore ? <div className="mt-1 font-semibold text-rose-700">⚠ SO+ 오늘 신청건이 이미 {r.todayBefore}건({won(r.todayCost)}) 있어요 — 같은 발주를 또 저장하면 중복이에요.</div> : null}
+              {!r.dup && r.todayBefore ? <div className="mt-1 font-semibold text-rose-700">⚠ SO+ 오늘 신청건이 이미 {r.todayBefore}건({won(r.todayCost)}) 있어요 — 같은 발주를 또 저장하면 중복이에요.</div> : null}
               <a href="https://qop.sosolution.net/excel/excel" target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 font-semibold underline decoration-dotted">
-                <ExternalLink size={11} /> SO+ 엑셀 사입 관리 열기 — 표 확인하고 '변환내용을 저장합니다'는 직접
+                <ExternalLink size={11} /> SO+ 엑셀 사입 관리 열기(표 직접 보기)
               </a>
+              {r.converted && r.textHash && <PlusSave job={job} beat={beat} pc={pc} change={change} editedAfter={mine && !isSaved} />}
+              {r.converted && !r.textHash && <div className="mt-1 text-[11px] text-stone-500">[사입신청 저장]은 새로 변환한 것부터 나와요 — [SO+ 변환까지]를 한 번 더 눌러 주세요.</div>}
             </div>
           )}
           <JobTail job={job} err={err} onStop={act((j) => ({ ...j, status: "stopped" }))} onResume={act((j) => ({ ...j, status: "queued", error: null, finishedAt: null }))} />
