@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PackageCheck, RefreshCw, AlertTriangle, CircleCheck, Clock3, Truck } from "lucide-react";
+import { PackageCheck, RefreshCw, AlertTriangle, CircleCheck, Clock3, Truck, ExternalLink, ChevronDown, Check as CheckIcon } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { when } from "../lib/cs";
 import { newId } from "../lib/id";
@@ -9,22 +9,89 @@ import { newId } from "../lib/id";
  * "반품수거완료 뜨면 확인해서 erp에 알려줘 · 넥스트팩에서 양품화 됐는지 · 반품 배송비가 환불금 공제예정이면 그냥 반품 완료처리,
  *  반품사유가 단순변심 외(제품불량 등)면 확인 — 고객이 반품비 안 내려고 그렇게 신청한 걸 수도."
  * 사무실 PC poclo-cafe24/npay_returns.py 가 30분마다(9~22시) settings npay_returns 에 — 네이버페이센터 반품관리(요청·수거중·수거완료) +
- * 반품배송비 창(결제방법) + 넥스트팩 '반품 내역'(np_returns). ⛔ '반품 완료처리'(환불)는 세원이 네이버페이센터에서 직접 — 여기선 판단만.
+ * 반품배송비 창(결제방법) + 넥스트팩 '반품 내역'(np_returns).
+ *
+ * 12/3 세원 "네이버페이 반품건도 버튼 만들어줘. 누르면 반품 완료 처리할 수 있게. 파손 및 불량건이나 판매자한테 직접 송금건은 내가 한번 더 확인하고" (방향성 전달):
+ *   칸 = 바로 완료 가능(ok) · 세원 확인 필요(check + wait = 넥스트팩 검수 전) · 수거 전 · 처리됨(수거완료 목록에서 빠짐, 3일).
+ *   줄마다 [네이버페이에서 완료 처리] = 상품주문번호를 복사하고 반품관리를 새 탭으로 연다(네이버페이센터는 줄마다 열 주소가 없다 — 화면 주소가 안 바뀜, 12/3 확인).
+ *   확인 필요 칸은 [확인함]을 켜야 단추가 켜진다. ⛔ '반품 완료처리'(= 환불)는 세원이 네이버페이센터에서 직접 — 자동 클릭 없음.
  */
 const NPAY_RETURN_URL = "https://admin.pay.naver.com/o/v3/claim/return";
 const V = {
   ok: { label: "완료 처리해도 돼요", tone: "bg-emerald-100 text-emerald-800", Icon: CircleCheck },
   check: { label: "확인 필요", tone: "bg-rose-100 text-rose-800", Icon: AlertTriangle },
-  wait: { label: "넥스트팩 검수 기다림", tone: "bg-amber-100 text-amber-900", Icon: Clock3 },
+  wait: { label: "넥스트팩 검수 전", tone: "bg-amber-100 text-amber-900", Icon: Clock3 },
   pickup: { label: "수거 전", tone: "bg-stone-100 text-stone-600", Icon: Truck },
+  done: { label: "처리됨", tone: "bg-stone-100 text-stone-500", Icon: CheckIcon },
 };
-const ORDER = { check: 0, ok: 1, wait: 2, pickup: 3 };
 const STAGE = { req: "반품요청", pickup: "수거중", collected: "수거완료" };
 const md = (s) => (s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : "");
+const won = (n) => `${Number(n || 0).toLocaleString()}원`;
+const cleanName = (p) => String(p || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "");
+const feeHowShort = (h) => String(h || "").replace(/\s*\(.*\)\s*$/, "").trim();
+const isDeduct = (r) => /공제/.test(r.feeHow || "");
+/** 반품비를 손님이 판매자에게 따로 보내는 방식(공제가 아님) */
+const isDirect = (r) => !!r.fee && /송금|직접|계좌|입금/.test(r.feeHow || "");
+/** 환불 예정(대략) — 주문 금액에서 공제 반품비·기타 반품비를 뺀다 */
+function refundOf(r) {
+  if (!r.amount) return null;
+  const fee = isDeduct(r) ? Number(r.feeBilled ?? r.fee ?? 0) : 0;
+  const etc = Number(r.etcFee || 0);
+  return { total: r.amount - fee - etc, fee, etc };
+}
+const sectionOf = (r) => (r.verdict === "ok" ? "ok" : r.verdict === "check" || r.verdict === "wait" ? "check" : r.verdict === "done" ? "done" : "pickup");
+
+/** 이 기기에 남기는 것 — 확인함·연 시각(새로고침해도 유지) */
+function useLocal(key) {
+  const [v, setV] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(key) || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const put = (id, val) =>
+    setV((s) => {
+      const n = { ...s };
+      if (val == null) delete n[id];
+      else n[id] = val;
+      try {
+        localStorage.setItem(key, JSON.stringify(n));
+      } catch {
+        /* 저장 못 해도 화면은 그대로 */
+      }
+      return n;
+    });
+  return [v, put];
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const t = document.createElement("textarea");
+      t.value = text;
+      t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.appendChild(t);
+      t.select();
+      const ok = document.execCommand("copy");
+      t.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
 
 export default function NpayReturns({ online }) {
   const [v, setV] = useState(null);
   const [msg, setMsg] = useState("");
+  const [confirmed, setConfirmed] = useLocal("poclo_npr_confirmed");
+  const [opened, setOpened] = useLocal("poclo_npr_opened");
+  const [showPickup, setShowPickup] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   useEffect(() => {
     let alive = true;
     const load = () => loadKey("npay_returns", online, null).then((x) => alive && setV(x)).catch(() => {});
@@ -37,67 +104,127 @@ export default function NpayReturns({ online }) {
       off2();
     };
   }, [online]);
-  const rows = [...(v?.rows || [])].sort((a, b) => (ORDER[a.verdict] ?? 9) - (ORDER[b.verdict] ?? 9) || String(a.collectedAt || a.requestedAt).localeCompare(String(b.collectedAt || b.requestedAt)));
-  const n = (k) => rows.filter((r) => r.verdict === k).length;
-  const refresh = async () => {
+  const rows = [...(v?.rows || [])].sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
+  const sec = { ok: [], check: [], pickup: [], done: [] };
+  for (const r of rows) sec[sectionOf(r)].push(r);
+  sec.done.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
+  const refresh = async (text) => {
     await changeKey("cs_queue", online, (q) => ({ ...(q || {}), items: [...((q || {}).items || []), { id: newId("q"), kind: "npay_returns", at: new Date().toISOString() }] }), { items: [] });
-    setMsg("사무실 PC에 네이버페이 반품·넥스트팩 다시 읽기를 맡겼어요 — 1~2분 뒤 바뀌어요.");
+    setMsg(text || "사무실 PC에 네이버페이 반품·넥스트팩 다시 읽기를 맡겼어요 — 1~2분 뒤 바뀌어요.");
   };
+  const open = async (r) => {
+    const ok = await copyText(r.id);
+    setOpened(r.id, new Date().toISOString());
+    setMsg(ok ? `상품주문번호 ${r.id} 를 복사했어요 — 열린 네이버페이센터에서 '반품수거완료' 누르고 Ctrl+F → Ctrl+V 로 그 줄을 찾아 체크 → [반품 완료처리]` : `상품주문번호 ${r.id} — 복사가 안 됐어요, 직접 보고 찾아 주세요`);
+  };
+  const card = (k, label, n, tone, box, onClick) => (
+    <button type="button" key={k} onClick={onClick} disabled={!n} className={"rounded-xl px-3 py-2.5 text-left ring-1 disabled:cursor-default " + (n ? box : "bg-white ring-stone-200")}>
+      <span className="block text-xs font-semibold text-stone-600">{label}</span>
+      <span className={"block text-2xl leading-tight font-bold tabular-nums " + (n ? tone : "text-stone-300")}>{n}</span>
+    </button>
+  );
+  const jump = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <section className="mb-4 rounded-2xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-4 pb-2">
         <PackageCheck size={17} className="text-green-700" />
-        <h3 className="text-base font-bold text-stone-900">네이버페이 반품 — 완료 처리 판단</h3>
+        <h3 className="text-base font-bold text-stone-900">네이버페이 반품 — 완료 처리</h3>
         <span className="ml-auto flex items-center gap-1 text-[11px] text-stone-400">
           {v?.at ? `${when(v.at)} 읽음` : "아직 안 읽음"}
-          <button type="button" onClick={refresh} className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800">
+          <button type="button" onClick={() => refresh()} className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800">
             <RefreshCw size={11} /> 다시 읽기
           </button>
         </span>
       </div>
       <div className="grid grid-cols-3 gap-2 px-4 pb-3">
-        {[
-          ["ok", "완료 처리 가능", "text-emerald-700", "ring-emerald-200 bg-emerald-50/60"],
-          ["check", "확인 필요", "text-rose-700", "ring-rose-200 bg-rose-50/60"],
-          ["wait", "검수 기다림 · 수거 전", "text-amber-700", "ring-stone-200 bg-white"],
-        ].map(([k, label, tone, box]) => {
-          const c = k === "wait" ? n("wait") + n("pickup") : n(k);
-          return (
-            <div key={k} className={"rounded-xl px-3 py-2.5 ring-1 " + (c ? box : "ring-stone-200 bg-white")}>
-              <span className="block text-xs font-semibold text-stone-600">{label}</span>
-              <span className={"block text-2xl leading-tight font-bold tabular-nums " + (c ? tone : "text-stone-300")}>{c}</span>
-            </div>
-          );
-        })}
+        {card("ok", "바로 완료 가능", sec.ok.length, "text-emerald-700", "bg-emerald-50/60 ring-emerald-200 hover:bg-emerald-50", () => jump("npr-ok"))}
+        {card("check", "세원 확인 필요", sec.check.length, "text-rose-700", "bg-rose-50/60 ring-rose-200 hover:bg-rose-50", () => jump("npr-check"))}
+        {card("pickup", "수거 전", sec.pickup.length, "text-stone-600", "bg-white ring-stone-200 hover:bg-stone-50", () => (setShowPickup(true), setTimeout(() => jump("npr-pickup"), 50)))}
       </div>
-      {n("ok") > 0 && (
-        <div className="mx-4 mb-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-950 ring-1 ring-emerald-200">
-          <p className="font-bold">완료 처리하는 곳 — 환불이 나가는 단추라 세원이 직접 눌러요</p>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px]">
-            <li>
-              <a href={NPAY_RETURN_URL} target="_blank" rel="noreferrer" className="font-semibold underline">
-                네이버페이센터 › 판매관리 › 반품관리
-              </a>{" "}
-              (주문형)
-            </li>
-            <li>맨 위 '반품수거완료 N건' 숫자를 눌러요</li>
-            <li>아래 초록 카드의 상품주문번호 줄 체크 → 표 아래 [반품 완료처리]</li>
-            <li>환불보류가 '보류중'이면 먼저 [환불보류 해제]가 필요할 수 있어요</li>
-          </ol>
+      {sec.ok.length + sec.check.length > 0 && (
+        <div className="mx-4 mb-3 rounded-xl bg-stone-50 px-3.5 py-2.5 text-[13px] text-stone-700 ring-1 ring-stone-200">
+          <b className="text-stone-900">환불이 나가는 단추라 세원이 네이버페이센터에서 직접 눌러요.</b> 줄의 <b>[네이버페이에서 완료 처리]</b> → 상품주문번호가 복사되고 반품관리가 새 탭으로 열려요 →
+          맨 위 '반품수거완료 N건' → Ctrl+F · Ctrl+V 로 그 줄 찾기 → 체크 → <b>[반품 완료처리]</b>. 환불보류가 '보류중'이면 [환불보류 해제]가 먼저일 수 있어요. 처리하면 다음 읽기(30분 안, 또는 [다시 읽기])에 '처리됨'으로 옮겨요.
         </div>
       )}
-      {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
+      {msg && <p className="mx-4 mb-2 rounded-lg bg-sky-50 px-3 py-1.5 text-xs text-sky-900">{msg}</p>}
       {v?.error && <p className="mx-4 mb-2 rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-800">{v.error}</p>}
       {!rows.length ? (
         <p className="px-4 pb-4 text-sm text-stone-400">{v ? "지금은 네이버페이 반품이 없어요." : "사무실 PC가 처음 읽으면 여기에 떠요."}</p>
       ) : (
-        <ul className="space-y-2.5 px-3 pb-4 sm:px-4">
-          {rows.map((r) => (
-            <NpayRow key={r.id || r.orderNo + r.product} r={r} />
-          ))}
-        </ul>
+        <div className="space-y-4 px-3 pb-4 sm:px-4">
+          {sec.ok.length > 0 && (
+            <Section id="npr-ok" title="바로 완료 가능" n={sec.ok.length} hint="수거완료 · 단순 변심 · 반품비 환불금 공제 · 넥스트팩 양품" tone="text-emerald-800" dot="bg-emerald-500">
+              {sec.ok.map((r) => (
+                <NpayRow key={r.id} r={r} ready opened={opened[r.id]} onOpen={() => open(r)} />
+              ))}
+            </Section>
+          )}
+          {sec.check.length > 0 && (
+            <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 불량·보류·검수 전 — [확인함]을 켜야 단추가 켜져요" tone="text-rose-800" dot="bg-rose-500">
+              {sec.check.map((r) => (
+                <NpayRow key={r.id} r={r} confirmable confirmed={!!confirmed[r.id]} onConfirm={(on) => setConfirmed(r.id, on ? new Date().toISOString() : null)} ready={!!confirmed[r.id]} opened={opened[r.id]} onOpen={() => open(r)} />
+              ))}
+            </Section>
+          )}
+          {sec.pickup.length > 0 && (
+            <div id="npr-pickup" className="scroll-mt-4">
+              <button type="button" onClick={() => setShowPickup(!showPickup)} className="flex w-full items-center gap-2 px-1 text-left">
+                <span className="h-2 w-2 rounded-full bg-stone-400" />
+                <span className="text-sm font-bold text-stone-600">수거 전 {sec.pickup.length}건</span>
+                <span className="text-[11px] text-stone-400">반품요청·수거중 — 수거가 끝나야 완료 처리할 수 있어요</span>
+                <ChevronDown size={14} className={"ml-auto text-stone-400 " + (showPickup ? "rotate-180" : "")} />
+              </button>
+              {showPickup && (
+                <ul className="mt-2 space-y-2.5">
+                  {sec.pickup.map((r) => (
+                    <NpayRow key={r.id} r={r} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {sec.done.length > 0 && (
+            <div>
+              <button type="button" onClick={() => setShowDone(!showDone)} className="flex w-full items-center gap-2 px-1 text-left">
+                <span className="h-2 w-2 rounded-full bg-stone-300" />
+                <span className="text-sm font-bold text-stone-500">처리됨 {sec.done.length}건</span>
+                <span className="text-[11px] text-stone-400">수거완료 목록에서 빠진 것(반품 완료처리 · 거부 · 교환으로 바뀜) — 3일 보여요</span>
+                <ChevronDown size={14} className={"ml-auto text-stone-400 " + (showDone ? "rotate-180" : "")} />
+              </button>
+              {showDone && (
+                <ul className="mt-2 divide-y divide-stone-100 rounded-xl bg-stone-50 px-3 py-1 text-xs text-stone-600">
+                  {sec.done.map((r) => (
+                    <li key={r.id} className="flex flex-wrap items-center gap-x-2 py-1.5">
+                      <span className="rounded-full bg-stone-200 px-1.5 py-px text-[10px] font-semibold text-stone-600">처리됨 {r.doneAt ? when(r.doneAt) : ""}</span>
+                      <span className="min-w-0 truncate text-stone-800">{cleanName(r.product)}</span>
+                      <span>{r.option}</span>
+                      <span className="text-stone-400">{r.buyer}</span>
+                      <span className="ml-auto font-mono text-[11px] text-stone-400">{r.id}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </section>
+  );
+}
+
+function Section({ id, title, n, hint, tone, dot, children }) {
+  return (
+    <div id={id} className="scroll-mt-4">
+      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1">
+        <span className={"h-2 w-2 rounded-full " + dot} />
+        <span className={"text-sm font-bold " + tone}>
+          {title} <span className="tabular-nums">{n}건</span>
+        </span>
+        <span className="text-[11px] text-stone-500">{hint}</span>
+      </div>
+      <ul className="space-y-2.5">{children}</ul>
+    </div>
   );
 }
 
@@ -110,24 +237,34 @@ function Check({ ok, wait, children }) {
     </li>
   );
 }
-function NpayRow({ r }) {
+function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onConfirm, opened, onOpen }) {
   const t = V[r.verdict] || V.pickup;
   const simple = /단순\s*변심/.test(r.reason || "");
-  const deduct = /공제/.test(r.feeHow || "");
+  const deduct = isDeduct(r);
+  const direct = isDirect(r);
   const np = r.np;
   const npOk = np?.grade === "good";
   const npWait = !np || np.grade === "wait" || !np.grade;
+  const refund = refundOf(r);
+  const canAct = r.stage === "collected" && (ready || !confirmable);
+  // 버튼 옆 한 줄 — 사유 · 반품비 결제방법 · 넥스트팩 · 환불 예정
+  const summary = [
+    `사유 ${r.reason || "없음"}`,
+    `반품비 ${r.fee ? won(r.feeBilled ?? r.fee) : "0원"}${r.feeHow ? ` ${feeHowShort(r.feeHow)}` : ""}`,
+    `넥스트팩 ${np ? `${np.stat || ""}${np.grade === "good" ? "·양품" : np.grade === "bad" ? "·불량" : np.grade === "hold" ? "·보류" : ""}${np.on ? `(${md(np.on)})` : ""}` : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}`,
+    refund ? `환불 예정 약 ${won(refund.total)}${refund.fee || refund.etc ? ` (주문 ${won(r.amount)}${refund.fee ? ` − 반품비 ${won(refund.fee)}` : ""}${refund.etc ? ` − 기타 ${won(refund.etc)}` : ""})` : ""}` : "",
+  ].filter(Boolean);
   return (
     <li className={"rounded-xl border border-l-4 border-stone-200 bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] " + (BAR[r.verdict] || BAR.pickup)}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold text-stone-900" title={r.product}>
-            {String(r.product || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "")}
+            {cleanName(r.product)}
           </p>
           <p className="text-sm text-stone-500">
             {r.option}
             {r.qty > 1 && ` · ${r.qty}장`}
-            {r.amount ? ` · ${Number(r.amount).toLocaleString()}원` : ""}
+            {r.amount ? ` · ${won(r.amount)}` : ""}
           </p>
         </div>
         <span className={"inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-bold " + t.tone}>
@@ -137,22 +274,51 @@ function NpayRow({ r }) {
       <ul className="mt-2 grid gap-1 text-[13px] sm:grid-cols-3">
         <Check ok={simple}>사유 {r.reason || "없음"}</Check>
         <Check ok={deduct} wait={!r.fee && !r.feeHow}>
-          반품비 {r.fee ? `${Number(r.fee).toLocaleString()}원` : "0원"}
-          {r.feeHow ? ` · ${r.feeHow.replace(/\s*\(.*\)\s*$/, "")}` : ""}
+          반품비 {r.fee ? won(r.fee) : "0원"}
+          {r.feeHow ? ` · ${feeHowShort(r.feeHow)}` : ""}
         </Check>
         <Check ok={npOk} wait={npWait && !(np && (np.grade === "bad" || np.grade === "hold"))}>
           넥스트팩 {np ? np.stat : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}
         </Check>
       </ul>
-      {(r.why?.length > 0 || r.hint) && (
+      {(r.why?.length > 0 || r.hint || r.verdict === "wait" || direct) && (
         <ul className="mt-2 space-y-0.5 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs">
           {(r.why || []).map((w, i) => (
             <li key={i} className="text-rose-700">
               · {w}
             </li>
           ))}
+          {r.verdict === "wait" && <li className="text-amber-800">· 넥스트팩이 아직 검수하지 않았어요 — 물건 상태를 모른 채 환불이 나가요</li>}
+          {direct && <li className="font-semibold text-rose-800">· 반품비 {won(r.feeBilled ?? r.fee)}을 손님이 판매자에게 직접 보내는 방식이에요 — 통장에 입금됐는지 먼저 확인하고 눌러 주세요</li>}
           {r.hint && <li className="text-sky-800">· {r.hint}</li>}
         </ul>
+      )}
+      {r.stage === "collected" && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-stone-100 pt-2.5">
+          {confirmable && (
+            <label className={"flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold ring-1 " + (confirmed ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-300")}>
+              <input type="checkbox" checked={confirmed} onChange={(e) => onConfirm?.(e.target.checked)} className="accent-emerald-700" />
+              {direct ? "반품비 입금까지 확인했어요" : "확인했어요"}
+            </label>
+          )}
+          {canAct ? (
+            <a
+              href={NPAY_RETURN_URL}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => onOpen?.()}
+              className="flex items-center gap-1.5 rounded-xl bg-green-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-green-800"
+            >
+              <ExternalLink size={14} /> 네이버페이에서 완료 처리
+            </a>
+          ) : (
+            <button type="button" disabled className="flex cursor-not-allowed items-center gap-1.5 rounded-xl bg-stone-200 px-3.5 py-2 text-sm font-semibold text-stone-400" title="먼저 '확인했어요'를 켜 주세요">
+              <ExternalLink size={14} /> 네이버페이에서 완료 처리
+            </button>
+          )}
+          <span className="w-full text-xs text-stone-600 sm:w-auto sm:min-w-0 sm:flex-1">{summary.join(" · ")}</span>
+          {opened && <span className="w-full text-[11px] text-sky-700">{when(opened)} 열었어요 — 처리했으면 [다시 읽기]를 누르면 '처리됨'으로 옮겨요</span>}
+        </div>
       )}
       <p className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-stone-500">
         <span>
