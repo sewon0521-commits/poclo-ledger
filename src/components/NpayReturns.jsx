@@ -15,6 +15,10 @@ import { newId } from "../lib/id";
  *   칸 = 바로 완료 가능(ok) · 세원 확인 필요(check + wait = 넥스트팩 검수 전) · 수거 전 · 처리됨(수거완료 목록에서 빠짐, 3일).
  *   줄마다 [네이버페이에서 완료 처리] = 상품주문번호를 복사하고 반품관리를 새 탭으로 연다(네이버페이센터는 줄마다 열 주소가 없다 — 화면 주소가 안 바뀜, 12/3 확인).
  *   확인 필요 칸은 [확인함]을 켜야 단추가 켜진다. ⛔ '반품 완료처리'(= 환불)는 세원이 네이버페이센터에서 직접 — 자동 클릭 없음.
+ * 12/3 밤 세원 "반품교환에서 네이버페이 양품화 완료된것만 네이버페이에서 완료처리 가능하게" (방향성 전달):
+ *   단추는 넥스트팩 반품 내역 상태에 '양품'이 있을 때만(npYang). PC 의 grade 는 '수거완료'도 good 으로 보지만 화면은 그걸 양품으로 안 친다 —
+ *   양품이 아니면(검수 전·이동 중·수거완료·보류·불량·넥스트팩에서 못 찾음) 단추를 끄고 이유 한 줄, [확인했어요]를 켜도 안 켜짐.
+ *   PC 가 ok 로 본 줄도 양품이 아니면 화면에선 '넥스트팩 검수 전'(확인 필요 칸)으로 옮긴다(vOf). PC 코드는 그대로.
  */
 const NPAY_RETURN_URL = "https://admin.pay.naver.com/o/v3/claim/return";
 const V = {
@@ -39,7 +43,24 @@ function refundOf(r) {
   const etc = Number(r.etcFee || 0);
   return { total: r.amount - fee - etc, fee, etc };
 }
-const sectionOf = (r) => (r.verdict === "ok" ? "ok" : r.verdict === "check" || r.verdict === "wait" ? "check" : r.verdict === "done" ? "done" : "pickup");
+/** 넥스트팩 양품화 완료 — 상태 글에 '양품'이 있고 불량·보류가 아님 ('수거완료'·'반품완료'만으로는 아님) */
+const npYang = (np) => !!np && /양품/.test(np.stat || "") && !/불량|보류/.test(np.stat || "") && np.grade !== "bad" && np.grade !== "hold";
+/** 양품이 아니면 단추를 끄는 이유 한 줄 */
+function npBlock(r) {
+  const np = r.np;
+  if (npYang(np)) return "";
+  if (!np) return "넥스트팩에서 아직 못 찾았어요 — 양품 되면 켜져요";
+  const st = np.stat || "상태 모름";
+  if (np.grade === "bad" || /불량/.test(st)) return `넥스트팩 ${st} — 불량 판정이라 단추를 꺼 뒀어요(넥스트팩·손님과 먼저 정리)`;
+  if (np.grade === "hold" || /보류/.test(st)) return `넥스트팩 ${st} — 보류예요, 양품 되면 켜져요`;
+  return `넥스트팩 ${st} — 아직 양품화 전이에요, 양품 되면 켜져요`;
+}
+/** 화면에서 쓰는 판단 — PC 가 ok 로 봐도 양품이 아니면 검수 전 */
+const vOf = (r) => (r.verdict === "ok" && !npYang(r.np) ? "wait" : r.verdict);
+const sectionOf = (r) => {
+  const v = vOf(r);
+  return v === "ok" ? "ok" : v === "check" || v === "wait" ? "check" : v === "done" ? "done" : "pickup";
+};
 
 /** 이 기기에 남기는 것 — 확인함·연 시각(새로고침해도 유지) */
 function useLocal(key) {
@@ -154,14 +175,14 @@ export default function NpayReturns({ online }) {
       ) : (
         <div className="space-y-4 px-3 pb-4 sm:px-4">
           {sec.ok.length > 0 && (
-            <Section id="npr-ok" title="바로 완료 가능" n={sec.ok.length} hint="수거완료 · 단순 변심 · 반품비 환불금 공제 · 넥스트팩 양품" tone="text-emerald-800" dot="bg-emerald-500">
+            <Section id="npr-ok" title="바로 완료 가능" n={sec.ok.length} hint="수거완료 · 단순 변심 · 반품비 환불금 공제 · 넥스트팩 양품화 완료" tone="text-emerald-800" dot="bg-emerald-500">
               {sec.ok.map((r) => (
                 <NpayRow key={r.id} r={r} ready opened={opened[r.id]} onOpen={() => open(r)} />
               ))}
             </Section>
           )}
           {sec.check.length > 0 && (
-            <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 불량·보류·검수 전 — [확인함]을 켜야 단추가 켜져요" tone="text-rose-800" dot="bg-rose-500">
+            <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 양품화 전(검수 전·불량·보류) — 단추는 양품일 때만, 양품이면 [확인했어요]를 켜야 켜져요" tone="text-rose-800" dot="bg-rose-500">
               {sec.check.map((r) => (
                 <NpayRow key={r.id} r={r} confirmable confirmed={!!confirmed[r.id]} onConfirm={(on) => setConfirmed(r.id, on ? new Date().toISOString() : null)} ready={!!confirmed[r.id]} opened={opened[r.id]} onOpen={() => open(r)} />
               ))}
@@ -238,20 +259,21 @@ function Check({ ok, wait, children }) {
   );
 }
 function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onConfirm, opened, onOpen }) {
-  const t = V[r.verdict] || V.pickup;
+  const t = V[vOf(r)] || V.pickup;
   const simple = /단순\s*변심/.test(r.reason || "");
   const deduct = isDeduct(r);
   const direct = isDirect(r);
   const np = r.np;
-  const npOk = np?.grade === "good";
-  const npWait = !np || np.grade === "wait" || !np.grade;
+  const npOk = npYang(np);
+  const npWait = !npOk && !(np && (np.grade === "bad" || np.grade === "hold" || /불량|보류/.test(np.stat || "")));
+  const block = npBlock(r);
   const refund = refundOf(r);
-  const canAct = r.stage === "collected" && (ready || !confirmable);
+  const canAct = r.stage === "collected" && npOk && (ready || !confirmable);
   // 버튼 옆 한 줄 — 사유 · 반품비 결제방법 · 넥스트팩 · 환불 예정
   const summary = [
     `사유 ${r.reason || "없음"}`,
     `반품비 ${r.fee ? won(r.feeBilled ?? r.fee) : "0원"}${r.feeHow ? ` ${feeHowShort(r.feeHow)}` : ""}`,
-    `넥스트팩 ${np ? `${np.stat || ""}${np.grade === "good" ? "·양품" : np.grade === "bad" ? "·불량" : np.grade === "hold" ? "·보류" : ""}${np.on ? `(${md(np.on)})` : ""}` : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}`,
+    `넥스트팩 ${np ? `${np.stat || ""}${npOk && !/양품/.test(np.stat || "") ? "·양품" : ""}${np.on ? `(${md(np.on)})` : ""}` : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}`,
     refund ? `환불 예정 약 ${won(refund.total)}${refund.fee || refund.etc ? ` (주문 ${won(r.amount)}${refund.fee ? ` − 반품비 ${won(refund.fee)}` : ""}${refund.etc ? ` − 기타 ${won(refund.etc)}` : ""})` : ""}` : "",
   ].filter(Boolean);
   return (
@@ -277,18 +299,17 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
           반품비 {r.fee ? won(r.fee) : "0원"}
           {r.feeHow ? ` · ${feeHowShort(r.feeHow)}` : ""}
         </Check>
-        <Check ok={npOk} wait={npWait && !(np && (np.grade === "bad" || np.grade === "hold"))}>
+        <Check ok={npOk} wait={npWait}>
           넥스트팩 {np ? np.stat : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}
         </Check>
       </ul>
-      {(r.why?.length > 0 || r.hint || r.verdict === "wait" || direct) && (
+      {(r.why?.length > 0 || r.hint || direct) && (
         <ul className="mt-2 space-y-0.5 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs">
           {(r.why || []).map((w, i) => (
             <li key={i} className="text-rose-700">
               · {w}
             </li>
           ))}
-          {r.verdict === "wait" && <li className="text-amber-800">· 넥스트팩이 아직 검수하지 않았어요 — 물건 상태를 모른 채 환불이 나가요</li>}
           {direct && <li className="font-semibold text-rose-800">· 반품비 {won(r.feeBilled ?? r.fee)}을 손님이 판매자에게 직접 보내는 방식이에요 — 통장에 입금됐는지 먼저 확인하고 눌러 주세요</li>}
           {r.hint && <li className="text-sky-800">· {r.hint}</li>}
         </ul>
@@ -312,10 +333,11 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
               <ExternalLink size={14} /> 네이버페이에서 완료 처리
             </a>
           ) : (
-            <button type="button" disabled className="flex cursor-not-allowed items-center gap-1.5 rounded-xl bg-stone-200 px-3.5 py-2 text-sm font-semibold text-stone-400" title="먼저 '확인했어요'를 켜 주세요">
+            <button type="button" disabled className="flex cursor-not-allowed items-center gap-1.5 rounded-xl bg-stone-200 px-3.5 py-2 text-sm font-semibold text-stone-400" title={block || "먼저 '확인했어요'를 켜 주세요"}>
               <ExternalLink size={14} /> 네이버페이에서 완료 처리
             </button>
           )}
+          {!canAct && <span className={"w-full text-xs font-semibold " + (block ? (/불량/.test(block) ? "text-rose-700" : "text-amber-800") : "text-stone-500")}>{block || "먼저 '확인했어요'를 켜면 단추가 켜져요"}</span>}
           <span className="w-full text-xs text-stone-600 sm:w-auto sm:min-w-0 sm:flex-1">{summary.join(" · ")}</span>
           {opened && <span className="w-full text-[11px] text-sky-700">{when(opened)} 열었어요 — 처리했으면 [다시 읽기]를 누르면 '처리됨'으로 옮겨요</span>}
         </div>
