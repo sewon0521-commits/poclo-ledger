@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Loader2, Check, X, TriangleAlert, Square, RotateCcw, Monitor, CircleDashed, ExternalLink } from "lucide-react";
+import { Play, Loader2, Check, X, TriangleAlert, Square, RotateCcw, Monitor, CircleDashed, ExternalLink, Minus } from "lucide-react";
 import { loadKey, changeKey, watchKeys } from "../lib/shoot";
 
 /**
@@ -82,9 +82,9 @@ function Steps({ steps }) {
       {steps.map((s) => (
         <li key={s.key} className="flex items-start gap-1.5 text-xs">
           <span className="mt-0.5 shrink-0">
-            {s.state === "ok" ? <Check size={13} className="text-emerald-600" /> : s.state === "run" ? <Loader2 size={13} className="animate-spin text-indigo-600" /> : s.state === "err" ? <X size={13} className="text-rose-600" /> : <CircleDashed size={13} className="text-stone-300" />}
+            {s.state === "ok" ? <Check size={13} className="text-emerald-600" /> : s.state === "run" ? <Loader2 size={13} className="animate-spin text-indigo-600" /> : s.state === "err" ? <X size={13} className="text-rose-600" /> : s.state === "skip" ? <Minus size={13} className="text-stone-400" /> : <CircleDashed size={13} className="text-stone-300" />}
           </span>
-          <span className={s.state === "wait" ? "text-stone-400" : "text-stone-700"}>
+          <span className={s.state === "wait" || s.state === "skip" ? "text-stone-400" : "text-stone-700"}>
             <span className="font-semibold">{s.label}</span>
             {s.note ? <span className="text-stone-500"> — {s.note}</span> : null}
           </span>
@@ -263,7 +263,15 @@ export function SoRunBar({ online }) {
           }
         />
       )}
-      {job?.status === "done" && (
+      {job?.status === "done" && job.upto === "pack" && (
+        // 12/3 세원 "전표요청 전까지만 해줘. 그래도 주문은 들어가야되니까" — 13시 예약은 합포·출력까지만
+        <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+          <span className="font-semibold">주문 넣기 끝</span> · 이지오토 새 주문 {r.orders ?? 0}건 · 매칭 {r.matched ?? 0}건
+          {r.answered ? `(세원이 고름 ${r.answered})` : ""}
+          {r.kept ? ` · 남겨 둠 ${r.kept}건` : ""} — 입고요청 전표·엑셀은 밤에 [발주 시작]을 누르면 만들어요
+        </div>
+      )}
+      {job?.status === "done" && job.upto !== "pack" && (
         <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
           <span className="font-semibold">{String(r.title || "").split("_포클로")[0]}</span> · {r.products}줄 · {r.qty}장 · 새 주문 {r.orders ?? "?"}건 · 매칭 {r.matched ?? 0}건
           {r.answered ? `(세원이 고름 ${r.answered})` : ""}
