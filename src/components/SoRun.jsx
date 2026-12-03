@@ -309,7 +309,7 @@ function PlusSave({ job, beat, pc, change, editedAfter }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const capOk = (beat?.caps || []).includes("plusSave");
+  const capOk = (beat?.caps || []).includes("plusSave2"); // 12/3 밤 console 오류 고친 코드(plusSave 만 있는 예전 일꾼은 누르기 앞에서 멈춤)
   const stale = !(hoursSince(job.finishedAt) < 12);
   const active = SAVE_ACTIVE.includes(sv.status);
   const savedNow = sv.status === "done" || sv.status === "dup";
