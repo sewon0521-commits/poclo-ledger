@@ -4590,3 +4590,18 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - CS 관리 빨간 줄마다 **[이건 끝났어요]**(pc·pcOld 빼고) — 확인 창 → ops_alerts 에 그 종류 ok 줄(`lib/ops doneRow`, by ERP). 다시 멈추면 PC 가 새 fail 을 써서 또 뜬다.
 - **'PocloReels 다시 켜야 해요 — 사무실 PC 일꾼이 예전 코드예요'** 줄(`opsDown` kind pcOld): 살아 있는 일꾼이 `NEED_CAPS` 를 안 적으면 — so_run_worker 'plusSave2'(SO+ 사입신청 저장) · cs_worker 'np10'(넥스트팩 10분 읽기, 12/4 PC 코드에 더함).
   안 되는 것 목록 + 켜는 법(poclo-cafe24 9_릴스분석기_끄기 → 8_릴스분석기_켜기). 켜서 새 caps 가 오면 저절로 사라짐. 새 PC 기능을 ERP 가 기다릴 땐 여기에 cap 을 더한다.
+
+## 135. 네이버페이 발송지연 처리 예약 · 반품 [환불하러 가기] (2026-12-04, 포클로_방향성 창 전달)
+
+- **발송지연 처리 예약**(세원: "월이 기한인 사람들은 그 전날에 해줘. 그대신 영업일 기준 3일 전이면 문자는 먼저 보내주자"):
+  네이버페이 발송지연 칸 아래 '처리할 날'(비우면 줄마다 기한 전날 — 월요일 기한이면 일요일) + **[고른 N건 처리 예약]** → 줄 `status 'scheduled' · runOn · newDeadline · detail(지금 글 그대로) · schedAt · schedBy`.
+  칸 '처리 예약'(보라)에 '12/6 (일) 10시 처리 예약됨 · 취소'. (일정)·(예상일자)·(2주뒤)가 비면 예약 안 됨. 예전 단추 이름은 '지금 처리'.
+  사무실 PC `cs_worker.npay_sched`: runOn 날 10~22시(5분에 한 번) → 배송준비 다시 읽기(merge — 빠진 줄 gone + skipNote '출고·취소돼서 예약 처리 안 함') → 글에 빈칸 남은 줄 error →
+  나머지 queued → `npay_apply`(세원 버튼과 같음 — 처리 뒤 기한 다시 읽어 확인) → settings `npay_delay_notice` 에 kind 'sched' 한 줄(방향성 → 폰). 실패·빈칸이면 ops 'npay' fail.
+  `npay_delay.merge` 가 runOn·schedAt·schedBy·skipNote·askedAt 을 지킨다. cs_worker caps 'npaySched'(없으면 ERP 'PocloReels 다시 켜야 해요').
+  늦는 주문 단계별 보기의 네이버 줄에 '12/6 처리 예약', 빨간 줄(npayUrgent)·아침 알림은 예약된 줄을 안 셈.
+- **[환불하러 가기]**(세원: "입고,검수에서 넥스트팩 양품 완료된 주문건은 버튼 하나만 누르면 환불칸으로 이동되거나 환불되게") — 돈이라 실제 환불은 카페24에서 세원(방향성 안):
+  `lib/returns refundOf` — 카페24 자사몰 반품 · 넥스트팩 '양품'(`npGood` — 수거완료·검수 전·불량·보류 아님) · 입고·검수/환불하러 감 칸. 줄에 **환불 약 N원**(품목 결제금액 − 배송비 차감 4,000/7,000, c24Of) · 차감 확인 필요 · 계좌 결제면 '현금 환불 + 문자'.
+  누르면 카페24 화면 새 탭(반품 처리 전 R1x·R2x = `order_back_list.php?mode=step2&order_id=…&sManageId=<클레임>` '반품 처리' · 그 뒤 = 주문상세 — 12/4 어사이드 읽기만으로 확인) + 주문번호 복사 +
+  returns_marks `refund {on}` → 새 단계 **'환불하러 감'**(주황, 오래 멈춤 1일) — 카페24 R40(반품완료)이 되면 저절로 완료. '입고·검수로 되돌리기'. API 환불은 안 함.
+  양품 줄은 이 단추가 먼저 — 예전 자동 '반품 처리' 칸(c24 process, live2 꺼져 있음)은 맡긴 기록이 있을 때만 보임. c24 process.ready 도 '양품' 글이 있을 때만.
