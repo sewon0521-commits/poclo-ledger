@@ -62,6 +62,13 @@ export function lastDayOf(text, today) {
   return `${y}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** 넥스트팩에 실제로 남은 재고가 있나 (lib/cs etaFor 와 같은 맞춤 — 출고는 넥스트팩에서만) */
+function stockHas(stock, code, opt) {
+  return (stock?.nextpack?.rows || []).some(
+    (r) => String(r.name || "").includes(code) && (!opt || opt.split(/[,/+ ]/).some((o) => o && String(r.option || "").includes(o))) && (r.avail ?? r.qty ?? 0) > 0,
+  );
+}
+
 /** 상품 한 줄의 출고 전망 — tone: ok(지금 출고 가능) · due(입고 예정 날이 오늘이거나 지남 — 나갔는지 확인) · wait(입고 기다림) · none(모름) */
 export function itemEta(inbound, stock, it, today) {
   const code = codeOf(it.n);
@@ -74,7 +81,20 @@ export function itemEta(inbound, stock, it, today) {
   // 입고 예정 줄을 마지막으로 고친 시각 — 안내한 뒤에 바뀌었으면 '다시 안내?'
   const rows = (inbound?.items || []).filter((x) => x.code && x.code === code);
   const row = rows.find((x) => x.option && opt.includes(x.option)) || rows.find((x) => !x.option);
-  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "" };
+  // 12/4 단계별 보기: '먼저 보낼 수 있는 상품' = 넥스트팩 재고가 실제로 있는 것만(입고 예정 표의 '지금 출고 가능'은 오래된 값일 수 있다 — 투톤 네이비 11/24 '입고 완료'인데 재고 −20)
+  const stockOk = stockHas(stock, code, opt);
+  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row: row || null, check: stockOk ? "" : etaCheck(row, tone, by, today) };
+}
+
+export const STALE_ETA_DAYS = 10; // 입고 예정 줄을 적은 지 이만큼 지났으면 '입고일 확인 필요'
+/** 입고 예정이 믿을 만한가 — 아니면 그 이유 한 줄('' = 괜찮음). 날짜를 지어내지 않고 적힌 값과 언제 적었는지만 말한다 */
+function etaCheck(row, tone, by, today) {
+  if (!row) return "입고일 모름 — 입고 예정 탭에 적어 주세요";
+  const at = dayOf(row.at);
+  if (row.status === "now") return `${at ? md(at) + "에 " : ""}'${String(row.memo || "지금 출고 가능").slice(0, 24)}'로 적혀 있는데 넥스트팩 재고가 없어요`;
+  if (tone === "due") return `적힌 날(${md(by)})이 지났어요`;
+  if (at && daysBetween(at, today) > STALE_ETA_DAYS) return `${md(at)}에 적은 값이에요`;
+  return "";
 }
 
 const keysOf = (r) => new Set([r.id, r.mno, ...(r.items || []).map((i) => i.np)].filter(Boolean).map(String));
@@ -104,13 +124,14 @@ const groupOf = (via) => (/문자/.test(via) ? "sms" : /발송지연/.test(via) 
 export function contactsOf(r, { sms, npay, manual, cs = [], sent, today = "" } = {}) {
   const keys = keysOf(r);
   const out = [];
-  for (const s of sms?.items || []) if (s.status === "sent" && keys.has(String(s.orderNo))) out.push({ on: s.sentAt || "", via: "문자", note: "지연 문자", kind: "notice" });
+  // text = 손님에게 간 글(있으면) — 단계별 보기가 1차에 적은 출고 예정일을 읽는다(promisedOf)
+  for (const s of sms?.items || []) if (s.status === "sent" && keys.has(String(s.orderNo))) out.push({ on: s.sentAt || "", via: "문자", note: "지연 문자", kind: "notice", text: s.text || "" });
   for (const n of npay?.items || []) {
     if (!(keys.has(String(n.id)) || (r.mno && String(n.orderNo) === String(r.mno)))) continue;
-    if (n.status === "done") out.push({ on: n.doneAt || "", via: "네이버 발송지연", note: n.deadline ? `기한 ${md(n.deadline)}` : "", kind: "notice" });
+    if (n.status === "done") out.push({ on: n.doneAt || "", via: "네이버 발송지연", note: n.deadline ? `기한 ${md(n.deadline)}` : "", kind: "notice", text: n.detail || "" });
     else if (n.status === "queued") out.push({ on: n.askedAt || "", via: "네이버 발송지연", note: "처리 맡김", kind: "planned" });
   }
-  for (const m of manual?.items || []) if (keys.has(String(m.order))) out.push({ on: m.on || "", via: m.via || "문자", note: m.note || "", kind: "notice", mid: m.id || "", by: m.by || "" });
+  for (const m of manual?.items || []) if (keys.has(String(m.order))) out.push({ on: m.on || "", via: m.via || "문자", note: m.note || "", kind: "notice", mid: m.id || "", by: m.by || "", text: m.text || "" });
   const seenCs = new Set();
   for (const x of cs) {
     if (!x?.id || seenCs.has(x.id) || !csOrders(x).some((k) => keys.has(k))) continue;
@@ -118,14 +139,14 @@ export function contactsOf(r, { sms, npay, manual, cs = [], sent, today = "" } =
     const ch = channelOf(x.channel).short;
     const st = x.status || "new";
     const url = x.ext?.url || "";
-    if (["sent", "done"].includes(st) && (x.final || x.sentAt)) out.push({ on: x.sentAt || x.doneAt || "", via: `${ch} 답`, note: x.type || "", kind: isDelayish(x) ? "notice" : "other", csId: x.id, url, ch: x.channel });
+    if (["sent", "done"].includes(st) && (x.final || x.sentAt)) out.push({ on: x.sentAt || x.doneAt || "", via: `${ch} 답`, note: x.type || "", kind: isDelayish(x) ? "notice" : "other", csId: x.id, url, ch: x.channel, text: x.final || "" });
     else if (["approved", "sending"].includes(st)) out.push({ on: x.approvedAt || x.sendAskedAt || "", via: `${ch} 답`, note: "보낼 목록", kind: "planned", csId: x.id, url, ch: x.channel });
     else if (["new", "drafting", "ready", "error"].includes(st)) out.push({ on: x.at || x.createdAt || "", via: `${ch} 문의`, note: "답할 문의", kind: "open", csId: x.id, url, ch: x.channel });
     // 11/20 세원·지원이 카톡·톡톡 방에서 직접 쓴 답(초안을 거치지 않은 말) — 대화 안에만 남는다(13일 테디 주문: 지원 11/18 '금요일 출고 예정' 안내)
     const mine = (Array.isArray(x.thread) ? x.thread : []).filter((m) => m?.from === "us" && m.who && !["자동", "알림톡"].includes(m.who) && !m.menu && String(m.text || "").trim());
     const last = mine.filter((m) => /출고|발송/.test(m.text)).slice(-1)[0] || mine.filter((m) => DELAY_RE.test(m.text)).slice(-1)[0] || mine.slice(-1)[0];
     if (last && !normTxt(x.final).includes(normTxt(last.text)))
-      out.push({ on: threadIso(last.at, x.doneAt || x.at, today), via: `${ch} 답(직접)`, note: String(last.text).replace(/\s+/g, " ").slice(0, 40), kind: DELAY_RE.test(last.text) ? "notice" : "other", csId: x.id, url, ch: x.channel, who: last.who });
+      out.push({ on: threadIso(last.at, x.doneAt || x.at, today), via: `${ch} 답(직접)`, note: String(last.text).replace(/\s+/g, " ").slice(0, 40), kind: DELAY_RE.test(last.text) ? "notice" : "other", csId: x.id, url, ch: x.channel, who: last.who, text: String(last.text) });
     // 방 주소만 남은 카드(마무리 인사로 넘긴 것 등) — 표시는 안 하고 '방 열기'에만 쓴다
     if (url && !out.some((e) => e.csId === x.id)) out.push({ on: "", via: `${ch} 방`, note: "", kind: "room", csId: x.id, url, ch: x.channel });
   }
@@ -242,6 +263,92 @@ export function lateRows({ rows = [], npay, sms, manual, cs = [], sent, inbound,
 }
 /** 네이버 발송기한이 3일 안인데 아직 발송지연 처리 전 */
 export const npaySoon = (x) => !!(x.np && !x.np.done && x.np.dday !== null && x.np.dday <= NPAY_SOON);
+
+// ------------------------------------------------------------------ 12/4 단계별 보기 (세원 새 지연 규칙, 포클로_방향성 창 전달)
+// 세원 "가독성이 떨어지고 한눈에 안 보인다" → 할 일 순서대로 큰 칸 셋. 예전 표는 토글로 남김(세원 "지금보다 나은지 보고 진행하자").
+//   first  🔴 오늘 1차 문자 — 결제 다음 날부터 평일 3일↑ · 안내 안 함 (리오더 안내 보고 산 주문은 예전대로 7일 전엔 rest)
+//   second 🟠 2차 문자 — 1차를 보냈는데 아직 출고 전이고, 결제 후 7일이 넘었거나 1차 글에 적은 출고 예정일이 지남(세원이 화면 보고 기준을 정함)
+//   rest   ⚪ 안내함·입고 대기 — 안내했고 2차 때 아님 · 보낼 예정 · 리오더 안내 보고 산 주문 · 아직 평일 2일째
+// '안내함' 판단은 예전과 같다(contactsOf kind notice = 지연 문자 · ERP 밖 안내 · 네이버 발송지연 처리 · 늦어짐 얘기 CS 답).
+export const SECOND_DAYS = 7;
+
+/** 1차 글에 적은 출고 예정일 — 세원 틀 '(일정)에 출고될 예정이에요' 의 (일정)에서 마지막 날('' = 날짜 없음·안 채운 틀) */
+export function promisedOf(text, today) {
+  const m = String(text || "").match(/([^\n]*?)에\s*출고될\s*예정/);
+  return m && !/\(일정\)/.test(m[1]) ? lastDayOf(m[1], today) : "";
+}
+
+/** 늦는 상품 한 줄 묶음 열쇠 — 상품(고유네임) + 색(옵션 첫 칸). 상품명 뒤 '(12/9~10 순차 출고)' 꼬리표가 달라도 같은 묶음 */
+export const colorOf = (o) => String(o || "").split(",")[0].trim();
+export const groupKeyOf = (l) => `${l.eta?.code || l.n}|${colorOf(l.o)}`;
+const TAG_RE = /\s*\(([^)]*(?:순차\s*출고|리오더)[^)]*)\)/;
+/** 상품명에서 '(… 순차 출고)' 꼬리표를 뗀 이름 · 꼬리표 글('12/9~10 순차 출고' — 손님이 보고 산 일정) */
+export const plainName = (n) => String(n || "").replace(TAG_RE, "").trim();
+export const nameTag = (n) => (String(n || "").match(TAG_RE) || [])[1] || "";
+
+/** lateRows 결과에 단계(stage)와 묶음을 붙인다 → {first:[group], second:[group], rest:[group], counts} · group = {key, name, color, line(대표 늦는 줄), rows} */
+export function lateStages(list, today) {
+  const staged = list.map((x) => {
+    const un = x.lines.filter((l) => !l.ship);
+    const ready = un.filter((l) => l.eta.stockOk);
+    const wait = un.filter((l) => !l.eta.stockOk);
+    const notices = x.contacts.filter((c) => c.kind === "notice" && c.on);
+    let stage = "rest";
+    let why = "";
+    let first = null;
+    let promised = "";
+    if (!x.notice) {
+      if (x.state === "need" && x.days >= NOTICE_DAYS) stage = "first";
+      why = stage === "first" ? `평일 ${x.days}일째` : "";
+    } else {
+      first = notices[notices.length - 1] || x.notice; // 가장 이른 안내 = 1차
+      const fday = dayOf(first.on);
+      promised = promisedOf(first.text, today);
+      if (promised && fday && promised < fday) promised = ""; // 1차 날보다 앞선 날은 그 글의 출고 예정이 아님
+      // 7일은 결제일부터 — 1차를 이미 7일 넘어 보냈으면 1차 날부터 7일(1차 보낸 날 바로 2차로 넘어가지 않게)
+      const from = fday && daysBetween(x.payDay, fday) > SECOND_DAYS ? fday : x.payDay;
+      const passed = !!promised && promised < today;
+      const over = daysBetween(from, today) > SECOND_DAYS;
+      const secondSent = notices.some((n) => dayOf(n.on) > fday && (daysBetween(from, dayOf(n.on)) > SECOND_DAYS || (promised && dayOf(n.on) > promised)));
+      if ((over || passed) && !secondSent) {
+        stage = "second";
+        why = passed ? `1차에 적은 날(${md(promised)}) 지남` : from === x.payDay ? `결제 후 ${x.cal}일` : `1차 뒤 ${daysBetween(fday, today)}일`;
+      }
+    }
+    return { ...x, stage, stageWhy: why, firstNotice: first, promised, ready, wait };
+  });
+  const out = { first: [], second: [], rest: [] };
+  for (const st of ["first", "second", "rest"]) {
+    const rows = staged.filter((x) => x.stage === st);
+    // 주문마다 대표 늦는 줄 하나 — 이 칸에서 가장 많이 겹치는 상품+색으로(문자를 상품별로 한 번에 보내기 좋게)
+    const cnt = {};
+    for (const x of rows) for (const k of new Set(x.wait.map(groupKeyOf))) cnt[k] = (cnt[k] || 0) + 1;
+    const groups = new Map();
+    for (const x of rows) {
+      const lead = [...x.wait].sort((a, b) => (cnt[groupKeyOf(b)] || 0) - (cnt[groupKeyOf(a)] || 0))[0] || null;
+      const key = lead ? groupKeyOf(lead) : "|재고 있음";
+      if (!groups.has(key)) groups.set(key, { key, name: lead ? plainName(lead.n) : "재고는 있는데 아직 안 나간 주문", color: lead ? colorOf(lead.o) : "", line: lead, rows: [] });
+      groups.get(key).rows.push({ ...x, lead });
+    }
+    out[st] = [...groups.values()]
+      .map((g) => {
+        // 손님이 보고 산 상품명 꼬리표 일정('12/9~10 순차 출고') — 여러 개면 다 (입고 예정 표와 다르면 그것도 확인 거리)
+        const tags = [...new Set(g.rows.map((x) => (x.lead ? nameTag(x.lead.full || x.lead.n) : "")).filter(Boolean))];
+        return { ...g, tags, rows: g.rows.sort((a, b) => b.days - a.days || String(a.payDay).localeCompare(String(b.payDay))) };
+      })
+      .sort((a, b) => b.rows.length - a.rows.length || (b.rows[0]?.days || 0) - (a.rows[0]?.days || 0));
+  }
+  out.counts = { first: staged.filter((x) => x.stage === "first").length, second: staged.filter((x) => x.stage === "second").length, rest: staged.filter((x) => x.stage === "rest").length };
+  return out;
+}
+
+/** 네이버페이센터 배송준비 중 발송기한이 지났거나 오늘·내일인데 아직 발송지연 처리 전(맡김·처리함 빼고) */
+export function npayUrgent(npay, today) {
+  return (npay?.items || [])
+    .filter((n) => ["new", "error"].includes(n.status) && n.deadline && daysBetween(today, n.deadline) <= 1)
+    .map((n) => ({ ...n, dday: daysBetween(today, n.deadline) }))
+    .sort((a, b) => a.deadline.localeCompare(b.deadline));
+}
 
 /** 맨 위 요약 숫자 */
 export function lateSummary(list) {

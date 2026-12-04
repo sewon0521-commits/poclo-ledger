@@ -2,10 +2,21 @@ import { useEffect, useMemo, useState } from "react";
 import { Clock3, Copy, Check, ExternalLink, RefreshCw, MessageSquareText, Truck, X } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
-import { lateRows, lateSummary, npaySoon, delayDraft, draftBlank, md, NPAY_SOON, NOTICE_DAYS } from "../lib/late";
+import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, NPAY_SOON, NOTICE_DAYS } from "../lib/late";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead } from "./ShootBits";
+import LateStages from "./LateStages";
+
+// 12/4 세원 "늦는 주문 화면 일단 변경 진행해봐 지금보다 나은지 한번 보고 진행하자" — 단계별 보기(새) / 예전 표, 기기마다 기억
+const VIEW_KEY = "poclo_late_view";
+const readView = () => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "stage";
+  } catch {
+    return "stage";
+  }
+};
 
 /**
  * CS 관리 › 늦는 주문 (lib/late.js 머리말 — 11/20 세원 "늦는 주문이 흩어져 있음").
@@ -92,6 +103,23 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
     [live, D.npay_delay, D.delay_sms, D.delay_sent_manual, D.done, D.inbound_eta, D.stock, inbox, today],
   );
   const sum = lateSummary(list);
+  const [view, setView] = useState(readView);
+  const pickView = (v) => {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* 무시 */
+    }
+  };
+  const stages = useMemo(() => lateStages(list, today), [list, today]);
+  const urgent = useMemo(() => npayUrgent(D.npay_delay, today), [D.npay_delay, today]);
+  // 단계별 보기의 [안내 초안] — 주문 하나({row}) 또는 늦는 상품 묶음({group}: 같은 초안을 묶음 주문 전부에)
+  const draftFrom = (a) => {
+    if (a.row) return setDraftOf(a.row);
+    const g = a.group;
+    setDraftOf({ id: `group:${g.key}`, title: `${g.name}${g.color ? " " + g.color : ""}`, rows: g.rows, lines: g.line ? [g.line] : [], sched: g.line?.eta.sched || "", mixed: g.rows.every((x) => x.mixed), open: [], room: null });
+  };
   const shown = list.filter((x) => hitFilter(x, filter));
   const count = { all: sum.all, need: sum.need, redo: sum.redo, npay: sum.npaySoon, done: list.filter((x) => x.state === "done").length };
   const refresh = async () => {
@@ -116,17 +144,53 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2">
         <Clock3 size={15} className="text-rose-700" />
         <span className="text-sm font-bold text-stone-900">늦는 주문</span>
-        <span className="text-sm text-stone-700 tabular-nums">
-          {sum.all}건 · <b className={sum.need ? "text-amber-700" : "text-stone-500"}>안내 안 한 것 {sum.need}건</b>
-          {sum.redo > 0 && <> · <b className="text-amber-700">다시 안내? {sum.redo}건</b></>} · <b className={sum.npaySoon ? "text-rose-700" : "text-stone-500"}>네이버 기한 임박 {sum.npaySoon}건</b>
-        </span>
-        <span className="ml-auto flex items-center gap-2 text-[11px] text-stone-400">
+        {view === "stage" ? (
+          <span className="flex flex-wrap items-center gap-x-2.5 text-sm text-stone-700 tabular-nums">
+            <span>{sum.all}건</span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-rose-600" />
+              <b className={stages.counts.first ? "text-rose-800" : "text-stone-500"}>1차 {stages.counts.first}</b>
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-orange-500" />
+              <b className={stages.counts.second ? "text-orange-800" : "text-stone-500"}>2차 {stages.counts.second}</b>
+            </span>
+            <span className="flex items-center gap-1 text-stone-500">
+              <span className="h-2 w-2 rounded-full bg-stone-400" />
+              안내함·대기 {stages.counts.rest}
+            </span>
+            {urgent.length > 0 && <b className="text-rose-700">네이버 기한 급함 {urgent.length}</b>}
+          </span>
+        ) : (
+          <span className="text-sm text-stone-700 tabular-nums">
+            {sum.all}건 · <b className={sum.need ? "text-amber-700" : "text-stone-500"}>안내 안 한 것 {sum.need}건</b>
+            {sum.redo > 0 && <> · <b className="text-amber-700">다시 안내? {sum.redo}건</b></>} · <b className={sum.npaySoon ? "text-rose-700" : "text-stone-500"}>네이버 기한 임박 {sum.npaySoon}건</b>
+          </span>
+        )}
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-[11px] text-stone-400">
+          <span className="flex rounded-lg bg-stone-100 p-0.5" role="group" aria-label="늦는 주문 보기">
+            {[
+              ["stage", "단계별"],
+              ["table", "예전 표"],
+            ].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => pickView(k)} aria-pressed={view === k} className={"rounded-md px-2 py-1 text-xs font-semibold " + (view === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
+                {label}
+              </button>
+            ))}
+          </span>
           {live?.at ? `주문 ${when(live.at)} 읽음` : "주문 자료를 읽는 중…"}
           <button type="button" onClick={refresh} className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-stone-500 hover:text-stone-800">
             <RefreshCw size={12} /> 새로 읽기
           </button>
         </span>
       </div>
+      {view === "stage" ? (
+        <>
+          {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
+          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} />}
+        </>
+      ) : (
+      <>
       <p className="px-4 pb-2 text-xs text-stone-500">
         카페24 출고 전 주문(네이버페이 주문형·톡체크아웃 포함) 중 결제 다음 날부터 평일 2일↑이거나 입고 예정상 늦을 게 정해진 것. 평일 {NOTICE_DAYS}일↑이면 안내해요 · 리오더 안내를 보고 산 주문은 결제 후 7일 넘을 때만.
       </p>
@@ -160,9 +224,11 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
           </ul>
         </div>
       )}
+      </>
+      )}
       {draftOf && (
         <DraftSheet
-          row={list.find((x) => x.id === draftOf.id) || draftOf}
+          row={draftOf.rows ? draftOf : list.find((x) => x.id === draftOf.id) || draftOf}
           inbox={inbox}
           online={online}
           onClose={() => setDraftOf(null)}
@@ -349,13 +415,19 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent })
     setCopied(ok);
     if (ok) setTimeout(() => setCopied(false), 1500);
   };
+  // 12/4 묶음 초안(단계별 보기) — row.rows 가 있으면 같은 글을 그 주문들 전부에 보낸 것으로 적는다
+  const targets = row.rows || [row];
   const markSent = async (via) => {
-    if (!window.confirm(`${row.name || "손님"} 주문(${row.id})에 ${via}로 안내를 보냈다고 적을까요?`)) return;
+    const ask = row.rows
+      ? `이 묶음 주문 ${targets.length}건에 ${via}로 안내를 보냈다고 적을까요?\n${targets.map((t) => `${t.name || "손님"} ${t.id}`).join("\n")}`
+      : `${row.name || "손님"} 주문(${row.id})에 ${via}로 안내를 보냈다고 적을까요?`;
+    if (!window.confirm(ask)) return;
     setBusy(true);
     try {
-      const rec = { id: newId("ds"), order: row.id, on: new Date().toISOString(), via, note: "늦는 주문 안내 (ERP)", by: "ERP", text: text.slice(0, 800) };
-      await changeKey("delay_sent_manual", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), rec] }), { items: [] });
-      onSent(`${row.id} — '${via} 안내함'으로 적었어요.`);
+      const on = new Date().toISOString();
+      const recs = targets.map((t) => ({ id: newId("ds"), order: t.id, on, via, note: row.rows ? `늦는 주문 묶음 안내 (ERP · ${row.title})` : "늦는 주문 안내 (ERP)", by: "ERP", text: text.slice(0, 800) }));
+      await changeKey("delay_sent_manual", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), ...recs] }), { items: [] });
+      onSent(row.rows ? `${row.title} 주문 ${recs.length}건 — '${via} 안내함'으로 적었어요.` : `${row.id} — '${via} 안내함'으로 적었어요.`);
       onClose();
     } finally {
       setBusy(false);
@@ -376,18 +448,37 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent })
   };
   return (
     <Sheet onClose={onClose} wide>
-      <SheetHead title={`안내 초안 · ${row.name || "손님"} · ${row.id}`} onClose={onClose} />
+      <SheetHead title={row.rows ? `묶음 안내 초안 · ${row.title} · 주문 ${targets.length}건` : `안내 초안 · ${row.name || "손님"} · ${row.id}`} onClose={onClose} />
       <div className="space-y-3 overflow-y-auto px-4 py-3">
-        <ul className="space-y-0.5 rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-700">
-          {row.lines.map((l, i) => (
-            <li key={i}>
-              <b className="text-stone-900">{l.n}</b> {l.o} {l.q > 1 ? `×${l.q}` : ""} — {l.ship ? "출고됨" : l.eta.label}
+        {row.rows ? (
+          <div className="rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-700">
+            <p>
+              늦는 상품 <b className="text-stone-900">{row.title}</b>
+              {row.lines[0] ? ` — ${row.lines[0].eta.check ? "입고일 확인 필요 · " + row.lines[0].eta.check : row.lines[0].eta.label}` : ""}
+            </p>
+            <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto text-stone-600">
+              {targets.map((t) => (
+                <li key={t.id}>
+                  {t.name || "손님"} · <span className="font-mono">{t.id}</span> · 결제 {dayLabel(t.payDay)} · {t.place}
+                  {t.ready?.length ? ` · 먼저 보낼 수 있음 ${t.ready.length}개` : ""}
+                  {t.wait?.length > 1 ? ` · 다른 늦는 상품 ${t.wait.length - 1}개` : ""}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-[11px] text-amber-800">같은 글이 묶음 주문 전부에 가요 — 주문마다 다른 상품이 섞여 있으면 그 주문은 따로 초안을 써 주세요.</p>
+          </div>
+        ) : (
+          <ul className="space-y-0.5 rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-700">
+            {row.lines.map((l, i) => (
+              <li key={i}>
+                <b className="text-stone-900">{l.n}</b> {l.o} {l.q > 1 ? `×${l.q}` : ""} — {l.ship ? "출고됨" : l.eta.stockOk ? "넥스트팩 재고 있음" : l.eta.check ? `입고일 확인 필요 · ${l.eta.check}` : l.eta.label}
+              </li>
+            ))}
+            <li className="text-stone-500">
+              결제 {dayLabel(row.payDay)} · {row.why} · {row.place}
             </li>
-          ))}
-          <li className="text-stone-500">
-            결제 {dayLabel(row.payDay)} · {row.why} · {row.place}
-          </li>
-        </ul>
+          </ul>
+        )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <label className="flex items-center gap-1.5">
             <span className="text-xs text-stone-500">(일정)</span>

@@ -1,0 +1,345 @@
+import { useState } from "react";
+import { AlertTriangle, Check, ChevronDown, Copy, MessageSquareText, Truck, X } from "lucide-react";
+import { orderAdminUrl, when } from "../lib/cs";
+import { md, plainName, SECOND_DAYS, NOTICE_DAYS, BOARD_DAYS } from "../lib/late";
+
+/**
+ * CS 관리 › 늦는 주문 — 단계별 보기 (12/4 세원 "가독성이 떨어지고 한눈에 안 보인다", 포클로_방향성 창 전달 · lib/late.js lateStages 머리말).
+ * 위에서 아래로 할 일 순서: 네이버 발송기한 급한 것(빨간 줄) → 오늘 1차 문자 → 2차 문자 → 안내함·입고 대기(접힘).
+ * 칸 안은 늦는 상품(상품+색)마다 묶고 머리에 입고 예정일 — 오래됐거나 지난 값이면 '입고일 확인 필요'(날짜를 지어내지 않음).
+ * 보내기는 여기서 안 한다: [안내 초안](세원 틀) → 복사해 세원이 보내고 '보냈어요' · 네이버페이는 아래 '네이버페이 발송지연' 칸에서 세원 [처리].
+ */
+
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const dayLabel = (d) => {
+  const x = new Date(`${d}T00:00:00`);
+  return Number.isNaN(x.getTime()) ? d : `${x.getMonth() + 1}/${x.getDate()} (${WD[x.getDay()]})`;
+};
+const PLACE_TONE = { 카페24: "bg-sky-50 text-sky-800 ring-sky-200", 네이버페이: "bg-green-50 text-green-800 ring-green-200", 톡체크아웃: "bg-yellow-50 text-yellow-900 ring-yellow-200" };
+const goNpay = () => document.getElementById("npay-delay")?.scrollIntoView({ behavior: "smooth", block: "start" }); // 주소 #… 로 가면 App 이 화면을 바꿔서 스크롤로만
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const t = document.createElement("textarea");
+      t.value = text;
+      t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.appendChild(t);
+      t.select();
+      const ok = document.execCommand("copy");
+      t.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+const STAGES = [
+  {
+    key: "first",
+    title: "오늘 1차 문자",
+    hint: `결제 다음 날부터 평일 ${NOTICE_DAYS}일 넘음 · 아직 안내 안 함 — 되는 상품은 먼저 나눠 보내고(이지어드민 합포 제외), 늦는 상품과 입고일을 문자로`,
+    dot: "bg-rose-600",
+    head: "text-rose-900",
+    box: "border-rose-200",
+    band: "bg-rose-50",
+  },
+  {
+    key: "second",
+    title: "2차 문자",
+    hint: `1차를 보냈는데 아직 출고 전 · ${SECOND_DAYS}일이 넘었거나 1차에 적은 출고 예정일이 지남`,
+    dot: "bg-orange-500",
+    head: "text-orange-900",
+    box: "border-orange-200",
+    band: "bg-orange-50",
+  },
+  {
+    key: "rest",
+    title: "안내함 · 입고 대기",
+    hint: `안내했고 아직 2차 때가 아님 · 보낼 예정 · 리오더 안내를 보고 산 주문(결제 후 ${BOARD_DAYS}일 전) · 아직 평일 2일째`,
+    dot: "bg-stone-400",
+    head: "text-stone-700",
+    box: "border-stone-200",
+    band: "bg-stone-50",
+  },
+];
+
+export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual }) {
+  const [restOpen, setRestOpen] = useState(false);
+  return (
+    <div className="space-y-3 px-3 pb-4 sm:px-4">
+      <p className="text-[11px] leading-relaxed text-stone-500">
+        <b className="font-semibold text-stone-700">기준</b> · 1차 = 결제 다음 날부터 평일 {NOTICE_DAYS}일↑이고 아직 안내 안 함 · 2차 = 1차 뒤에도 출고 전이고 결제 후 {SECOND_DAYS}일 넘음(1차를 {SECOND_DAYS}일 넘어 보냈으면 1차부터 {SECOND_DAYS}일) 또는 1차에 적은 날 지남 ·
+        안내함 = 지연 문자 · '보냈어요' 기록 · 네이버 발송지연 처리 · 늦어짐 얘기 CS 답. <span className="text-stone-400">(2차를 언제부터 셀지는 보고 정해 주세요)</span>
+      </p>
+      {urgent.length > 0 && <UrgentNpay list={urgent} />}
+      {STAGES.map((s) => {
+        const groups = stages[s.key] || [];
+        const n = stages.counts?.[s.key] || 0;
+        const fold = s.key === "rest";
+        const open = !fold || restOpen;
+        return (
+          <section key={s.key} className={"overflow-hidden rounded-2xl border " + s.box}>
+            <button
+              type="button"
+              onClick={fold ? () => setRestOpen(!restOpen) : undefined}
+              className={"flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-2.5 text-left " + s.band + (fold ? " hover:bg-stone-100" : " cursor-default")}
+              aria-expanded={fold ? open : undefined}
+            >
+              <span className={"h-2.5 w-2.5 shrink-0 rounded-full " + s.dot} />
+              <span className={"text-sm font-bold " + s.head}>{s.title}</span>
+              <span className={"text-sm font-bold tabular-nums " + s.head}>{n}건</span>
+              {groups.length > 0 && <span className="text-xs text-stone-500">· 상품 {groups.length}가지</span>}
+              {fold && <ChevronDown size={15} className={"ml-auto text-stone-400 transition-transform " + (open ? "rotate-180" : "")} />}
+              <span className="w-full pl-[18px] text-[11px] text-stone-500">{s.hint}</span>
+            </button>
+            {open &&
+              (groups.length ? (
+                <div className="space-y-2.5 bg-white p-2.5 sm:p-3">
+                  {groups.map((g) => (
+                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} />
+                  ))}
+                </div>
+              ) : (
+                <p className="bg-white px-4 py-3 text-sm text-stone-500">{s.key === "first" ? "오늘 1차로 보낼 주문이 없어요." : s.key === "second" ? "2차로 보낼 주문이 없어요." : "없어요."}</p>
+              ))}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 네이버페이센터 발송기한 지남·오늘·내일 — 맨 위 빨간 줄 (처리는 아래 '네이버페이 발송지연' 칸에서 세원 [처리]) */
+function UrgentNpay({ list }) {
+  return (
+    <section role="alert" className="rounded-2xl border-2 border-rose-300 bg-rose-50 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <AlertTriangle size={15} className="shrink-0 text-rose-700" />
+        <b className="text-sm text-rose-900">네이버 발송기한 지남·오늘·내일 {list.length}건</b>
+        <span className="text-xs text-rose-800">발송지연 안내를 안 걸면 기한을 넘겨요</span>
+        <button type="button" onClick={goNpay} className="ml-auto flex items-center gap-1 rounded-lg bg-rose-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800">
+          <Truck size={12} /> 발송지연 칸에서 처리
+        </button>
+      </div>
+      <ul className="mt-2 space-y-1">
+        {list.map((n) => (
+          <li key={n.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-rose-950">
+            <span className="w-24 shrink-0 font-bold tabular-nums text-rose-700">
+              {md(n.deadline)} {n.dday < 0 ? `${-n.dday}일 지남` : n.dday === 0 ? "오늘" : "내일"}
+            </span>
+            <span className="min-w-0">
+              {String(n.product || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "").replace(/\s*\(\d+\s*co[^)]*\)?\s*$/i, "")} <span className="text-rose-800/80">{n.option}</span>
+            </span>
+            <span className="text-xs text-rose-800/70">
+              {n.buyer} · 결제 {String(n.paidAt || "").slice(5, 10).replace(".", "/")}
+              {n.status === "error" ? " · 지난번 처리 실패" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Group({ g, stage, onDraft, openCard, dropManual }) {
+  const [copied, setCopied] = useState(false);
+  const e = g.line?.eta;
+  const sched = e ? e.sched || (e.tone === "ok" ? "" : e.label) : "";
+  const canDraft = stage !== "rest" || g.rows.some((x) => ["need", "watch", "board"].includes(x.state) || x.stale);
+  const copyIds = async () => {
+    const ok = await copyText(g.rows.map((x) => x.id).join(String.fromCharCode(10)));
+    setCopied(ok);
+    if (ok) setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div className="rounded-xl border border-stone-200">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5 border-b border-stone-100 px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-bold text-stone-900">{g.name}</span>
+            {g.color && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{g.color}</span>}
+            <span className="text-xs font-semibold text-stone-500 tabular-nums">주문 {g.rows.length}건</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+            {g.line && e?.row?.status !== "now" && (
+              <span className="text-stone-600">
+                입고 예정 <b className={"font-semibold " + (e?.check ? "text-stone-500 line-through decoration-stone-300" : "text-stone-900")}>{sched || (e?.row ? "적힌 날 없음" : "모름")}</b>
+              </span>
+            )}
+            {e?.check && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                <AlertTriangle size={11} /> 입고일 확인 필요 · {e.check}
+              </span>
+            )}
+            {g.tags.length > 0 && <span className="text-stone-500">상품명 꼬리표: {g.tags.join(" / ")}</span>}
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-1.5">
+          <button type="button" onClick={copyIds} className="flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold text-stone-600 hover:border-stone-300" title="카페24 문자 보낼 때 주문번호를 한 번에">
+            {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "복사했어요" : `주문번호 ${g.rows.length}개 복사`}
+          </button>
+          {canDraft && g.rows.length > 1 && (
+            <button type="button" onClick={() => onDraft({ group: g })} className="flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">
+              <MessageSquareText size={12} /> 묶음 초안
+            </button>
+          )}
+        </div>
+      </div>
+      <ul className="divide-y divide-stone-100">
+        {g.rows.map((x) => (
+          <Row key={x.id} x={x} stage={stage} onDraft={() => onDraft({ row: x })} openCard={openCard} dropManual={dropManual} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function RestChip({ x }) {
+  if (x.state === "done") {
+    const onlyNpay = x.place === "네이버페이" && x.contacts.filter((c) => c.kind === "notice").every((c) => /발송지연/.test(c.via));
+    return (
+      <>
+        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800" title={x.notice.note}>
+          {x.notice.via} {md(x.notice.on)} 안내함
+        </span>
+        {onlyNpay && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800" title="세원 규칙: 네이버 발송지연 건 날 카페24 문자도">카페24 문자 기록 없음</span>}
+      </>
+    );
+  }
+  if (x.state === "planned") return <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">{x.planned.via} · {x.planned.note}</span>;
+  if (x.state === "board") return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600" title="상품명 리오더 꼬리표(순차 출고)를 보고 산 주문 — 세원 11/11">리오더 안내 보고 주문 · {md(x.boardUntil)} 지나면 1차</span>;
+  return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600">아직 평일 {x.days}일째</span>;
+}
+
+function Row({ x, stage, onDraft, openCard, dropManual }) {
+  const [open, setOpen] = useState(false);
+  const np = x.np;
+  const naver = x.place === "네이버페이";
+  const npayTodo = naver && np && !np.done;
+  const contacts = x.contacts.filter((c) => c.kind !== "room");
+  const canDraft = stage !== "rest" || ["need", "watch", "board"].includes(x.state) || !!x.stale;
+  const shipped = x.lines.filter((l) => l.ship);
+  return (
+    <li className="px-3 py-2">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
+        <div className="min-w-0 flex-1 space-y-1">
+          {/* 주문 */}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+            <span className="font-semibold text-stone-900 tabular-nums">{dayLabel(x.payDay)}</span>
+            <span className={"text-xs font-semibold tabular-nums " + (stage === "first" ? "text-rose-700" : stage === "second" ? "text-orange-700" : "text-stone-500")}>
+              {stage === "rest" ? `평일 ${x.days}일째` : x.stageWhy}
+            </span>
+            <span className="text-xs text-stone-600">
+              {x.name || "손님"}
+              {x.tel4 ? ` · ${x.tel4}` : ""}
+            </span>
+            <a href={orderAdminUrl(x.id)} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-stone-400 hover:text-rose-700 hover:underline">
+              {x.id}
+            </a>
+            <span className={"rounded-md px-1.5 py-px text-[11px] font-semibold ring-1 ring-inset " + (PLACE_TONE[x.place] || PLACE_TONE.카페24)}>{x.place === "네이버페이" ? "네이버" : x.place}</span>
+            {np &&
+              (np.done ? (
+                <span className="text-[11px] text-emerald-700">발송지연 처리함</span>
+              ) : np.deadline ? (
+                <span className={"text-[11px] font-bold tabular-nums " + (np.dday <= 1 ? "text-rose-700" : "text-stone-600")}>
+                  기한 {md(np.deadline)} {np.dday < 0 ? `${-np.dday}일 지남` : np.dday === 0 ? "오늘" : `D-${np.dday}`}
+                  {np.queued ? " · 처리 맡김" : ""}
+                </span>
+              ) : null)}
+          </div>
+          {/* 상품 — 먼저 보낼 수 있는 것 / 늦는 것 */}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {x.ready.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="font-semibold text-emerald-700">먼저 보낼 수 있음</span>
+                {x.ready.map((l, i) => (
+                  <span key={i} className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-emerald-900 ring-1 ring-emerald-200 ring-inset">
+                    {plainName(l.n)} {l.o && <b className="font-semibold">{l.o.split(",")[0]}</b>}
+                    {l.q > 1 ? ` ×${l.q}` : ""}
+                  </span>
+                ))}
+              </span>
+            )}
+            {x.wait.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="font-semibold text-rose-700">늦는 상품</span>
+                {x.wait.map((l, i) => (
+                  <span key={i} className={"rounded-md px-1.5 py-0.5 ring-1 ring-inset " + (x.lead && l === x.lead ? "bg-rose-50 text-rose-900 ring-rose-200" : "bg-white text-stone-700 ring-stone-200")} title={l.eta.check || l.eta.label}>
+                    {plainName(l.n)} {l.o && <b className="font-semibold">{l.o.split(",")[0]}</b>}
+                    {l.q > 1 ? ` ×${l.q}` : ""}
+                    {l !== x.lead && <span className="ml-1 text-[10px] text-stone-500">{l.eta.check ? "입고일 확인 필요" : l.eta.sched || l.eta.label}</span>}
+                  </span>
+                ))}
+              </span>
+            )}
+            {shipped.length > 0 && <span className="text-stone-400">출고됨 {shipped.map((l) => plainName(l.n)).join(", ")}</span>}
+          </div>
+          {/* 안내 */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {stage === "second" && x.firstNotice && (
+              <span className="text-[11px] text-stone-600">
+                1차 <b className="font-semibold">{x.firstNotice.via}</b> {md(x.firstNotice.on)}
+                {x.promised ? ` · 그때 적은 출고 예정 ${md(x.promised)}` : ""}
+              </span>
+            )}
+            {stage === "rest" && <RestChip x={x} />}
+            {x.open.length > 0 && (
+              <button type="button" onClick={() => openCard?.(x.open[0].csId)} className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100">
+                답할 문의 있음 →
+              </button>
+            )}
+            {contacts.length > 0 && (
+              <button type="button" onClick={() => setOpen(!open)} className="text-[11px] text-stone-400 hover:text-stone-700">
+                {open ? "접기" : `연락 기록 ${contacts.length}`}
+              </button>
+            )}
+          </div>
+        </div>
+        {/* 버튼 */}
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {npayTodo && (
+            <button type="button" onClick={goNpay} className="flex items-center gap-1 rounded-lg border border-green-300 px-2.5 py-1.5 text-xs font-semibold text-green-800 hover:bg-green-50">
+              <Truck size={12} /> 발송지연 칸
+            </button>
+          )}
+          {canDraft && (
+            <button
+              type="button"
+              onClick={onDraft}
+              className={"flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (stage === "rest" ? "border border-stone-200 text-stone-600 hover:border-rose-300" : "bg-rose-700 text-white hover:bg-rose-800")}
+            >
+              <MessageSquareText size={12} /> 안내 초안
+            </button>
+          )}
+        </div>
+      </div>
+      {open && (
+        <ul className="mt-2 space-y-1 rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-600">
+          {contacts.map((c, i) => (
+            <li key={i} className="flex flex-wrap items-center gap-x-2">
+              <span className="font-semibold text-stone-800">{c.via}</span>
+              <span className="tabular-nums">{c.on ? when(c.on) : ""}</span>
+              <span className="min-w-0 truncate text-stone-500">{c.note}</span>
+              <span className="text-[10px] text-stone-400">{{ notice: "안내", planned: "보낼 예정", other: "다른 얘기", open: "답할 문의" }[c.kind] || ""}</span>
+              {c.csId && (
+                <button type="button" onClick={() => openCard?.(c.csId)} className="text-rose-700 hover:underline">
+                  카드 보기
+                </button>
+              )}
+              {c.mid && c.by === "ERP" && (
+                <button type="button" onClick={() => dropManual(c.mid)} className="text-stone-400 hover:text-rose-700" aria-label="기록 지우기">
+                  <X size={11} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
