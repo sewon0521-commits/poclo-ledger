@@ -83,7 +83,11 @@ export function itemEta(inbound, stock, it, today) {
   const row = rows.find((x) => x.option && opt.includes(x.option)) || rows.find((x) => !x.option);
   // 12/4 단계별 보기: '먼저 보낼 수 있는 상품' = 넥스트팩 재고가 실제로 있는 것만(입고 예정 표의 '지금 출고 가능'은 오래된 값일 수 있다 — 투톤 네이비 11/24 '입고 완료'인데 재고 −20)
   const stockOk = stockHas(stock, code, opt);
-  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row: row || null, check: stockOk ? "" : etaCheck(row, tone, by, today) };
+  // 12/4 세원 확정: 문자의 (입고일)은 ERP 입고 예정에서 — 'date' 줄의 날짜, 아니면 메모에 적힌 날짜. 비었거나 지났으면 보내지 않고 세원에게(skill poclo-cs-delay)
+  const inDay = row?.status === "date" && row.date ? md(row.date) : (String(row?.memo || "").match(/\d{1,2}\/\d{1,2}(?:\s*~\s*(?:\d{1,2}\/)?\d{1,2})?/) || [""])[0];
+  const inBy = inDay ? lastDayOf(inDay, today) : "";
+  const inPast = !!inBy && inBy < today;
+  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row: row || null, check: stockOk ? "" : etaCheck(row, tone, by, today), inDay, inBy, inPast };
 }
 
 export const STALE_ETA_DAYS = 10; // 입고 예정 줄을 적은 지 이만큼 지났으면 '입고일 확인 필요'
@@ -208,6 +212,9 @@ export function lateRows({ rows = [], npay, sms, manual, cs = [], sent, inbound,
     const ready = unl.filter((l) => ["ok", "due"].includes(l.eta.tone));
     const waiting = unl.filter((l) => !["ok", "due"].includes(l.eta.tone));
     const board = unl.some((l) => /순차\s*출고|리오더/.test(l.full || ""));
+    // 12/4 세원 확정: 리오더 안내('○○ 순차 출고')를 보고 산 주문은 적힌 날이 지나면 1차 — 날짜가 없으면 예전대로 결제 후 7일
+    const tagDays = unl.map((l) => lastDayOf(nameTag(l.full || l.n), today)).filter(Boolean).sort();
+    const boardUntil = board ? tagDays[tagDays.length - 1] || ymd(new Date(new Date(`${payDay}T00:00:00`).getTime() + BOARD_DAYS * 864e5)) : "";
     const cal = daysBetween(payDay, today);
     const contacts = contactsOf(r, { sms, npay, manual, cs, sent, today });
     const notice = contacts.find((c) => c.kind === "notice") || null;
@@ -220,7 +227,7 @@ export function lateRows({ rows = [], npay, sms, manual, cs = [], sent, inbound,
     const planned = contacts.find((c) => c.kind === "planned") || null;
     const np = npayOf(r, npay, today);
     const needDays = days >= NOTICE_DAYS || lateItems.length > 0;
-    const state = notice ? "done" : planned ? "planned" : board && cal <= BOARD_DAYS ? "board" : needDays ? "need" : "watch";
+    const state = notice ? "done" : planned ? "planned" : board && today <= boardUntil ? "board" : needDays ? "need" : "watch";
     // (일정) — 기다리는 옵션의 출고 예정(입고 예정 표에서), 옵션마다 다르면 이어서
     const sched = [...new Set(waiting.map((l) => l.eta.sched).filter(Boolean))].join(", ");
     out.push({
@@ -240,7 +247,7 @@ export function lateRows({ rows = [], npay, sms, manual, cs = [], sent, inbound,
       mixed: ready.length > 0 && waiting.length > 0,
       reorder: unl.some((l) => /리오더/.test(l.eta?.memo || "") || /순차\s*출고/.test(l.full || "")),
       board,
-      boardUntil: board ? ymd(new Date(new Date(`${payDay}T00:00:00`).getTime() + BOARD_DAYS * 864e5)) : "",
+      boardUntil,
       sched,
       np,
       contacts,
@@ -267,16 +274,16 @@ export const npaySoon = (x) => !!(x.np && !x.np.done && x.np.dday !== null && x.
 
 // ------------------------------------------------------------------ 12/4 단계별 보기 (세원 새 지연 규칙, 포클로_방향성 창 전달)
 // 세원 "가독성이 떨어지고 한눈에 안 보인다" → 할 일 순서대로 큰 칸 셋. 예전 표는 토글로 남김(세원 "지금보다 나은지 보고 진행하자").
-//   first  🔴 오늘 1차 문자 — 결제 다음 날부터 평일 3일↑ · 안내 안 함 (리오더 안내 보고 산 주문은 예전대로 7일 전엔 rest)
-//   second 🟠 2차 문자 — 1차를 보냈는데 아직 출고 전이고, 결제 후 7일이 넘었거나 1차 글에 적은 출고 예정일이 지남(세원이 화면 보고 기준을 정함)
+//   first  🔴 오늘 1차 문자 — 결제 다음 날부터 평일 3일↑ · 안내 안 함 (리오더 안내 보고 산 주문은 꼬리표에 적힌 날이 지나면 — 12/4 세원 확정)
+//   second 🟠 2차 문자 — 1차에 적은 날(입고일)이 지나도 출고 전. 1차에 날짜가 없었으면 1차 보낸 뒤 7일(12/4 세원 확정 — 예전 '결제 후 7일' 기준은 없앰)
 //   rest   ⚪ 안내함·입고 대기 — 안내했고 2차 때 아님 · 보낼 예정 · 리오더 안내 보고 산 주문 · 아직 평일 2일째
 // '안내함' 판단은 예전과 같다(contactsOf kind notice = 지연 문자 · ERP 밖 안내 · 네이버 발송지연 처리 · 늦어짐 얘기 CS 답).
 export const SECOND_DAYS = 7;
 
-/** 1차 글에 적은 출고 예정일 — 세원 틀 '(일정)에 출고될 예정이에요' 의 (일정)에서 마지막 날('' = 날짜 없음·안 채운 틀) */
+/** 1차 글에 적은 날 — '(입고일)에 창고로 들어올 예정'(12/4 문구 ①②) · '(새 날짜)에 출고될 예정'(③) · '(일정)에 출고될 예정'(예전 틀)에서 마지막 날('' = 날짜 없음·안 채운 틀) */
 export function promisedOf(text, today) {
-  const m = String(text || "").match(/([^\n]*?)에\s*출고될\s*예정/);
-  return m && !/\(일정\)/.test(m[1]) ? lastDayOf(m[1], today) : "";
+  const m = String(text || "").match(/([^\n]*?)에\s*(?:출고될|창고로\s*들어올)\s*예정/);
+  return m && !/\((일정|입고일|새 날짜)\)/.test(m[1]) ? lastDayOf(m[1], today) : "";
 }
 
 /** 늦는 상품 한 줄 묶음 열쇠 — 상품(고유네임) + 색(옵션 첫 칸). 상품명 뒤 '(12/9~10 순차 출고)' 꼬리표가 달라도 같은 묶음 */
@@ -306,14 +313,12 @@ export function lateStages(list, today) {
       const fday = dayOf(first.on);
       promised = promisedOf(first.text, today);
       if (promised && fday && promised < fday) promised = ""; // 1차 날보다 앞선 날은 그 글의 출고 예정이 아님
-      // 7일은 결제일부터 — 1차를 이미 7일 넘어 보냈으면 1차 날부터 7일(1차 보낸 날 바로 2차로 넘어가지 않게)
-      const from = fday && daysBetween(x.payDay, fday) > SECOND_DAYS ? fday : x.payDay;
-      const passed = !!promised && promised < today;
-      const over = daysBetween(from, today) > SECOND_DAYS;
-      const secondSent = notices.some((n) => dayOf(n.on) > fday && (daysBetween(from, dayOf(n.on)) > SECOND_DAYS || (promised && dayOf(n.on) > promised)));
-      if ((over || passed) && !secondSent) {
+      // 12/4 세원 확정: 1차에 적은 날이 지나도 출고 전이면 2차 · 1차에 날짜가 없었으면 1차 보낸 뒤 7일
+      const due2 = promised ? promised < today : !!fday && daysBetween(fday, today) > SECOND_DAYS;
+      const secondSent = notices.some((n) => dayOf(n.on) > fday && (promised ? dayOf(n.on) > promised : daysBetween(fday, dayOf(n.on)) > SECOND_DAYS));
+      if (due2 && !secondSent) {
         stage = "second";
-        why = passed ? `1차에 적은 날(${md(promised)}) 지남` : from === x.payDay ? `결제 후 ${x.cal}일` : `1차 뒤 ${daysBetween(fday, today)}일`;
+        why = promised ? `1차에 적은 날(${md(promised)}) 지남` : `1차 뒤 ${daysBetween(fday, today)}일 · 1차에 날짜 없었음`;
       }
     }
     return { ...x, stage, stageWhy: why, firstNotice: first, promised, ready, wait };
@@ -373,5 +378,65 @@ export function delayDraft(row, { reorder = false, partial = !!row?.mixed, when 
   if (partial) t = t.replace(/(에 출고될 예정이에요!)/, `$1${NL}${PARTIAL_LINE}`);
   return t;
 }
-/** 아직 안 채운 칸이 남았나 */
-export const draftBlank = (t) => /\(일정\)|\(2주뒤\)|\(예상일자\)/.test(String(t || ""));
+/** 아직 안 채운 칸이 남았나 — 예전 틀 (일정)(2주뒤)(예상일자) + 12/4 문구 칸 */
+export const BLANK_SRC = "\\((?:일정|2주뒤|예상일자|상품명|늦는 상품|되는 상품|입고일|상품|새 날짜)\\)";
+export const draftBlank = (t) => new RegExp(BLANK_SRC).test(String(t || ""));
+
+// ------------------------------------------------------------------ 12/4 세원 OK 기본 문구 (skill poclo-cs-delay — 칸만 채운다, 바꾸면 묻기)
+// ① 1차 · 나눠 보낼 때 ② 1차 · 먼저 보낼 게 없을 때 ③ 2차. 이모지 X(LMS 깨짐) · 취소 먼저 권하지 않기 · 두 번째 택배비는 우리가('추가 배송비는 없어요').
+export const NOTICE_TEMPLATES = {
+  split: [
+    "[포클로] (상품명) 배송 안내드려요!",
+    "",
+    "안녕하세요 고객님 포클로입니다!",
+    "",
+    "주문해주신 상품 중 (늦는 상품)이 (입고일)에 창고로 들어올 예정이라, 지금 바로 보내드릴 수 있는 (되는 상품) 먼저 보내드릴게요!",
+    "배송이 늦어져 불편을 드려 정말 죄송합니다ㅠㅠ",
+    "",
+    "(늦는 상품)은 창고에 입고되는 대로 바로 보내드릴게요. 추가 배송비는 없어요!",
+    "감사합니다!",
+  ].join(NL),
+  wait: [
+    "[포클로] (상품명) 배송 안내드려요!",
+    "",
+    "안녕하세요 고객님 포클로입니다!",
+    "",
+    "주문해주신 (상품)이 (입고일)에 창고로 들어올 예정이라, 입고되는 대로 바로 보내드릴게요!",
+    "배송이 늦어져 불편을 드려 정말 죄송합니다ㅠㅠ",
+    "감사합니다!",
+  ].join(NL),
+  second: [
+    "[포클로] (상품명) 배송 안내드려요!",
+    "",
+    "안녕하세요 고객님 포클로입니다!",
+    "",
+    "기다리시게 해서 정말 죄송해요ㅠㅠ",
+    "(상품) 입고가 한 번 더 늦어져 (새 날짜)에 출고될 예정이에요.",
+    "들어오는 대로 가장 먼저 보내드릴게요! 감사합니다!",
+  ].join(NL),
+};
+export const NOTICE_KINDS = [
+  ["split", "① 1차 · 나눠 보낼 때"],
+  ["wait", "② 1차 · 먼저 보낼 게 없을 때"],
+  ["second", "③ 2차"],
+  ["old", "예전 글(11/11 틀)"],
+];
+/** 상품 한 줄 → '투톤 후리스 나그랑 티(네이비)' (머리표·꼬리표 뗌) */
+export const itemLabel = (l) => {
+  const c = colorOf(l?.o);
+  return `${plainName(l?.n || "")}${c ? `(${c})` : ""}`;
+};
+/** 칸 채우기 — 값이 빈 칸은 '(칸)' 그대로 남겨 빨갛게(보내기 막힘) */
+export function fillNotice(kind, v = {}) {
+  let t = NOTICE_TEMPLATES[kind] || "";
+  const put = (k, val) => {
+    if (val) t = t.split(`(${k})`).join(val);
+  };
+  put("상품명", v.head);
+  put("늦는 상품", v.late);
+  put("되는 상품", v.ready);
+  put("입고일", v.inDay);
+  put("새 날짜", v.newDay);
+  put("상품", v.item || v.head);
+  return t;
+}

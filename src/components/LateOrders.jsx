@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, Copy, Check, ExternalLink, RefreshCw, MessageSquareText, Truck, X, Send, AlertTriangle } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
-import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS } from "../lib/late";
+import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice, itemLabel } from "../lib/late";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead } from "./ShootBits";
@@ -118,9 +118,9 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
   const urgent = useMemo(() => npayUrgent(D.npay_delay, today), [D.npay_delay, today]);
   // 단계별 보기의 [안내 초안] — 주문 하나({row}) 또는 늦는 상품 묶음({group}: 같은 초안을 묶음 주문 전부에)
   const draftFrom = (a) => {
-    if (a.row) return setDraftOf(a.row);
+    if (a.row) return setDraftOf(a.split ? { ...a.row, __split: true } : a.row);
     const g = a.group;
-    setDraftOf({ id: `group:${g.key}`, gkey: g.key, title: `${g.name}${g.color ? " " + g.color : ""}`, head: `${g.name}${g.color ? `(${g.color})` : ""}`, rows: g.rows, lines: g.line ? [g.line] : [], sched: g.line?.eta.sched || "", mixed: g.rows.every((x) => x.mixed), open: [], room: null });
+    setDraftOf({ id: `group:${g.key}`, gkey: g.key, title: `${g.name}${g.color ? " " + g.color : ""}`, head: `${g.name}${g.color ? `(${g.color})` : ""}`, stage: g.rows[0]?.stage, rows: g.rows, lines: g.line ? [g.line] : [], sched: g.line?.eta.sched || "", mixed: g.rows.every((x) => x.mixed), open: [], room: null });
   };
   const shown = list.filter((x) => hitFilter(x, filter));
   const count = { all: sum.all, need: sum.need, redo: sum.redo, npay: sum.npaySoon, done: list.filter((x) => x.state === "done").length };
@@ -231,7 +231,8 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
       )}
       {draftOf && (
         <DraftSheet
-          row={draftOf.rows ? draftOf : list.find((x) => x.id === draftOf.id) || draftOf}
+          row={draftOf.rows || draftOf.stage ? draftOf : list.find((x) => x.id === draftOf.id) || draftOf}
+          splitFirst={!!draftOf.__split}
           inbox={inbox}
           online={online}
           onClose={() => setDraftOf(null)}
@@ -469,13 +470,31 @@ function headLine(row) {
   const c = colorOf(l.o);
   return `[포클로] ${plainName(l.n)}${c ? `(${c})` : ""} 배송 안내드려요!`;
 }
-const BLANK_RE = /(\(일정\)|\(예상일자\)|\(2주뒤\))/;
+const BLANK_RE = new RegExp(`(${BLANK_SRC})`);
+/** 12/4 문구 칸에 넣을 값 — 묶음은 묶음 상품, 주문 하나는 늦는 상품('·' 로 잇기, skill) · 입고일은 ERP 입고 예정(지났으면 비움 → 빨강) */
+function noticeVals(row) {
+  const un = (row.lines || []).filter((l) => !l.ship);
+  const ready = row.ready || un.filter((l) => l.eta?.stockOk);
+  const wait = row.wait || un.filter((l) => !l.eta?.stockOk);
+  const lead = row.rows ? row.lines?.[0] : row.lead || wait[0] || un[0];
+  const head = row.head || [...new Set((wait.length ? wait : un).map(itemLabel))].join("·");
+  // 늦는 상품이 여럿이면 전부 입고일이 있어야 — 하나라도 비었거나 지났으면 막고(세원에게), 다 있으면 가장 늦은 날
+  const ws = (row.rows ? [lead] : wait.length ? wait : [lead]).filter(Boolean);
+  const bad = ws.filter((l) => !l.eta?.inDay || l.eta.inPast);
+  const latest = ws.filter((l) => l.eta?.inDay && !l.eta.inPast).sort((a, b) => String(a.eta.inBy).localeCompare(String(b.eta.inBy))).pop();
+  const inRaw = bad.length ? bad.map((l) => `${itemLabel(l)} ${l.eta?.inDay ? `${l.eta.inDay} 지남` : "비어 있음"}`).join(", ") : latest?.eta.inDay || "";
+  return { head, item: head, late: [...new Set(wait.map(itemLabel))].join(", "), ready: [...new Set(ready.map(itemLabel))].join(", "), inDay: bad.length ? "" : latest?.eta.inDay || "", inRaw, inBad: bad.length > 0 || !ws.length, hasReady: ready.length > 0 && wait.length > 0 };
+}
+const defaultKind = (row, v) => ((row.stage || row.rows?.[0]?.stage) === "second" ? "second" : !row.rows && v.hasReady ? "split" : "wait");
 const draftKey = (row) => (row.rows ? `g:${row.gkey}` : `o:${row.id}`);
 const minutesSince = (iso) => (Date.now() - new Date(iso || 0).getTime()) / 60000;
 
-function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, drafts = {}, worker = {}, onDraftSaved }) {
+function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, drafts = {}, worker = {}, onDraftSaved, splitFirst = false }) {
   const key = draftKey(row);
   const saved = drafts[key]?.text || null;
+  const vals = useMemo(() => noticeVals(row), [row]);
+  // 12/4 세원 OK 문구 ①②③ 중 기본 — 고른 종류는 고친 글과 같이 남는다(예전 11/11 틀은 '예전 글'로만)
+  const [kind, setKind] = useState(() => (splitFirst ? "split" : drafts[key]?.kind || defaultKind(row, vals)));
   const [reorder, setReorder] = useState(false);
   const [partial, setPartial] = useState(!!row.mixed);
   const [sched, setSched] = useState(row.sched || "");
@@ -483,7 +502,7 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveSt, setSaveSt] = useState("");
-  const base = useMemo(() => `${headLine(row)}\n${delayDraft(row, { reorder, partial, when: sched })}`, [row, reorder, partial, sched]);
+  const base = useMemo(() => (kind === "old" ? `${headLine(row)}\n${delayDraft(row, { reorder, partial, when: sched })}` : fillNotice(kind, vals)), [row, reorder, partial, sched, kind, vals]);
   const text = edited ?? base;
   const blank = draftBlank(text);
   // 고친 글 저장(멈추고 0.8초 뒤) — null 이면 지움(기본 글로)
@@ -498,7 +517,7 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
           (v) => {
             const items = { ...((v || {}).items || {}) };
             if (t == null) delete items[key];
-            else items[key] = { text: t.slice(0, 2000), at: new Date().toISOString() };
+            else items[key] = { text: t.slice(0, 2000), kind, at: new Date().toISOString() };
             return { ...(v || {}), items };
           },
           { items: {} },
@@ -519,7 +538,11 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
   const [pick, setPick] = useState(() => new Set((row.rows || [row]).map((t) => t.id)));
   const pcOn = !!worker?.at && minutesSince(worker.at) < 3;
   const canSend = (worker?.caps || []).includes("delaySend");
-  const sendBlock = blank ? "빈칸을 채워야 보낼 수 있어요" : !pick.size ? "보낼 주문을 골라 주세요" : !canSend ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 보내져요" : !pcOn ? "사무실 PC가 꺼져 있어요" : "";
+  // 12/4 세원 확정: 입고일이 ERP 입고 예정에 비었거나 지났으면 보내지 않는다(1차 ①②) — 입고 예정을 먼저 고친다
+  const inBlock = ["split", "wait"].includes(kind) && vals.inBad ? `입고일 확인 필요 — 입고 예정에 적어 주세요 (${vals.inRaw || "비어 있음"})` : "";
+  const [hapo, setHapo] = useState(false); // [먼저 보내기] — 이지어드민 합포 제외를 세원·지원이 했는지(skill: 이지어드민은 사람이 누름)
+  const hapoBlock = kind === "split" && !row.rows && !hapo ? "이지어드민에서 합포 제외를 먼저 하고 '합포 제외 했어요'를 켜 주세요" : "";
+  const sendBlock = blank ? "빈칸을 채워야 보낼 수 있어요" : inBlock ? inBlock : hapoBlock ? hapoBlock : !pick.size ? "보낼 주문을 골라 주세요" : !canSend ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 보내져요" : !pcOn ? "사무실 PC가 꺼져 있어요" : "";
   const send = async () => {
     if (sendBlock) return;
     const orders = (row.rows || [row]).filter((t) => pick.has(t.id));
@@ -629,6 +652,41 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
             </li>
           </ul>
         )}
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="글 종류">
+          {NOTICE_KINDS.filter(([k]) => k !== "split" || !row.rows).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setKind(k);
+                setEdited(null);
+                if (saved) persist(null);
+              }}
+              aria-pressed={kind === k}
+              className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (kind === k ? "bg-stone-800 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200")}
+            >
+              {label}
+            </button>
+          ))}
+          <span className={"ml-auto text-[11px] " + (vals.inBad ? "font-semibold text-rose-700" : "text-stone-500")}>
+            입고일(ERP 입고 예정): {vals.inRaw || "비어 있음"}
+          </span>
+        </div>
+        {kind === "split" && !row.rows && (
+          <div className={"rounded-xl border px-3 py-2 text-xs " + (hapo ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900")}>
+            <p className="font-semibold">먼저 보내기 — 되는 상품 {vals.ready || "없음"} · 남는 상품 {vals.late || "없음"}</p>
+            <p className="mt-0.5">이지어드민에서 합포 제외는 세원·지원이 직접: 오른쪽 위 C/S(헤드폰) → 주문번호 검색 → 먼저 보낼 상품 체크 → 합포제외(1+1 은 두 장 따로). 두 번째 택배비는 우리가 내요.</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => copyText(row.id)} className="rounded-lg border border-amber-300 bg-white px-2 py-1 font-semibold text-amber-900 hover:bg-amber-100">
+                주문번호 {row.id} 복사
+              </button>
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input type="checkbox" checked={hapo} onChange={(e) => setHapo(e.target.checked)} className="accent-emerald-700" /> 합포 제외 했어요
+              </label>
+            </div>
+          </div>
+        )}
+        {kind === "old" && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <label className="flex items-center gap-1.5">
             <span className="text-xs text-stone-500">(일정)</span>
@@ -645,7 +703,8 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
             리오더판 둘째 줄 (11/17 세원 문구)
           </label>
         </div>
-        {reorder && <p className="text-[11px] text-amber-800">리오더판 둘째 줄의 '다음주 중'은 세원 문구 그대로예요 — 일정이 다르면 아래 글에서 고쳐 주세요.</p>}
+        )}
+        {kind === "old" && reorder && <p className="text-[11px] text-amber-800">리오더판 둘째 줄의 '다음주 중'은 세원 문구 그대로예요 — 일정이 다르면 아래 글에서 고쳐 주세요.</p>}
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
           <span>아래 글을 바로 고쳐도 돼요 — 고친 글은 이 {row.rows ? "묶음" : "주문"}에 남아요.</span>
           {saveSt && <span className="text-emerald-700">{saveSt}</span>}
@@ -681,7 +740,7 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
           </div>
         )}
         <p className="text-[11px] leading-relaxed text-stone-500">
-          세원 틀(11/11) + 맨 앞 줄(12/4) · 카페24 문자라 네이버 문단 없음 · 취소 권하는 말 없음. [보내기]는 사무실 PC가 카페24 문자(LMS)로 보내요 — 보내기 직전에 주문을 다시 읽어 출고·취소된 주문은 빼요.
+          {kind === "old" ? "예전 세원 틀(11/11) + 맨 앞 줄(12/4)" : "세원 OK 문구(12/4) — ( ) 칸만 채워요"} · 카페24 문자라 네이버 문단 없음 · 취소 권하는 말 없음. [보내기]는 사무실 PC가 카페24 문자(LMS)로 보내요 — 보내기 직전에 주문을 다시 읽어 출고·취소된 주문은 빼요.
         </p>
         <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
           <button type="button" onClick={send} disabled={!!sendBlock || busy} title={sendBlock} className="flex items-center gap-1.5 rounded-xl bg-rose-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:bg-stone-300">

@@ -47,7 +47,7 @@ const STAGES = [
   {
     key: "first",
     title: "오늘 1차 문자",
-    hint: `결제 다음 날부터 평일 ${NOTICE_DAYS}일 넘음 · 아직 안내 안 함 — 되는 상품은 먼저 나눠 보내고(이지어드민 합포 제외), 늦는 상품과 입고일을 문자로`,
+    hint: `결제 다음 날부터 평일 ${NOTICE_DAYS}일↑ · 아직 안내 안 함 — 되는 상품이 있으면 [먼저 보내기](합포 제외 뒤 문구 ①), 없으면 문구 ②`,
     dot: "bg-rose-600",
     head: "text-rose-900",
     box: "border-rose-200",
@@ -56,7 +56,7 @@ const STAGES = [
   {
     key: "second",
     title: "2차 문자",
-    hint: `1차를 보냈는데 아직 출고 전 · ${SECOND_DAYS}일이 넘었거나 1차에 적은 출고 예정일이 지남`,
+    hint: `1차에 적은 날(입고일)이 지나도 출고 전 · 1차에 날짜가 없었으면 1차 뒤 ${SECOND_DAYS}일 — 문구 ③`,
     dot: "bg-orange-500",
     head: "text-orange-900",
     box: "border-orange-200",
@@ -65,7 +65,7 @@ const STAGES = [
   {
     key: "rest",
     title: "안내함 · 입고 대기",
-    hint: `안내했고 아직 2차 때가 아님 · 보낼 예정 · 리오더 안내를 보고 산 주문(결제 후 ${BOARD_DAYS}일 전) · 아직 평일 2일째`,
+    hint: `안내했고 아직 2차 때가 아님 · 보낼 예정 · 리오더 안내를 보고 산 주문(꼬리표에 적힌 날 전, 날짜 없으면 결제 후 ${BOARD_DAYS}일) · 아직 평일 2일째`,
     dot: "bg-stone-400",
     head: "text-stone-700",
     box: "border-stone-200",
@@ -75,15 +75,20 @@ const STAGES = [
 
 export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [] }) {
   const [restOpen, setRestOpen] = useState(false);
+  // 12/4 '먼저 보낼 수 있는 주문'(넥스트팩 재고가 있는 상품 + 늦는 상품이 섞인 1차 주문)만 보기
+  const [onlySplit, setOnlySplit] = useState(false);
+  const canSplit = (x) => x.ready?.length > 0 && x.wait?.length > 0;
+  const splitN = (stages.first || []).reduce((n, g) => n + g.rows.filter(canSplit).length, 0);
   return (
     <div className="space-y-3 px-3 pb-4 sm:px-4">
       <p className="text-[11px] leading-relaxed text-stone-500">
-        <b className="font-semibold text-stone-700">기준</b> · 1차 = 결제 다음 날부터 평일 {NOTICE_DAYS}일↑이고 아직 안내 안 함 · 2차 = 1차 뒤에도 출고 전이고 결제 후 {SECOND_DAYS}일 넘음(1차를 {SECOND_DAYS}일 넘어 보냈으면 1차부터 {SECOND_DAYS}일) 또는 1차에 적은 날 지남 ·
-        안내함 = 지연 문자 · '보냈어요' 기록 · 네이버 발송지연 처리 · 늦어짐 얘기 CS 답. <span className="text-stone-400">(2차를 언제부터 셀지는 보고 정해 주세요)</span>
+        <b className="font-semibold text-stone-700">기준(12/4 세원 확정)</b> · 1차 = 결제 다음 날부터 평일 {NOTICE_DAYS}일↑이고 아직 안내 안 함(리오더 꼬리표 주문은 적힌 날이 지나면) · 2차 = 1차에 적은 날이 지나도 출고 전(날짜 없었으면 1차 뒤 {SECOND_DAYS}일) · 입고일은 ERP 입고 예정 — 비었거나 지났으면 보내기 막힘 ·
+        안내함 = 지연 문자 · '보냈어요' 기록 · 네이버 발송지연 처리 · 늦어짐 얘기 CS 답. 
       </p>
       {urgent.length > 0 && <UrgentNpay list={urgent} />}
       {STAGES.map((s) => {
-        const groups = stages[s.key] || [];
+        const all = stages[s.key] || [];
+        const groups = s.key === "first" && onlySplit ? all.map((g) => ({ ...g, rows: g.rows.filter(canSplit) })).filter((g) => g.rows.length) : all;
         const n = stages.counts?.[s.key] || 0;
         const fold = s.key === "rest";
         const open = !fold || restOpen;
@@ -99,6 +104,18 @@ export default function LateStages({ stages, urgent = [], onDraft, openCard, dro
               <span className={"text-sm font-bold " + s.head}>{s.title}</span>
               <span className={"text-sm font-bold tabular-nums " + s.head}>{n}건</span>
               {groups.length > 0 && <span className="text-xs text-stone-500">· 상품 {groups.length}가지</span>}
+              {s.key === "first" && splitN > 0 && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOnlySplit(!onlySplit)}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOnlySplit(!onlySplit)}
+                  aria-pressed={onlySplit}
+                  className={"cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-bold " + (onlySplit ? "bg-emerald-700 text-white" : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200")}
+                >
+                  먼저 보낼 수 있는 주문 {splitN}
+                </span>
+              )}
               {fold && <ChevronDown size={15} className={"ml-auto text-stone-400 transition-transform " + (open ? "rotate-180" : "")} />}
               <span className="w-full pl-[18px] text-[11px] text-stone-500">{s.hint}</span>
             </button>
@@ -201,7 +218,7 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
       </div>
       <ul className="divide-y divide-stone-100">
         {g.rows.map((x) => (
-          <Row key={x.id} x={x} stage={stage} onDraft={() => onDraft({ row: x })} openCard={openCard} dropManual={dropManual} watch={watch} />
+          <Row key={x.id} x={x} stage={stage} onDraft={(o = {}) => onDraft({ row: x, ...o })} openCard={openCard} dropManual={dropManual} watch={watch} />
         ))}
       </ul>
     </div>
@@ -321,10 +338,15 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
               <Truck size={12} /> 발송지연 칸
             </button>
           )}
+          {stage === "first" && x.ready.length > 0 && x.wait.length > 0 && (
+            <button type="button" onClick={() => onDraft({ split: true })} title="되는 상품 먼저 — 이지어드민 합포 제외(세원·지원) 뒤 문구 ① 보내기" className="flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
+              <Truck size={12} /> 먼저 보내기
+            </button>
+          )}
           {canDraft && (
             <button
               type="button"
-              onClick={onDraft}
+              onClick={() => onDraft()}
               className={"flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (stage === "rest" ? "border border-stone-200 text-stone-600 hover:border-rose-300" : "bg-rose-700 text-white hover:bg-rose-800")}
             >
               <MessageSquareText size={12} /> 안내 초안
