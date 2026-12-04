@@ -63,7 +63,7 @@ async function copyText(text) {
 
 /** 이 화면이 읽는 자료 — 화면이 떠 있는 동안 바뀐 키만 다시 */
 // 12/4 delay_drafts = 세원이 고친 안내 글(주문 'o:주문번호' · 묶음 'g:고유네임|색') · delay_send = [보내기] 일감과 결과 · cs_worker = 사무실 PC 가 [보내기]를 아는지(caps delaySend)
-const KEYS = ["orders_track_live", "npay_delay", "delay_sms", "delay_sent_manual", "inbound_eta", "stock", "delay_drafts", "delay_send", "cs_worker"];
+const KEYS = ["orders_track_live", "npay_delay", "delay_sms", "delay_sent_manual", "inbound_eta", "stock", "delay_drafts", "delay_send", "cs_worker", "supply_watch"];
 const EMPTY = { stock: null, delay_drafts: { items: {} }, cs_worker: {} };
 function useLateData(online) {
   const [d, setD] = useState({});
@@ -190,7 +190,7 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
         <>
           {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
           <SendResults v={D.delay_send} />
-          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} />}
+          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} watch={D.supply_watch?.items || []} />}
         </>
       ) : (
       <>

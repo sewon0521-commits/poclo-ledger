@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Copy, MessageSquareText, Truck, X } from "lucide-react";
 import { orderAdminUrl, when } from "../lib/cs";
 import { md, plainName, SECOND_DAYS, NOTICE_DAYS, BOARD_DAYS } from "../lib/late";
+import { watchHit } from "../lib/supplyWatch";
 
 /**
  * CS 관리 › 늦는 주문 — 단계별 보기 (12/4 세원 "가독성이 떨어지고 한눈에 안 보인다", 포클로_방향성 창 전달 · lib/late.js lateStages 머리말).
@@ -72,7 +73,7 @@ const STAGES = [
   },
 ];
 
-export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual }) {
+export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [] }) {
   const [restOpen, setRestOpen] = useState(false);
   return (
     <div className="space-y-3 px-3 pb-4 sm:px-4">
@@ -105,7 +106,7 @@ export default function LateStages({ stages, urgent = [], onDraft, openCard, dro
               (groups.length ? (
                 <div className="space-y-2.5 bg-white p-2.5 sm:p-3">
                   {groups.map((g) => (
-                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} />
+                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} watch={watch} />
                   ))}
                 </div>
               ) : (
@@ -150,7 +151,7 @@ function UrgentNpay({ list }) {
   );
 }
 
-function Group({ g, stage, onDraft, openCard, dropManual }) {
+function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
   const [copied, setCopied] = useState(false);
   const e = g.line?.eta;
   const sched = e ? e.sched || (e.tone === "ok" ? "" : e.label) : "";
@@ -181,6 +182,10 @@ function Group({ g, stage, onDraft, openCard, dropManual }) {
               </span>
             )}
             {g.tags.length > 0 && <span className="text-stone-500">상품명 꼬리표: {g.tags.join(" / ")}</span>}
+            {(() => {
+              const w = g.line ? watchHit(watch, { ours: g.line.full || g.line.n }) : null; // 12/4 품절·대체 확인할 상품
+              return w ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">⚠ {w.note}</span> : null;
+            })()}
           </div>
         </div>
         <div className="flex shrink-0 gap-1.5">
@@ -196,7 +201,7 @@ function Group({ g, stage, onDraft, openCard, dropManual }) {
       </div>
       <ul className="divide-y divide-stone-100">
         {g.rows.map((x) => (
-          <Row key={x.id} x={x} stage={stage} onDraft={() => onDraft({ row: x })} openCard={openCard} dropManual={dropManual} />
+          <Row key={x.id} x={x} stage={stage} onDraft={() => onDraft({ row: x })} openCard={openCard} dropManual={dropManual} watch={watch} />
         ))}
       </ul>
     </div>
@@ -220,7 +225,7 @@ function RestChip({ x }) {
   return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600">아직 평일 {x.days}일째</span>;
 }
 
-function Row({ x, stage, onDraft, openCard, dropManual }) {
+function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
   const [open, setOpen] = useState(false);
   const np = x.np;
   const naver = x.place === "네이버페이";
@@ -283,6 +288,11 @@ function Row({ x, stage, onDraft, openCard, dropManual }) {
             )}
             {shipped.length > 0 && <span className="text-stone-400">출고됨 {shipped.map((l) => plainName(l.n)).join(", ")}</span>}
           </div>
+          {(() => {
+            // 12/4 품절·대체 확인할 상품이 이 주문에 있으면(묶음 대표 상품이 아니어도)
+            const hits = [...new Map(x.lines.filter((l) => !l.ship).map((l) => [l, watchHit(watch, { ours: l.full || l.n })]).filter(([, w]) => w).map(([l, w]) => [w.id, `${plainName(l.n)} — ${w.note}`])).values()];
+            return hits.length ? <div className="w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">⚠ {hits.join(" · ")}</div> : null;
+          })()}
           {/* 안내 */}
           <div className="flex flex-wrap items-center gap-1.5">
             {stage === "second" && x.firstNotice && (

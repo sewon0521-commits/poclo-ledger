@@ -26,6 +26,7 @@ export const PC_STALE_MIN = 15;
 // from: cs = settings cs_worker.caps · so = settings so_run_worker.caps (둘 다 PocloReels 한 프로세스). PC 코드가 새 cap 을 적으면 줄이 사라진다.
 export const NEED_CAPS = [
   { from: "so", cap: "plusSave2", what: "SO+ [사입신청 저장] 단추" },
+  { from: "so", cap: "watch", what: "발주 알림에 품절·대체 확인 상품 표시" },
   { from: "cs", cap: "np10", what: "넥스트팩 반품 내역 10분마다 읽기" },
   { from: "cs", cap: "npaySched", what: "네이버페이 발송지연 처리 예약" },
   { from: "cs", cap: "npPhoto", what: "네이버페이 반품 손님 사진 받기" },

@@ -16,6 +16,7 @@ import SoRestock from "./SoRestock";
 import SoPendingSide from "./SoPendingSide";
 import SoInbox from "./SoInbox";
 import { SoRunBar, SoPlusBar } from "./SoRun";
+import { WATCH_KEY, watchHit } from "../lib/supplyWatch";
 
 /**
  * 돈 › 매입 › SO+ 발주 변환 (lib/soOrder.js 머리말).
@@ -144,6 +145,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
   const [colors, setColors] = useState({}); // '제조사|도매 상품|원래 색' → 거래처가 부르는 색 (10/13)
   const [sizes, setSizes] = useState({}); // '제조사|도매 상품|원래 사이즈(free)' → 거래처 사이즈 (11/25 노마드 Free → M)
   const [shootItems, setShootItems] = useState([]); // 신상 관리 상품 — 거래처 색상과 맞춰 보기 (10/13)
+  const [watch, setWatch] = useState([]); // 12/4 품절·대체 확인할 상품(settings supply_watch)
   // 오늘출발 여유분 (11/8) — 옵션별 판매(settings opt_sales) · 재고(settings stock) · 계산 설정(이 기기)
   const [optSales, setOptSales] = useState(null);
   const [stockData, setStockData] = useState(null);
@@ -210,6 +212,11 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       setShootItems((await loadKey("shoot_items", online, { items: [] })).items || []);
     } catch {
       /* 신상 관리 없이도 된다 — 색상 비교만 빠진다 */
+    }
+    try {
+      setWatch((await loadKey(WATCH_KEY, online, { items: [] })).items || []); // 12/4 품절·대체 확인할 상품(lib/supplyWatch)
+    } catch {
+      /* 없으면 표시만 빠진다 */
     }
     try {
       const [s, st] = await Promise.all([loadKey("opt_sales", online, null), loadKey("stock", online, null)]);
@@ -1089,6 +1096,11 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                         </div>
                         {r.shopName && <div className="truncate text-xs text-stone-400">{r.shopName}</div>}
                         {r.restock && !r.wantOrder && <div className="text-[11px] font-semibold text-emerald-700">오늘출발용 — 발주 파일에 없던 줄</div>}
+                        {(() => {
+                          // 12/4 품절·대체 확인할 상품 — 자동으로 거래처를 바꾸지 않고 표시만(세원이 정함)
+                          const w = watchHit(watch, { ours: r.shopName, supplier: r.rawName || r.name, vendor: r.vendor || r.store });
+                          return w ? <div className="mt-0.5 w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold whitespace-normal text-amber-900">⚠ {w.note}</div> : null;
+                        })()}
                       </td>
                       <td className="px-2 py-2 whitespace-nowrap text-stone-700">
                         {/* 10/13 세원: "상품등록할 때 거래처랑 다르게 적은 색이 있어" — 색만 고친다(사이즈는 그대로). 고치면 같은 상품·같은 색 줄도 같이, 복사할 때 기억 */}
