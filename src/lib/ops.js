@@ -29,6 +29,7 @@ export const NEED_CAPS = [
   { from: "cs", cap: "np10", what: "넥스트팩 반품 내역 10분마다 읽기" },
   { from: "cs", cap: "npaySched", what: "네이버페이 발송지연 처리 예약" },
   { from: "cs", cap: "npPhoto", what: "네이버페이 반품 손님 사진 받기" },
+  { from: "cs", cap: "delaySend", what: "늦는 주문 안내 문자 [보내기]" },
 ];
 /** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
 export const NO_DONE = ["pc", "pcOld"];

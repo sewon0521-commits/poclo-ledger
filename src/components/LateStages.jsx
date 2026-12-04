@@ -15,6 +15,10 @@ const dayLabel = (d) => {
   const x = new Date(`${d}T00:00:00`);
   return Number.isNaN(x.getTime()) ? d : `${x.getMonth() + 1}/${x.getDate()} (${WD[x.getDay()]})`;
 };
+const hm = (iso) => {
+  const d = new Date(iso || "");
+  return Number.isNaN(d.getTime()) ? "" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
 const PLACE_TONE = { 카페24: "bg-sky-50 text-sky-800 ring-sky-200", 네이버페이: "bg-green-50 text-green-800 ring-green-200", 톡체크아웃: "bg-yellow-50 text-yellow-900 ring-yellow-200" };
 const goNpay = () => document.getElementById("npay-delay")?.scrollIntoView({ behavior: "smooth", block: "start" }); // 주소 #… 로 가면 App 이 화면을 바꿔서 스크롤로만
 
@@ -205,7 +209,7 @@ function RestChip({ x }) {
     return (
       <>
         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800" title={x.notice.note}>
-          {x.notice.via} {md(x.notice.on)} 안내함
+          {x.notice.by === "ERP 보내기" ? `${md(x.notice.on)} ${hm(x.notice.on)} 문자 보냄` : `${x.notice.via} ${md(x.notice.on)} 안내함`}
         </span>
         {onlyNpay && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800" title="세원 규칙: 네이버 발송지연 건 날 카페24 문자도">카페24 문자 기록 없음</span>}
       </>
