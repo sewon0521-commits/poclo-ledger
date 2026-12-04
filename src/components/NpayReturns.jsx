@@ -3,6 +3,7 @@ import { PackageCheck, RefreshCw, AlertTriangle, CircleCheck, Clock3, Truck, Ext
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { when } from "../lib/cs";
 import { newId } from "../lib/id";
+import { npMatch } from "../lib/returns";
 
 /**
  * CS 관리 › 반품·교환 맨 위 — 네이버페이 반품 수거완료 확인 (11/28 세원 방향성 창).
@@ -54,6 +55,27 @@ function npBlock(r) {
   if (np.grade === "bad" || /불량/.test(st)) return `넥스트팩 ${st} — 불량 판정이라 단추를 꺼 뒀어요(넥스트팩·손님과 먼저 정리)`;
   if (np.grade === "hold" || /보류/.test(st)) return `넥스트팩 ${st} — 보류예요, 양품 되면 켜져요`;
   return `넥스트팩 ${st} — 아직 양품화 전이에요, 양품 되면 켜져요`;
+}
+/**
+ * 12/4 넥스트팩 줄을 PC 가 못 맞췄으면(np 없음) 화면에서 한 번 더 — 11/28 새 '반품 내역' 뒤로 PC 가 줄을 잘못 읽어(주문번호 없음 · 상품 '이름반품')
+ * 9줄이 전부 np 없음이었다. 넥스트팩은 네이버페이 주문을 네이버 주문번호(= 이 줄 orderNo = returns_live mno)로 적는다(12/4 화면 글 확인).
+ * ① np_returns 에 같은 주문번호 ② 없으면 returns_live 의 같은 주문(mno)을 찾아 반품·교환 칸과 같은 맞추기(lib/returns npMatch — 이름 + 종류).
+ * 판단은 PC judge 와 같게: 다른 걸림(why)이 없고 '넥스트팩 못 찾음'으로 wait 였던 수거완료 줄만 grade 로 ok · check · wait.
+ */
+function withNp(r, npRows, liveRows) {
+  if (r.np || !r.orderNo || r.verdict === "done") return r;
+  const o = String(r.orderNo);
+  // 넥스트팩은 같은 반품을 두 줄로 적기도 한다 — 수거 때 네이버 번호 줄('수거완료') · 검수 뒤 카페24 번호 줄('양품 완료', 12/4 변지선·지미정·이진주)
+  //   → 카페24 주문을 찾으면 lib/returns npMatch(두 번호 다 + 이름, 최근 것)로, 못 찾으면 네이버 번호 줄만
+  const live = liveRows.find((x) => x.kind === "R" && (String(x.mno || "") === o || (x.items || []).some((it) => String(it.np || "") === o)));
+  const hit = live
+    ? npMatch(live, npRows)
+    : npRows.filter((x) => x.kind === "return" && String(x.order || "") === o).sort((a, b) => String(b.on || "").localeCompare(String(a.on || "")))[0] || null;
+  if (!hit) return r;
+  const np = { stat: hit.stat || hit.note || "", grade: hit.grade || "", on: hit.on || "", order: hit.order || "", from: "ERP" };
+  if (r.stage !== "collected" || r.verdict !== "wait" || (r.why || []).length) return { ...r, np };
+  const why = np.grade === "bad" ? ["넥스트팩 검수 결과 불량"] : np.grade === "hold" ? ["넥스트팩 검수 보류"] : [];
+  return { ...r, np, why: why.length ? why : r.why, verdict: why.length ? "check" : np.grade === "good" ? "ok" : "wait" };
 }
 /** 화면에서 쓰는 판단 — PC 가 ok 로 봐도 양품이 아니면 검수 전 */
 const vOf = (r) => (r.verdict === "ok" && !npYang(r.np) ? "wait" : r.verdict);
@@ -108,6 +130,8 @@ async function copyText(text) {
 
 export default function NpayReturns({ online }) {
   const [v, setV] = useState(null);
+  const [npv, setNpv] = useState(null); // 12/4 넥스트팩 반품 내역 · 카페24 반품 줄 — PC 가 못 맞춘 줄을 화면에서 맞추려고(withNp)
+  const [live, setLive] = useState(null);
   const [msg, setMsg] = useState("");
   const [confirmed, setConfirmed] = useLocal("poclo_npr_confirmed");
   const [opened, setOpened] = useLocal("poclo_npr_opened");
@@ -116,16 +140,22 @@ export default function NpayReturns({ online }) {
   useEffect(() => {
     let alive = true;
     const load = () => loadKey("npay_returns", online, null).then((x) => alive && setV(x)).catch(() => {});
+    const loadNp = () => loadKey("np_returns", online, { rows: [] }).then((x) => alive && setNpv(x)).catch(() => {});
+    const loadLive = () => loadKey("returns_live", online, { rows: [] }).then((x) => alive && setLive(x)).catch(() => {});
     load();
-    const off1 = onSettingsChange((k) => k === "npay_returns" && load());
+    loadNp();
+    loadLive();
+    const off1 = onSettingsChange((k) => (k === "npay_returns" ? load() : k === "np_returns" ? loadNp() : k === "returns_live" ? loadLive() : null));
     const off2 = watchKeys(["npay_returns"], load, 30000);
+    const off3 = watchKeys(["np_returns"], loadNp, 60000);
     return () => {
       alive = false;
       off1();
       off2();
+      off3();
     };
   }, [online]);
-  const rows = [...(v?.rows || [])].sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
+  const rows = [...(v?.rows || [])].map((r) => withNp(r, npv?.rows || [], live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
   const sec = { ok: [], check: [], pickup: [], done: [] };
   for (const r of rows) sec[sectionOf(r)].push(r);
   sec.done.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
