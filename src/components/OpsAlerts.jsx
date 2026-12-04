@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertOctagon, CheckCircle2, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { AlertOctagon, Check, CheckCircle2, ExternalLink, Play, RefreshCw } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
-import { opsDown } from "../lib/ops";
+import { opsDown, doneRow, NO_DONE } from "../lib/ops";
 import { JOBS_KEY, resumeJob } from "../lib/sinmaJobs";
 
 /**
@@ -13,20 +13,26 @@ function useOpsData(online) {
   const [ops, setOps] = useState(null);
   const [worker, setWorker] = useState(null);
   const [jobs, setJobs] = useState(null); // 12/4 신마 일감(sinma_jobs.items) — 멈춘 일감이 있을 때만 신마 줄(lib/ops opsDown)
+  const [soBeat, setSoBeat] = useState(null); // 12/4 발주 일꾼 살아 있음·caps(so_run_worker) — 예전 코드면 'PocloReels 다시 켜야 해요' 줄
   const [now, setNow] = useState(() => Date.now());
   const loadOps = useCallback(() => loadKey("ops_alerts", online, { items: [] }).then((v) => setOps(v)).catch(() => {}), [online]);
   const loadW = useCallback(() => loadKey("cs_worker", online, {}).then((v) => setWorker(v)).catch(() => {}), [online]);
   const loadJobs = useCallback(() => loadKey(JOBS_KEY, online, { items: [] }).then((v) => setJobs(v?.items || [])).catch(() => {}), [online]);
+  const loadSo = useCallback(() => loadKey("so_run_worker", online, {}).then((v) => setSoBeat(v)).catch(() => {}), [online]);
   useEffect(() => {
     loadOps();
     loadW();
     loadJobs();
+    loadSo();
     const off1 = onSettingsChange((k) => (k === "ops_alerts" ? loadOps() : k === "cs_worker" ? loadW() : k === JOBS_KEY ? loadJobs() : null));
     const off2 = watchKeys(["ops_alerts"], loadOps, 30000);
     const off3 = watchKeys([JOBS_KEY], loadJobs, 30000);
     const t = setInterval(() => {
       setNow(Date.now());
-      if (!document.hidden) loadW();
+      if (!document.hidden) {
+        loadW();
+        loadSo();
+      }
     }, 60000);
     return () => {
       off1();
@@ -34,8 +40,8 @@ function useOpsData(online) {
       off3();
       clearInterval(t);
     };
-  }, [loadOps, loadW, loadJobs]);
-  return { down: opsDown(ops, worker, now, jobs), worker, loadOps, loadW, setJobs };
+  }, [loadOps, loadW, loadJobs, loadSo]);
+  return { down: opsDown(ops, worker, now, jobs, soBeat), worker, loadOps, loadW, setJobs, setOps };
 }
 
 export function useOps(online) {
@@ -162,6 +168,31 @@ function useRetry(online, data) {
   return { st, okFlash, run };
 }
 
+/**
+ * [이건 끝났어요] (12/4 세원 "이건 왜 계속 뜨냐.." — 12/3 2차는 세원이 SO+ 에서 직접 저장해 끝났는데 멈춤 줄이 남았다)
+ * ops_alerts 에 그 종류 '풀림' 한 줄 → 빨간 줄이 내려간다. 다시 멈추면 사무실 PC 가 새 멈춤 줄을 써서 또 뜬다.
+ */
+function DoneButton({ a, online, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (!window.confirm(`'${a.line}'\n\n이건 끝난 걸로 빨간 줄을 내릴까요? (다시 멈추면 또 떠요)`)) return;
+    setBusy(true);
+    try {
+      const next = await changeKey("ops_alerts", online, (v) => ({ ...(v || {}), at: new Date().toISOString(), items: [...((v || {}).items || []).slice(-59), doneRow(a)] }), { items: [] });
+      onDone(next);
+    } catch (e) {
+      window.alert("내리지 못했어요 — " + (e?.message || "다시 눌러 주세요"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" onClick={go} disabled={busy} title="이미 끝난 멈춤이면 눌러서 내려요 — 다시 멈추면 또 떠요" className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 disabled:opacity-60">
+      <Check size={11} /> 이건 끝났어요
+    </button>
+  );
+}
+
 function RetryButton({ a, s, onRun }) {
   const resume = a.kind === "sinma";
   const Icon = resume && !s?.busy ? Play : RefreshCw;
@@ -185,7 +216,7 @@ function RetryButton({ a, s, onRun }) {
 export function OpsBanner({ online }) {
   const data = useOpsData(online);
   const { st, okFlash, run } = useRetry(online, data);
-  const { down } = data;
+  const { down, setOps } = data;
   if (!down.length)
     return okFlash ? (
       <p role="status" className="flex items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
@@ -208,6 +239,7 @@ export function OpsBanner({ online }) {
               </a>
             )
           )}
+          {!NO_DONE.includes(a.kind) && <DoneButton a={a} online={online} onDone={(v) => setOps(v)} />}
           {a.msg && <span className="w-full pl-6 text-[11px] text-rose-700/80">{a.msg}</span>}
         </div>
       ))}

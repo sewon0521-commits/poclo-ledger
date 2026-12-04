@@ -22,6 +22,16 @@ export const OPS = {
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
 };
 export const PC_STALE_MIN = 15;
+// 12/4 세원 "이건 왜 계속 뜨냐.." (방향성 전달) — 일꾼이 예전 코드라 새 기능이 안 도는 걸 바로 알리게.
+// from: cs = settings cs_worker.caps · so = settings so_run_worker.caps (둘 다 PocloReels 한 프로세스). PC 코드가 새 cap 을 적으면 줄이 사라진다.
+export const NEED_CAPS = [
+  { from: "so", cap: "plusSave2", what: "SO+ [사입신청 저장] 단추" },
+  { from: "cs", cap: "np10", what: "넥스트팩 반품 내역 10분마다 읽기" },
+];
+/** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
+export const NO_DONE = ["pc", "pcOld"];
+/** [이건 끝났어요] — ops_alerts 에 그 종류 '풀림' 한 줄(세원이 끝냈다고 누름). 다시 멈추면 PC 가 새 fail 을 써서 또 뜬다 */
+export const doneRow = (a, by = "ERP") => ({ at: new Date().toISOString(), kind: a.kind, name: a.name, msg: `세원이 끝났다고 누름(${by})`, state: "ok", by });
 
 /** 받침 있으면 '이', 없으면 '가' */
 export const iga = (word) => {
@@ -41,7 +51,7 @@ export function sinceText(iso, now = Date.now()) {
  * sinmaJobs(settings sinma_jobs 의 items, 못 읽었으면 null): 신마는 **멈춘(blocked) 일감이 있을 때만** — [이어서]를 누르면(또는 소싱 관리에서
  *   이어서·닫기) 바로 사라진다. PC 는 사진 한 장(20~30분)을 끝내야 ok 를 쓰므로 그걸 기다리면 이어서 뒤에도 한참 빨간 줄이 남는다. 또 막히면 PC 가 새 fail 을 쓴다.
  */
-export function opsDown(ops, worker, now = Date.now(), sinmaJobs = null) {
+export function opsDown(ops, worker, now = Date.now(), sinmaJobs = null, soBeat = null) {
   const byKind = {};
   for (const r of ops?.items || []) (byKind[r.kind] ||= []).push(r);
   const out = [];
@@ -71,6 +81,20 @@ export function opsDown(ops, worker, now = Date.now(), sinmaJobs = null) {
       out.push({ kind: "kakao", name: m.name, since: kst.stop.at, msg: kst.stop.why ? `멈춤: ${kst.stop.why}` : "", fix: m.fix, url: m.url, retry: true, line: `${m.name}${iga(m.name)} ${sinceText(kst.stop.at, now)}부터 멈췄어요` });
     }
   }
+  // 12/4 사무실 PC 일꾼이 예전 코드(새 cap 을 안 적음) — 살아 있을 때만(꺼져 있으면 아래 '응답 없음' 줄)
+  const alive = (w) => !!w?.at && now - new Date(w.at).getTime() < PC_STALE_MIN * 60000;
+  const src = { cs: worker, so: soBeat };
+  const miss = NEED_CAPS.filter((n) => alive(src[n.from]) && !(src[n.from].caps || []).includes(n.cap));
+  if (miss.length)
+    out.push({
+      kind: "pcOld",
+      name: "사무실 PC 일꾼(PocloReels)",
+      since: "",
+      msg: `예전 코드라 안 되는 것: ${miss.map((n) => n.what).join(" · ")}`,
+      fix: "사무실 PC 에서 poclo-cafe24 폴더의 9_릴스분석기_끄기 → 8_릴스분석기_켜기 (켜면 이 줄은 저절로 사라져요)",
+      url: "",
+      line: "PocloReels 다시 켜야 해요 — 사무실 PC 일꾼이 예전 코드예요",
+    });
   // 사무실 PC 가 아예 응답 없음(ops_alerts 도 못 씀) — 9~23시만
   const h = new Date(now).getHours();
   const wAt = worker?.at ? new Date(worker.at).getTime() : 0;

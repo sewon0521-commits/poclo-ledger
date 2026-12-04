@@ -4582,3 +4582,11 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   PC `npay_returns.np_match` 도 카페24 번호(`alt_orders`)까지 본다(PocloReels 다시 켠 뒤부터).
   결과(12/4 실제 자료): 바로 완료 가능 = 변*선·지*정·이*주(넥스트팩 양품 완료) · 세원 확인 필요 = 김*희(사유 파손 및 불량 · 넥스트팩 양품 완료) · 장*임·함*예(넥스트팩 수거완료 = 양품화 전) · 수거 전 = 고*현·김*정(수거 중)·서*혜(요청).
 - ⚠ PocloReels 는 이 창에서 다시 켜지 못함(권한 막힘) — 세원이 켜야 10분 읽기·새 줄 읽기가 들어감. 그 전엔 예전 코드가 30분마다 넥스트팩 줄을 예전 모양으로 다시 쓰지만, ERP 가 두 모양 다 맞춘다.
+
+## 134. 빨간 줄 [이건 끝났어요] · 'PocloReels 다시 켜야 해요' 줄 (2026-12-04, 포클로_방향성 창 전달)
+
+- 세원(빨간 줄 캡처): "이건 왜 계속 뜨냐.." — '발주 자동이 12/3 23:01부터 멈췄어요(page event console…)'는 세원이 SO+ 에서 직접 저장해 끝난 건인데 ops_alerts order 마지막 줄이 fail 로 남아 계속 떴다.
+- 12/3 2차 정리(서버): ops_alerts 에 order ok 줄('12/3 2차 — 세원이 SO+ 에서 직접 저장함 · 끝') · so_plus job.save = status dup · how manual · note '세원이 SO+ 에서 직접 저장(12/3 23:01:35) · 중복 없음' · so_plus_saved 에 manual 한 줄.
+- CS 관리 빨간 줄마다 **[이건 끝났어요]**(pc·pcOld 빼고) — 확인 창 → ops_alerts 에 그 종류 ok 줄(`lib/ops doneRow`, by ERP). 다시 멈추면 PC 가 새 fail 을 써서 또 뜬다.
+- **'PocloReels 다시 켜야 해요 — 사무실 PC 일꾼이 예전 코드예요'** 줄(`opsDown` kind pcOld): 살아 있는 일꾼이 `NEED_CAPS` 를 안 적으면 — so_run_worker 'plusSave2'(SO+ 사입신청 저장) · cs_worker 'np10'(넥스트팩 10분 읽기, 12/4 PC 코드에 더함).
+  안 되는 것 목록 + 켜는 법(poclo-cafe24 9_릴스분석기_끄기 → 8_릴스분석기_켜기). 켜서 새 caps 가 오면 저절로 사라짐. 새 PC 기능을 ERP 가 기다릴 땐 여기에 cap 을 더한다.
