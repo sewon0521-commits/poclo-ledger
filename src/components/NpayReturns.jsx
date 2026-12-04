@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PackageCheck, RefreshCw, AlertTriangle, CircleCheck, Clock3, Truck, ExternalLink, ChevronDown, Check as CheckIcon } from "lucide-react";
-import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { loadKey, changeKey, onSettingsChange, watchKeys, photoUrls } from "../lib/shoot";
+import { BigSlides } from "./ContentBits";
 import { when } from "../lib/cs";
 import { newId } from "../lib/id";
 import { npMatch } from "../lib/returns";
@@ -155,6 +156,13 @@ export default function NpayReturns({ online }) {
       off3();
     };
   }, [online]);
+  // 12/4 손님이 붙인 사진(판매자 귀책 사유) — 사무실 PC 가 reels/returns/<상품주문번호>-<n>.jpg 로 올리고 줄에 키(photos)만 남김
+  const keySig = (v?.rows || []).flatMap((r) => r.photos || []).join(",");
+  const [purls, setPurls] = useState({});
+  useEffect(() => {
+    if (!keySig) return;
+    photoUrls(keySig.split(","), online).then(setPurls).catch(() => {});
+  }, [keySig, online]);
   const rows = [...(v?.rows || [])].map((r) => withNp(r, npv?.rows || [], live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
   const sec = { ok: [], check: [], pickup: [], done: [] };
   for (const r of rows) sec[sectionOf(r)].push(r);
@@ -207,14 +215,14 @@ export default function NpayReturns({ online }) {
           {sec.ok.length > 0 && (
             <Section id="npr-ok" title="바로 완료 가능" n={sec.ok.length} hint="수거완료 · 단순 변심 · 반품비 환불금 공제 · 넥스트팩 양품화 완료" tone="text-emerald-800" dot="bg-emerald-500">
               {sec.ok.map((r) => (
-                <NpayRow key={r.id} r={r} ready opened={opened[r.id]} onOpen={() => open(r)} />
+                <NpayRow key={r.id} r={r} ready opened={opened[r.id]} onOpen={() => open(r)} urls={purls} />
               ))}
             </Section>
           )}
           {sec.check.length > 0 && (
             <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 양품화 전(검수 전·불량·보류) — 단추는 양품일 때만, 양품이면 [확인했어요]를 켜야 켜져요" tone="text-rose-800" dot="bg-rose-500">
               {sec.check.map((r) => (
-                <NpayRow key={r.id} r={r} confirmable confirmed={!!confirmed[r.id]} onConfirm={(on) => setConfirmed(r.id, on ? new Date().toISOString() : null)} ready={!!confirmed[r.id]} opened={opened[r.id]} onOpen={() => open(r)} />
+                <NpayRow key={r.id} r={r} confirmable confirmed={!!confirmed[r.id]} onConfirm={(on) => setConfirmed(r.id, on ? new Date().toISOString() : null)} ready={!!confirmed[r.id]} opened={opened[r.id]} onOpen={() => open(r)} urls={purls} />
               ))}
             </Section>
           )}
@@ -229,7 +237,7 @@ export default function NpayReturns({ online }) {
               {showPickup && (
                 <ul className="mt-2 space-y-2.5">
                   {sec.pickup.map((r) => (
-                    <NpayRow key={r.id} r={r} />
+                    <NpayRow key={r.id} r={r} urls={purls} />
                   ))}
                 </ul>
               )}
@@ -288,7 +296,40 @@ function Check({ ok, wait, children }) {
     </li>
   );
 }
-function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onConfirm, opened, onOpen }) {
+/** 12/4 손님 상세사유 + 첨부 사진 — 누르면 크게 */
+function CustomerPhotos({ r, urls = {} }) {
+  const [big, setBig] = useState(null);
+  const keys = r.photos || [];
+  const list = keys.map((k) => urls[k]).filter(Boolean);
+  if (!r.reasonText && !keys.length) return null;
+  return (
+    <div className="mt-2 rounded-lg bg-rose-50/70 px-2.5 py-2">
+      {r.reasonText && (
+        <p className="text-xs text-stone-700">
+          <b className="font-semibold text-stone-800">손님이 적은 사유</b> “{r.reasonText}”
+        </p>
+      )}
+      {keys.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-rose-800">손님 사진 {keys.length}장</span>
+          {keys.map((k, i) =>
+            urls[k] ? (
+              <button key={k} type="button" onClick={() => setBig(list.indexOf(urls[k]))} className="h-16 w-16 overflow-hidden rounded-lg ring-1 ring-stone-200 hover:ring-rose-400" aria-label={`손님 사진 ${i + 1} 크게 보기`}>
+                <img src={urls[k]} alt="" loading="lazy" className="h-full w-full object-cover" />
+              </button>
+            ) : (
+              <span key={k} className="h-16 w-16 rounded-lg bg-stone-200" />
+            ),
+          )}
+          {r.photoN > keys.length && <span className="text-[11px] text-stone-500">({r.photoN}장 중 {keys.length}장만 받았어요)</span>}
+        </div>
+      )}
+      {big != null && big >= 0 && <BigSlides urls={list} start={big} onClose={() => setBig(null)} />}
+    </div>
+  );
+}
+
+function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onConfirm, opened, onOpen, urls }) {
   const t = V[vOf(r)] || V.pickup;
   const simple = /단순\s*변심/.test(r.reason || "");
   const deduct = isDeduct(r);
@@ -344,6 +385,7 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
           {r.hint && <li className="text-sky-800">· {r.hint}</li>}
         </ul>
       )}
+      <CustomerPhotos r={r} urls={urls} />
       {r.stage === "collected" && (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-stone-100 pt-2.5">
           {confirmable && (
