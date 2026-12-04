@@ -176,6 +176,7 @@ export function npayOf(r, npay, today) {
     done: !open.length && done.length > 0,
     doneDeadline: done.map((n) => n.deadline).filter(Boolean).sort().slice(-1)[0] || "",
     queued: open.some((n) => n.status === "queued"),
+    sched: open.filter((n) => n.status === "scheduled").map((n) => n.runOn).filter(Boolean).sort()[0] || "", // 12/4 처리 예약 날
     error: open.find((n) => n.status === "error")?.error || "",
   };
 }

@@ -17,7 +17,7 @@
  * 판단 초안: 사유(변심·불량·오배송, PC 가 카페24 사유 코드+글로 나눔 — ERP 에서 고칠 수 있음) · 배송비(쇼핑몰 공지 규칙) · 받은 지 7일 안 · 교환 재고 · 손님 안내 글(틀, AI 안 씀).
  * ⛔ 자동으로 안 하는 것: 환불 · 손님에게 보내기 · 넥스트팩 입력 · 카페24·네이버 반품 승인(2~4단계, 세원 확인 뒤).
  */
-import { codeOf } from "./cs";
+import { codeOf, orderAdminUrl } from "./cs";
 
 const NL = String.fromCharCode(10);
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -63,11 +63,12 @@ export const STAGES = [
   ["req", "요청 · 회수 접수 필요"],
   ["pickup", "회수 중"],
   ["check", "입고·검수"],
+  ["refund", "환불하러 감"], // 12/4 세원 "양품 완료된 주문건은 버튼 하나만 누르면 환불칸으로" — [환불하러 가기] 누른 카페24 반품(R40 이 되면 완료)
   ["done", "환불·교환 완료"],
 ];
 export const STAGE_LABEL = Object.fromEntries(STAGES);
 /** 이만큼 평일이 지나면 '오래 멈춤'(빨강) — 방향성 계획(11/24): 요청 1일 · 회수 중 5일 · 입고·검수 2일(환불은 3영업일 안 — 쇼핑몰 규정) */
-export const STALE = { req: 1, pickup: 5, check: 2 };
+export const STALE = { req: 1, pickup: 5, check: 2, refund: 1 };
 /** 완료는 이만큼 지난 것까지만 목록에 */
 export const DONE_KEEP = 30;
 
@@ -93,6 +94,7 @@ export function stageOf(r, mark = {}, np = null, job = null) {
   const refunded = r.kind === "R" && (s === "R40" || !!r.ref);
   const exchanged = r.kind === "E" && (/^E4/.test(s) || s === "E50");
   if (refunded || exchanged) return { stage: "done", since: dayOf(r.ref || r.exd || r.col), how: s === "E50" ? "교환 철회" : r.st };
+  if (r.kind === "R" && mark.refund) return { stage: "refund", since: dayOf(mark.refund.on), how: "카페24에서 반품 처리 → 결제 취소(환불) — 끝나면(반품완료) 저절로 완료" };
   const collected = !!r.col || !!mark.arrived || /^(R13|R20|R31|R34|R36|R41|R42|R43|E13|E31|E32|E33|E34|E35|E36)$/.test(s) || r.nps === "COLLECT_DONE" || np?.state === "done";
   if (collected)
     return {
@@ -310,10 +312,36 @@ export function c24Of(x) {
       deduct = 7000;
       why = keep > 0 ? `무료배송 주문 · 부분 반품(남는 상품 ${won(keep)}) → 왕복 7,000원` : "무료배송 주문 반품 → 왕복 7,000원";
     }
-    out.process = { ready: g === "good", stat: x.np?.stat || "", deduct, why, check };
+    out.process = { ready: g === "good" && npGood(x.np), stat: x.np?.stat || "", deduct, why, check }; // 12/4 '수거완료'(PC 는 good)는 양품 아님
   }
   return Object.keys(out).length ? out : null;
 }
+/** 넥스트팩 양품화가 끝났나 — 상태 글에 '양품'이 있고 불량·보류·검수 전이 섞이지 않음('수거완료'만으론 아님, 12/3 세원) */
+export const npGood = (np) => !!np && /양품/.test(np.stat || "") && !/불량|보류|검수 전/.test(np.stat || "") && np.grade !== "bad" && np.grade !== "hold";
+const C24_ADMIN = "https://ppoclo.cafe24.com/admin/php/s_new";
+/**
+ * [환불하러 가기] (12/4 세원 "입고,검수에서 넥스트팩 양품 완료된 주문건은 버튼 하나만 누르면 환불칸으로 이동되거나 환불되게", 방향성 안)
+ * 돈이라 실제 환불은 카페24 화면에서 세원이 — 누르면 주문번호 복사 + 카페24 화면 새 탭 + 줄이 '환불하러 감' 칸으로(returns_marks refund).
+ *  열 화면(12/4 어사이드 읽기만으로 확인): 반품 처리 전(R1x·R2x, 클레임 번호 있음) = order_back_list.php?mode=step2 '반품 처리'(환불 방식 · 총 배송비 차감 · 총 환불액 · [확인])
+ *    → 그 뒤 = 주문상세(order_detail.php — '신용카드 전체취소 / 부분취소' 단추 = 실제 결제 취소). 카페24 상태가 R40(반품완료)이 되면 저절로 완료.
+ *  금액 = 품목 결제금액 합 − 차감(c24Of: 주문 때 배송비 냈으면 4,000 · 무료배송이면 7,000 · 그 밖은 세원 확인) — 카페24 화면 금액이 기준.
+ */
+export function refundOf(x) {
+  if (x.kind !== "R" || x.mno || x.channel !== "카페24" || !npGood(x.np) || !["check", "refund"].includes(x.stage)) return null;
+  const step2 = !!x.cc && /^R(1\d|2\d)$/.test(x.s || "");
+  const url = step2 ? `${C24_ADMIN}/order_back_list.php?mode=step2&order_id=${x.order}&sManageId=${x.cc}` : orderAdminUrl(x.order);
+  const paid = (x.items || []).reduce((n, it) => n + (Number(it.pay) || 0), 0);
+  const p = x.c24?.process;
+  const deduct = p?.deduct || 0;
+  const check = p?.check || "";
+  const amount = paid > 0 ? paid - deduct : null;
+  const how = step2
+    ? `카페24 '반품 처리'에서 ${deduct ? `환불액에서 ${won(deduct)} 차감 → ` : ""}[확인] → 주문상세에서 결제 취소`
+    : "반품 처리는 됐어요 — 카페24 주문상세에서 결제 취소(신용카드 전체·부분취소)";
+  const cash = x.pay?.mode === "sms" ? "계좌 결제라 현금 환불(손님 계좌로 입금) + 문자 안내" : "";
+  return { url, step2, paid, deduct, check, amount, how, cash };
+}
+
 /** 반품 줄마다 카페24 버튼 일감(c24_return) — {accept, process} 각각 마지막 것 */
 export function c24JobsByReturn(v) {
   const out = {};
@@ -356,6 +384,7 @@ export function decorate(r, mark = {}, today, ctx = {}) {
   base.pay = payWay(base, (ctx.methods || {})[r.order] || "");
   base.c24 = c24Of(base);
   base.c24Job = (ctx.c24Jobs || {})[r.id] || {};
+  base.refund = refundOf(base);
   return base;
 }
 
@@ -365,7 +394,7 @@ export function returnRows(live, marks = {}, today, ctx = {}) {
     .map((r) => decorate(r, marks[r.id] || {}, today, ctx))
     .filter((x) => (x.stage === "done" ? x.kind !== "C" && x.since && daysBetween(x.since, today) <= DONE_KEEP : true))
     .sort((a, b) => {
-      const o = { req: 0, pickup: 1, check: 2, done: 3 };
+      const o = { req: 0, pickup: 1, check: 2, refund: 3, done: 4 };
       return o[a.stage] - o[b.stage] || Number(b.stale) - Number(a.stale) || String(a.since).localeCompare(String(b.since));
     });
 }
@@ -386,7 +415,7 @@ export function jobsByReturn(v) {
 export function returnSummary(list) {
   const open = list.filter((x) => x.stage !== "done");
   const by = (k) => list.filter((x) => x.stage === k).length;
-  return { open: open.length, needNp: open.filter((x) => x.needNp).length, stale: open.filter((x) => x.stale).length, req: by("req"), pickup: by("pickup"), check: by("check"), done: by("done") };
+  return { open: open.length, needNp: open.filter((x) => x.needNp).length, stale: open.filter((x) => x.stale).length, req: by("req"), pickup: by("pickup"), check: by("check"), refund: by("refund"), done: by("done") };
 }
 
 /** 이번 달 반품률(통계 자료) — 반품 수량 ÷ 판매 수량(취소 뺀 것) */

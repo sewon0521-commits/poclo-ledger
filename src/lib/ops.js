@@ -27,6 +27,7 @@ export const PC_STALE_MIN = 15;
 export const NEED_CAPS = [
   { from: "so", cap: "plusSave2", what: "SO+ [사입신청 저장] 단추" },
   { from: "cs", cap: "np10", what: "넥스트팩 반품 내역 10분마다 읽기" },
+  { from: "cs", cap: "npaySched", what: "네이버페이 발송지연 처리 예약" },
 ];
 /** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
 export const NO_DONE = ["pc", "pcOld"];

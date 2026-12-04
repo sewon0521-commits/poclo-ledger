@@ -220,7 +220,7 @@ function Row({ x, stage, onDraft, openCard, dropManual }) {
   const [open, setOpen] = useState(false);
   const np = x.np;
   const naver = x.place === "네이버페이";
-  const npayTodo = naver && np && !np.done;
+  const npayTodo = naver && np && !np.done && !np.sched;
   const contacts = x.contacts.filter((c) => c.kind !== "room");
   const canDraft = stage !== "rest" || ["need", "watch", "board"].includes(x.state) || !!x.stale;
   const shipped = x.lines.filter((l) => l.ship);
@@ -248,7 +248,7 @@ function Row({ x, stage, onDraft, openCard, dropManual }) {
               ) : np.deadline ? (
                 <span className={"text-[11px] font-bold tabular-nums " + (np.dday <= 1 ? "text-rose-700" : "text-stone-600")}>
                   기한 {md(np.deadline)} {np.dday < 0 ? `${-np.dday}일 지남` : np.dday === 0 ? "오늘" : `D-${np.dday}`}
-                  {np.queued ? " · 처리 맡김" : ""}
+                  {np.queued ? " · 처리 맡김" : np.sched ? ` · ${md(np.sched)} 처리 예약` : ""}
                 </span>
               ) : null)}
           </div>

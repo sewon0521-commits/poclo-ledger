@@ -59,7 +59,7 @@ async function copyText(text) {
 const VIEW_KEY = "poclo_returns_view";
 const hit = (x, f) => (f === "open" ? x.stage !== "done" : f === "stale" ? x.stale : x.stage === f);
 const CHANNEL_TONE = { 카페24: "bg-sky-50 text-sky-800 ring-sky-200", 네이버페이: "bg-green-50 text-green-800 ring-green-200", 톡체크아웃: "bg-yellow-50 text-yellow-900 ring-yellow-200" };
-const STAGE_TONE = { req: "bg-amber-100 text-amber-900", pickup: "bg-sky-100 text-sky-900", check: "bg-violet-100 text-violet-900", done: "bg-emerald-100 text-emerald-800" };
+const STAGE_TONE = { req: "bg-amber-100 text-amber-900", pickup: "bg-sky-100 text-sky-900", check: "bg-violet-100 text-violet-900", refund: "bg-orange-100 text-orange-900", done: "bg-emerald-100 text-emerald-800" };
 
 export default function ReturnsBoard({ online }) {
   const D = useReturnsData(online);
@@ -134,7 +134,7 @@ export default function ReturnsBoard({ online }) {
   const months = D.returns_stats?.months || [];
   const thisMonth = months[months.length - 1];
   const shown = list.filter((x) => hit(x, filter));
-  const count = { open: sum.open, req: sum.req, pickup: sum.pickup, check: sum.check, stale: sum.stale, done: sum.done };
+  const count = { open: sum.open, req: sum.req, pickup: sum.pickup, check: sum.check, refund: sum.refund, stale: sum.stale, done: sum.done };
 
   const refresh = async () => {
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id: newId("q"), kind: "returns", at: new Date().toISOString() }] }), { items: [] });
@@ -234,6 +234,7 @@ const TILES = [
   { k: "req", label: "넥스트팩 회수 접수", hint: "세원이 접수 단추", tone: "amber", act: true },
   { k: "pickup", label: "회수 중", hint: "기사님이 가지러 감", tone: "sky" },
   { k: "check", label: "입고·검수", hint: "검수 뒤 환불·교환", tone: "violet" },
+  { k: "refund", label: "환불하러 감", hint: "카페24에서 환불", tone: "orange", act: true },
   { k: "stale", label: "오래 멈춤", hint: "기준보다 늦어짐", tone: "rose", act: true },
   { k: "done", label: `완료(${DONE_KEEP}일)`, hint: "환불·교환 끝", tone: "emerald" },
 ];
@@ -242,12 +243,13 @@ const TILE_TONE = {
   amber: ["text-amber-700", "ring-amber-500 bg-amber-50"],
   sky: ["text-sky-700", "ring-sky-500 bg-sky-50"],
   violet: ["text-violet-700", "ring-violet-500 bg-violet-50"],
+  orange: ["text-orange-700", "ring-orange-500 bg-orange-50"],
   rose: ["text-rose-700", "ring-rose-500 bg-rose-50"],
   emerald: ["text-emerald-700", "ring-emerald-500 bg-emerald-50"],
 };
 function TodoTiles({ count, filter, setFilter }) {
   return (
-    <div className="grid grid-cols-3 gap-2 px-4 pb-4 sm:grid-cols-6">
+    <div className="grid grid-cols-3 gap-2 px-4 pb-4 sm:grid-cols-7">
       {TILES.map((t) => {
         const n = count[t.k] ?? 0;
         const on = filter === t.k;
@@ -270,11 +272,12 @@ function TodoTiles({ count, filter, setFilter }) {
   );
 }
 
-const BAR = { req: "border-l-amber-400", pickup: "border-l-sky-400", check: "border-l-violet-400", done: "border-l-emerald-400" };
+const BAR = { req: "border-l-amber-400", pickup: "border-l-sky-400", check: "border-l-violet-400", refund: "border-l-orange-400", done: "border-l-emerald-400" };
 const NEXT = {
   req: "넥스트팩 회수 접수가 필요해요",
   pickup: "기사님이 가지러 가는 중",
   check: "넥스트팩 검수 뒤 환불·교환은 세원이 카페24·네이버에서",
+  refund: "카페24에서 반품 처리 → 결제 취소(환불) — 끝나면 저절로 완료",
   done: "끝났어요",
 };
 function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24 }) {
@@ -416,9 +419,52 @@ function Actions({ x, mark, onPickup }) {
             {md(x.mark.arrived.on)} 입고 표시 · 되돌리기
           </button>
         )}
+        {x.refund && <RefundGo x={x} mark={mark} />}
       </>
     );
+  if (x.stage === "refund") return x.refund ? <RefundGo x={x} mark={mark} /> : null;
   return null;
+}
+
+/**
+ * [환불하러 가기] (12/4 세원 — lib/returns refundOf 머리말). 돈은 카페24 화면에서 세원이 — 여기선 주문번호 복사 + 카페24 화면 새 탭 + '환불하러 감' 칸으로.
+ * 새 탭은 누른 그 순간에 열어야 막히지 않아서 저장보다 먼저 연다.
+ */
+function RefundGo({ x, mark }) {
+  const [copied, setCopied] = useState(false);
+  const r = x.refund;
+  const going = x.stage === "refund";
+  const go = () => {
+    window.open(r.url, "_blank", "noopener");
+    copyText(x.order).then((ok) => {
+      setCopied(ok);
+      if (ok) setTimeout(() => setCopied(false), 2000);
+    });
+    if (!going) mark(x.id, { refund: { on: nowIso() } });
+  };
+  return (
+    <div className={"w-full rounded-xl border px-3 py-2 text-left " + (going ? "border-orange-200 bg-orange-50" : "border-emerald-200 bg-emerald-50/70")}>
+      <p className="text-[11px] font-semibold text-stone-500">넥스트팩 {x.np?.stat || "양품"} · {going ? `${md(x.mark.refund.on)} 환불하러 감` : "환불할 차례"}</p>
+      {r.amount != null && (
+        <p className="mt-0.5 text-sm text-stone-700">
+          환불 약 <b className="text-lg text-stone-900 tabular-nums">{won(r.amount)}</b>
+          {r.deduct ? <span className="text-xs text-stone-500"> (결제 {won(r.paid)} − 배송비 {won(r.deduct)})</span> : null}
+        </p>
+      )}
+      {r.check && <p className="text-[11px] font-semibold text-rose-800">차감 확인 필요 — {r.check}</p>}
+      <p className="text-[11px] text-stone-600">{r.how}</p>
+      {r.cash && <p className="text-[11px] font-semibold text-amber-800">{r.cash}</p>}
+      <button type="button" onClick={go} className={"mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (going ? "border border-orange-300 bg-white text-orange-800 hover:bg-orange-100" : "bg-emerald-700 text-white hover:bg-emerald-800")}>
+        <ExternalLink size={12} /> {going ? "카페24 다시 열기" : "환불하러 가기"}
+      </button>
+      <p className="mt-1 text-[10px] text-stone-400">{copied ? `주문번호 ${x.order} 복사했어요` : "누르면 주문번호 복사 + 카페24 화면이 새 탭으로 · 환불(결제 취소)은 카페24에서 세원이"}</p>
+      {going && (
+        <button type="button" onClick={() => mark(x.id, { refund: null })} className="mt-0.5 text-[10px] text-stone-400 hover:text-stone-700">
+          입고·검수로 되돌리기
+        </button>
+      )}
+    </div>
+  );
 }
 
 const C24_JOB = {
@@ -457,7 +503,8 @@ function C24Box({ x, live2, onAccept, onProcess, onLive }) {
       )}
       {!c.accept && ja?.status === "done" && <span className="text-[11px] text-emerald-700 sm:text-right">카페24 반품접수함 · {csName(ja.cs)}</span>}
       {ja?.status === "error" && <span className="text-[11px] text-rose-700 sm:text-right">{ja.error}</span>}
-      {p && (p.ready || jp) && (
+      {/* 12/4 양품 완료 줄은 [환불하러 가기](RefundGo)가 먼저 — 자동 반품 처리 칸은 맡긴 기록이 있을 때만 */}
+      {p && (jp || (p.ready && !x.refund)) && (
         <div className={"w-full rounded-xl border px-3 py-2 text-left " + (p.check ? "border-rose-200 bg-rose-50" : "border-emerald-200 bg-emerald-50/70")}>
           <p className="text-[11px] font-semibold text-stone-500">넥스트팩 {p.stat || "양품"} · 카페24 반품 처리</p>
           {p.check ? (

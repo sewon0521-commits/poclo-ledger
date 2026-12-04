@@ -32,10 +32,26 @@ const GROUPS = [
   { key: "over", label: "기한 지남", hint: "발송기한이 이미 지났어요 — 제일 먼저", tone: "border-rose-300 bg-rose-50", head: "text-rose-800", chip: "bg-rose-700 text-white", dot: "bg-rose-600" },
   { key: "soon", label: "오늘·내일 기한", hint: "오늘 안에 처리해야 기한을 안 넘겨요", tone: "border-amber-300 bg-amber-50", head: "text-amber-900", chip: "bg-amber-500 text-white", dot: "bg-amber-500" },
   { key: "later", label: "나중", hint: "기한이 모레 이후 — 급하지 않아요", tone: "border-stone-200 bg-white", head: "text-stone-700", chip: "bg-stone-200 text-stone-700", dot: "bg-stone-400" },
+  { key: "sched", label: "처리 예약", hint: "정한 날 10시에 사무실 PC가 처리 — 직전에 다시 읽어 출고된 건 안 해요", tone: "border-violet-200 bg-violet-50/50", head: "text-violet-800", chip: "bg-violet-100 text-violet-800", dot: "bg-violet-500" },
   { key: "busy", label: "처리 중", hint: "사무실 PC에 맡겼거나 다른 창이 처리 중", tone: "border-sky-200 bg-sky-50/50", head: "text-sky-800", chip: "bg-sky-100 text-sky-800", dot: "bg-sky-500" },
 ];
-const isBusy = (x) => x.status === "queued" || x.status === "elsewhere"; // elsewhere = 다른 창이 직접 처리 중(11/10 테디)
-const groupOf = (x) => (isBusy(x) ? "busy" : dday(x.deadline) < 0 ? "over" : dday(x.deadline) <= 1 ? "soon" : "later");
+const isBusy = (x) => x.status === "queued" || x.status === "elsewhere" || x.status === "scheduled"; // elsewhere = 다른 창이 직접 처리 중(11/10 테디)
+const groupOf = (x) => (x.status === "scheduled" ? "sched" : isBusy(x) ? "busy" : dday(x.deadline) < 0 ? "over" : dday(x.deadline) <= 1 ? "soon" : "later");
+// 12/4 처리 예약 (세원 "월이 기한인 사람들은 그 전날에 해줘. 그대신 영업일 기준 3일 전이면 문자는 먼저 보내주자")
+//   [고른 N건 처리 예약] → 줄 status 'scheduled' · runOn · newDeadline · detail(지금 글 그대로) · schedAt · schedBy
+//   → 사무실 PC(cs_worker.npay_sched)가 runOn 날 10시에 다시 읽고 아직 배송준비인 것만 처리, 결과 한 줄은 npay_delay_notice(kind 'sched').
+const WDS = ["일", "월", "화", "수", "목", "금", "토"];
+const addDay = (d, n) => {
+  const x = new Date(d + "T00:00:00");
+  x.setDate(x.getDate() + n);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+};
+/** 기본 처리일 = 기한 전날(기한이 월요일이면 일요일) — 오늘보다 앞이면 오늘 */
+const runDefault = (x) => {
+  const d = x.deadline ? addDay(x.deadline, -1) : today();
+  return d < today() ? today() : d;
+};
+const dayKo = (d) => (d ? `${md(d)} (${WDS[new Date(d + "T00:00:00").getDay()]})` : "");
 
 export default function NpayDelay({ online, always = false, replied = null }) {
   const [v, setV] = useState(null);
@@ -63,13 +79,14 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     };
   }, [online]);
 
-  const items = useMemo(() => (v?.items || []).filter((x) => ["new", "queued", "error", "elsewhere"].includes(x.status)).sort((a, b) => (a.deadline || "").localeCompare(b.deadline || "")), [v]);
+  const [runOn, setRunOn] = useState(""); // 12/4 처리 예약 날 — 비우면 줄마다 기한 전날
+  const items = useMemo(() => (v?.items || []).filter((x) => ["new", "queued", "error", "elsewhere", "scheduled"].includes(x.status)).sort((a, b) => (a.deadline || "").localeCompare(b.deadline || "")), [v]);
   const past = useMemo(
     () => (v?.items || []).filter((x) => x.status === "done" || x.status === "gone").sort((a, b) => (b.doneAt || b.deadline || "").localeCompare(a.doneAt || a.deadline || "")),
     [v],
   );
   const byGroup = useMemo(() => {
-    const g = { over: [], soon: [], later: [], busy: [] };
+    const g = { over: [], soon: [], later: [], sched: [], busy: [] };
     for (const x of items) g[groupOf(x)].push(x);
     return g;
   }, [items]);
@@ -113,6 +130,42 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     setMsg(`${ids.length}건을 사무실 PC에 맡겼어요 — 네이버페이센터에서 처리하고 다시 읽어 확인해요(몇 분).`);
     loadKey("npay_delay", online, { items: [] }).then(setV);
   };
+  const schedule = async () => {
+    if (!picked.length) return;
+    if (picked.some((x) => !whenOf(x))) return window.alert("출고 예정(일정) 칸이 빈 줄이 있어요 — 채운 뒤 눌러 주세요.");
+    if (picked.some((x) => /\(일정\)|\(예상일자\)|\(2주뒤\)/.test(textOf(x)))) return window.alert("글에 안 채운 칸이 있어요 — 채운 뒤 눌러 주세요.");
+    if (picked.some((x) => textOf(x).length > 500)) return window.alert("상세사유가 500자를 넘는 줄이 있어요 — 틀을 줄여 주세요.");
+    if (runOn && runOn < today()) return window.alert("처리할 날이 오늘보다 앞이에요.");
+    const runOf = (x) => runOn || runDefault(x);
+    const late = picked.filter((x) => x.deadline && runOf(x) > x.deadline);
+    if (late.length && !window.confirm(`처리할 날이 발송기한보다 뒤인 줄이 ${late.length}건 있어요(기한을 넘겨요). 그래도 예약할까요?`)) return;
+    const lines = picked.map((x) => `${clean(x.product)} ${x.option} · 기한 ${md(x.deadline)} → ${dayKo(runOf(x))} 10시 처리 · 새 기한 ${md(dates[x.id] || x.newDeadline)}`).join("\n");
+    if (!window.confirm(`${picked.length}건 발송지연 처리를 예약할까요?\n${lines}\n\n그날 10시에 사무실 PC가 다시 읽어 아직 배송준비인 것만 처리해요(나간 건 안 함). 손님에게는 아래 글이 그대로 보여요.\n\n${textOf(picked[0])}`)) return;
+    const at = new Date().toISOString();
+    const pick = new Map(picked.map((x) => [x.id, { runOn: runOf(x), newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x) }]));
+    await changeKey("npay_delay", online, (w) => ({
+      ...w,
+      items: (w.items || []).map((x) => (pick.has(x.id) && ["new", "error"].includes(x.status) ? { ...x, status: "scheduled", ...pick.get(x.id), error: "", schedAt: at, schedBy: "ERP" } : x)),
+    }));
+    setSel(new Set());
+    setMsg(`${pick.size}건 처리 예약했어요 — 그날 10시에 사무실 PC가 처리해요.`);
+    loadKey("npay_delay", online, { items: [] }).then(setV);
+  };
+  const unschedule = async (x) => {
+    if (!window.confirm(`${clean(x.product)} ${x.option} — ${dayKo(x.runOn)} 처리 예약을 취소할까요?`)) return;
+    await changeKey("npay_delay", online, (w) => ({
+      ...w,
+      items: (w.items || []).map((y) => {
+        if (y.id !== x.id || y.status !== "scheduled") return y;
+        const rest = { ...y, status: "new" };
+        delete rest.runOn;
+        delete rest.schedAt;
+        delete rest.schedBy;
+        return rest;
+      }),
+    }));
+    loadKey("npay_delay", online, { items: [] }).then(setV);
+  };
   const rescan = async () => {
     await changeKey("cs_queue", online, (q) => ({ ...q, items: [...(q.items || []).filter((j) => j.kind !== "npay_scan"), { id: "npay_scan", kind: "npay_scan", at: new Date().toISOString() }] }));
     setMsg("다시 읽기를 맡겼어요 — 1~2분 뒤 바뀌어요.");
@@ -145,12 +198,19 @@ export default function NpayDelay({ online, always = false, replied = null }) {
           <input value={whenOf(x) || ""} disabled={busy(x)} onChange={(e) => setSched((s) => ({ ...s, [x.id]: e.target.value }))} placeholder="예: 다음 주 주중" className={"w-28 rounded-lg border px-1.5 py-0.5 text-xs " + (whenOf(x) ? "border-stone-200 bg-white" : "border-amber-300 bg-amber-50")} />
         </td>
         <td className="py-1.5 pr-2 text-xs">
-          {x.status === "elsewhere" ? <span className="text-stone-500" title={x.note}>다른 창이 처리 중</span> : x.status === "queued" ? <span className="text-sky-700">처리 중…</span> : x.status === "error" ? <span className="text-rose-700" title={x.error}>다시 확인</span> : <span className="text-stone-400">처리 전</span>}
+          {x.status === "scheduled" ? (
+            <span className="flex flex-wrap items-center gap-x-1 font-semibold text-violet-800" title={`예약 ${x.schedAt ? when(x.schedAt) : ""}${x.schedBy ? " · " + x.schedBy : ""} · 새 기한 ${md(x.newDeadline)}`}>
+              {dayKo(x.runOn)} 10시 처리 예약됨
+              <button type="button" onClick={() => unschedule(x)} className="font-normal text-stone-500 underline-offset-2 hover:text-rose-700 hover:underline">
+                취소
+              </button>
+            </span>
+          ) : x.status === "elsewhere" ? <span className="text-stone-500" title={x.note}>다른 창이 처리 중</span> : x.status === "queued" ? <span className="text-sky-700">처리 중…</span> : x.status === "error" ? <span className="text-rose-700" title={x.error}>다시 확인</span> : <span className="text-stone-400">처리 전</span>}
         </td>
       </tr>
     );
   };
-  const waiting = items.length - byGroup.busy.length;
+  const waiting = items.length - byGroup.busy.length - byGroup.sched.length;
   const textOpen = showText || picked.length > 0;
 
   return (
@@ -217,7 +277,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
                       <col className="w-24" />
                       <col className="w-36" />
                       <col className="w-36" />
-                      <col className="w-24" />
+                      <col className="w-40" />
                     </colgroup>
                     <thead>
                       <tr className="text-left text-[11px] text-stone-500">
@@ -282,9 +342,19 @@ export default function NpayDelay({ online, always = false, replied = null }) {
               <RefreshCw size={12} /> 지금 다시 읽기
             </button>
             <span className="text-[11px] text-stone-400">사유: 상품준비중 · 날짜는 결제일부터 90일 안</span>
-            <button type="button" onClick={go} disabled={!picked.length || !base.trim()} className="ml-auto flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:bg-stone-300">
-              <Truck size={14} /> 고른 {picked.length}건 발송지연 처리
-            </button>
+            <span className="ml-auto flex flex-wrap items-center gap-1.5">
+              <label className="flex items-center gap-1 text-[11px] text-stone-500" title="비우면 줄마다 기한 전날(기한이 월요일이면 일요일) 10시">
+                처리할 날
+                <input type="date" value={runOn} min={today()} onChange={(e) => setRunOn(e.target.value)} className="rounded-lg border border-stone-200 bg-white px-1.5 py-1 text-xs" />
+                {!runOn && <span className="text-stone-400">비우면 기한 전날</span>}
+              </label>
+              <button type="button" onClick={schedule} disabled={!picked.length || !base.trim()} className="flex items-center gap-1.5 rounded-xl border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 disabled:border-stone-200 disabled:text-stone-300">
+                고른 {picked.length}건 처리 예약
+              </button>
+              <button type="button" onClick={go} disabled={!picked.length || !base.trim()} className="flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:bg-stone-300">
+                <Truck size={14} /> 고른 {picked.length}건 지금 처리
+              </button>
+            </span>
           </div>
         </div>
       )}
