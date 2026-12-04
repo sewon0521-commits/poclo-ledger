@@ -7,7 +7,7 @@
  *  - settings returns_marks {marks: {[줄 id]: {np:{on}, arrived:{on}, memo, cls}}}  ERP 에서 누른 것(넥스트팩 회수 접수·입고 확인·메모·사유 고침) — PC 가 안 덮는다
  *  - settings stock  넥스트팩 현재고(교환 재고 보기)
  *
- *  - settings np_returns  {at, rows}  사무실 PC poclo-cafe24/np_returns.py 가 30분마다 — 넥스트팩 '반품 교환 신청' 최근 신청(31일): 이름·반품/교환 수거·상품·옵션·상태(방문 예정·수거 완료·다시 신청 필요)
+ *  - settings np_returns  {at, rows}  사무실 PC poclo-cafe24/np_returns.py 가 10분마다(12/4~, 9~22시) — 넥스트팩 '반품 내역': 이름·반품/교환·상품·옵션·주문번호(자사몰 카페24 · 네이버 16자리)·날짜·상태(양품 완료·검수 전·불량·이동 중·수거완료…)
  *  - settings np_pickup   {mode, items}  ERP '넥스트팩 수거 접수' 버튼 → 사무실 PC 가 넥스트팩에 접수(mode live 일 때만 신청 단추, 아니면 미리보기) — 11/24 세원 "버튼만 누르면 넥스트팩 접수"
  *  - settings orders_track  결제수단(카페24 60일 주문 — returns_live 에 pm 이 없던 때 대신)
  * 단계: 요청(넥스트팩 회수 접수 전) → [세원이 넥스트팩에 회수 접수] → 회수 중 → 입고·검수 → 환불·교환 완료.
@@ -98,7 +98,7 @@ export function stageOf(r, mark = {}, np = null, job = null) {
     return {
       stage: "check",
       since: dayOf(r.col || mark.arrived?.on || (np?.state === "done" ? np.since : "") || r.acc || r.req),
-      how: /^R4[123]$/.test(s) ? `${r.st} — 환불 남음` : np?.state === "done" && !r.col ? "넥스트팩 수거 완료(반품지 도착) · 검수·환불 기다림" : "회수됨 · 검수·환불 기다림",
+      how: np?.state === "done" ? npHow(np) : /^R4[123]$/.test(s) ? `${r.st} — 환불 남음` : "회수됨 · 검수·환불 기다림",
     };
   if (np && np.state !== "redo" && np.state !== "cancel")
     return { stage: "pickup", since: dayOf(np.since || job?.doneAt || r.req), how: np.visit ? `넥스트팩 ${md(np.visit)} 방문 예정` : `넥스트팩 접수됨 · ${np.note || "진행 중"}` };
@@ -108,6 +108,8 @@ export function stageOf(r, mark = {}, np = null, job = null) {
   if (placeOf(r.place) === "네이버페이" && (r.kind === "R" || r.kind === "E"))
     return { stage: "pickup", since: dayOf(r.req || r.acc || r.at), how: "네이버페이 자동 수거 — 넥스트팩 접수 안 함" };
   if (np?.state === "redo") return { stage: "req", since: dayOf(r.req || r.acc || r.at), how: `넥스트팩 다시 신청 필요 — ${np.note || ""}` };
+  // 12/4 넥스트팩 반품 내역에 이 주문(또는 이름+종류)이 있으면 '회수 접수 필요'에 두지 않는다(취소된 접수라도 — 넥스트팩에서 확인)
+  if (np) return { stage: "pickup", since: dayOf(np.since || r.req), how: `넥스트팩 기록 있음(${np.stat || np.note || "취소"}) — 넥스트팩에서 확인` };
   return { stage: "req", since: dayOf(r.req || r.acc || r.at), how: /^(R00|E00)$/.test(s) ? "카페24·네이버 접수 전" : r.st || "" };
 }
 
@@ -204,14 +206,43 @@ const squash = (n) =>
     .replace(/^\s*(\[[^\]]*\]\s*)+/, "")
     .replace(/\s*\((\d+|one)\s*colou?r\)\s*$/i, "")
     .replace(/[^\p{L}\p{N}]/gu, "");
-/** 넥스트팩 최근 신청 줄 중 이 반품과 같은 것(받는 사람 이름 + 상품 이름) — 여러 개면 끝나지 않은 것 먼저 */
+/**
+ * 넥스트팩 반품 내역 줄 중 이 반품과 같은 것 — 여러 개면 끝나지 않은 것 먼저, 그다음 최근 것.
+ * 12/4 세원 "이미 양품화까지 끝난 사람들인데 회수 접수에 왜 있어?" — 11/28 새 '반품 내역' 화면 뒤로 PC 가 줄을 잘못 읽어
+ *   (product '김화영반품' · order '') 이름 + 상품으로는 하나도 안 맞았다 → ① 주문번호가 있으면 주문번호(+반품/교환) ② 없으면 이름 + 종류,
+ *   상품이 '이름반품' 꼴(또는 비었으면)이면 상품 비교는 건너뜀. 이름만으로 맞출 땐 반품 신청보다 한참 앞선 넥스트팩 줄(지난 반품)은 안 씀.
+ */
+const NP_STATE_ORDER = { visit: 0, other: 1, redo: 2, done: 3, cancel: 4 };
+const pickNp = (hits) => [...hits].sort((a, b) => (NP_STATE_ORDER[a.state] ?? 9) - (NP_STATE_ORDER[b.state] ?? 9) || String(b.on || "").localeCompare(String(a.on || "")))[0];
+const npNameOnly = (x) => !x.product || squash(x.product) === squash(`${x.name}반품`) || squash(x.product) === squash(`${x.name}교환`);
 export function npMatch(r, npRows = []) {
   if (r.kind === "C") return null;
+  const kind = r.kind === "E" ? "exchange" : "return";
+  const same = npRows.filter((x) => x && x.kind === kind);
+  // 넥스트팩은 자사몰 주문은 카페24 번호, 네이버페이 주문은 네이버 주문번호(16자리 — returns_live mno 또는 상품 줄 np)로 적는다
+  const keys = new Set([r.order, r.mno, ...(r.items || []).map((it) => it.np)].filter(Boolean).map(String));
+  const byOrder = same.filter((x) => x.order && keys.has(String(x.order)));
+  if (byOrder.length) return pickNp(byOrder);
   const names = new Set((r.items || []).map((it) => squash(it.n)));
-  const hits = npRows.filter((x) => x && x.name && x.name === r.name && names.has(squash(x.product)) && x.kind === (r.kind === "E" ? "exchange" : "return"));
-  if (!hits.length) return null;
-  const order = { visit: 0, other: 1, redo: 2, done: 3, cancel: 4 };
-  return [...hits].sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9))[0];
+  const from = dayOf(r.req || r.at);
+  const early = from ? addDays(from, -3) : "";
+  // 주문번호가 적힌 넥스트팩 줄은 다른 주문이면 안 맞춘다(이름이 같아도)
+  const hits = same.filter(
+    (x) => x.name && x.name === r.name && !x.order && (npNameOnly(x) ? !x.on || !early || x.on >= early : names.has(squash(x.product))),
+  );
+  return hits.length ? pickNp(hits) : null;
+}
+/** 넥스트팩 반품 내역 글 → 단계 문구 (12/4 방향성: 양품 완료 = 환불만 남음 · 불량 = 세원 확인) */
+function npHow(np) {
+  const st = String(np?.stat || np?.note || "");
+  if (/불량/.test(st)) return "넥스트팩 검수 불량 · 세원 확인";
+  if (/보류/.test(st)) return "넥스트팩 보류 · 세원 확인";
+  if (/양품/.test(st) && !/검수 전/.test(st)) return "넥스트팩 양품 완료 · 환불만 남음";
+  if (/양품/.test(st)) return `넥스트팩 ${st} · 남은 것 검수 기다림`;
+  if (/반품완료|교환완료/.test(st)) return `넥스트팩 ${st} · 환불만 남음`;
+  if (/검수 전/.test(st)) return "넥스트팩 수거됨(검수 전) · 검수·환불 기다림";
+  if (/이동/.test(st)) return "넥스트팩 기사 가져감(이동 중) · 검수·환불 기다림";
+  return "넥스트팩 수거 완료(반품지 도착) · 검수·환불 기다림";
 }
 
 /** 넥스트팩 반품 사유 라디오(11/24 화면) ← ERP 사유 */
@@ -297,7 +328,8 @@ export function c24JobsByReturn(v) {
 /** 줄 + 표시 → 화면용. ctx = {npRows, jobs:{[rid]: 마지막 접수}, methods:{[주문번호]: 결제수단 글}, c24Jobs} */
 export function decorate(r, mark = {}, today, ctx = {}) {
   const np = npMatch(r, ctx.npRows || []);
-  const job = (ctx.jobs || {})[r.id] || null;
+  // 12/4 접수할 땐 '…:R:req'(카페24 클레임 번호 전)였다가 '…:R:C2026…'로 바뀐다 → 줄 id 가 안 맞으면 주문번호 + 종류로
+  const job = (ctx.jobs || {})[r.id] || (r.kind !== "C" ? (ctx.jobs || {})[`o:${r.order}:${r.kind}`] : null) || null;
   const st = stageOf(r, mark, np, job);
   const cls = mark.cls || r.cls || "change";
   const waited = st.stage === "done" ? 0 : weekdaysBetween(st.since, today);
@@ -314,7 +346,7 @@ export function decorate(r, mark = {}, today, ctx = {}) {
     since: st.since,
     how: st.how,
     waited,
-    stale: (limit != null && waited > limit) || np?.state === "redo" || job?.status === "error",
+    stale: (limit != null && waited > limit) || np?.state === "redo" || (job?.status === "error" && !np), // 12/4 접수 실패로 적혔어도 넥스트팩 내역에 있으면 들어간 것(11/29 김화영)
     channel: placeOf(r.place),
     fee: feeOf(r, cls),
     shipPaid: Number(r.fee) || 0, // 주문 때 낸 배송비(카페24) — fee 는 위에서 반품 배송비 판단으로 덮인다
@@ -337,10 +369,17 @@ export function returnRows(live, marks = {}, today, ctx = {}) {
       return o[a.stage] - o[b.stage] || Number(b.stale) - Number(a.stale) || String(a.since).localeCompare(String(b.since));
     });
 }
-/** 반품 줄마다 마지막 넥스트팩 접수(np_pickup) */
+/** 반품 줄마다 마지막 넥스트팩 접수(np_pickup) — 줄 id 로, 그리고 'o:주문번호:R|E' 로도(줄 id 가 바뀌어도 찾게, 12/4) */
 export function jobsByReturn(v) {
   const out = {};
-  for (const j of v?.items || []) if (j.rid && (!out[j.rid] || String(j.at) > String(out[j.rid].at))) out[j.rid] = j;
+  const put = (k, j) => {
+    if (k && (!out[k] || String(j.at) > String(out[k].at))) out[k] = j;
+  };
+  for (const j of v?.items || []) {
+    put(j.rid, j);
+    const order = j.order || String(j.rid || "").split(":")[0];
+    if (order) put(`o:${order}:${j.kind === "exchange" ? "E" : "R"}`, j);
+  }
   return out;
 }
 
