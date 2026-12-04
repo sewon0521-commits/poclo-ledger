@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertOctagon, CheckCircle2, ExternalLink, RefreshCw } from "lucide-react";
+import { AlertOctagon, CheckCircle2, ExternalLink, Play, RefreshCw } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { opsDown } from "../lib/ops";
+import { JOBS_KEY, resumeJob } from "../lib/sinmaJobs";
 
 /**
  * 멈추면 바로 보이게 (lib/ops.js 머리말 — 11/20 세원 "멈춰도 모름").
@@ -11,14 +12,18 @@ import { opsDown } from "../lib/ops";
 function useOpsData(online) {
   const [ops, setOps] = useState(null);
   const [worker, setWorker] = useState(null);
+  const [jobs, setJobs] = useState(null); // 12/4 신마 일감(sinma_jobs.items) — 멈춘 일감이 있을 때만 신마 줄(lib/ops opsDown)
   const [now, setNow] = useState(() => Date.now());
   const loadOps = useCallback(() => loadKey("ops_alerts", online, { items: [] }).then((v) => setOps(v)).catch(() => {}), [online]);
   const loadW = useCallback(() => loadKey("cs_worker", online, {}).then((v) => setWorker(v)).catch(() => {}), [online]);
+  const loadJobs = useCallback(() => loadKey(JOBS_KEY, online, { items: [] }).then((v) => setJobs(v?.items || [])).catch(() => {}), [online]);
   useEffect(() => {
     loadOps();
     loadW();
-    const off1 = onSettingsChange((k) => (k === "ops_alerts" ? loadOps() : k === "cs_worker" ? loadW() : null));
+    loadJobs();
+    const off1 = onSettingsChange((k) => (k === "ops_alerts" ? loadOps() : k === "cs_worker" ? loadW() : k === JOBS_KEY ? loadJobs() : null));
     const off2 = watchKeys(["ops_alerts"], loadOps, 30000);
+    const off3 = watchKeys([JOBS_KEY], loadJobs, 30000);
     const t = setInterval(() => {
       setNow(Date.now());
       if (!document.hidden) loadW();
@@ -26,10 +31,11 @@ function useOpsData(online) {
     return () => {
       off1();
       off2();
+      off3();
       clearInterval(t);
     };
-  }, [loadOps, loadW]);
-  return { down: opsDown(ops, worker, now), worker, loadOps, loadW };
+  }, [loadOps, loadW, loadJobs]);
+  return { down: opsDown(ops, worker, now, jobs), worker, loadOps, loadW, setJobs };
 }
 
 export function useOps(online) {
@@ -43,12 +49,14 @@ export function useOps(online) {
  * PC 코드가 아직 예전 것(cs_worker.caps 에 ops_retry:<종류> 없음 — PocloReels 다시 켜기 전)이면 톡톡·네이버페이는 '지금 모으기'(collect)로 대신 맡긴다(되면 똑같이 풀림), 재고는 안내만.
  * 11/30 오후: 네이버페이센터(고객문의 읽기 → 되면 발송기한도) · 이지어드민 재고(현 재고조회 읽기 → 되면 ERP 재고·오늘출발)도 같은 단추.
  * 12/3: 카톡 채널도 '열기'(크롬으로 열려서 소용없음) 대신 이 단추 — cs_state.kakaoStop 지우기 + collect 일감(run 의 kakao 갈래).
+ * 12/4: 신마에서 찾기도 '열기' 대신 [이어서] — 멈춘(blocked) sinma_jobs 일감을 다시 대기로(lib/sinmaJobs resumeJob, 소싱 관리의 [이어서]와 같음).
+ *   PC 코드 그대로(20초마다 대기 일감을 집는다). 맡기면 멈춘 일감이 없어져 빨간 줄이 바로 사라지고, 또 막히면 PC 가 새 fail 을 써서 다시 뜬다.
  */
 const WAIT_MS = 150000;
 const FLASH_MS = 8000;
 
 function useRetry(online, data) {
-  const { down, worker, loadOps, loadW } = data;
+  const { down, worker, loadOps, loadW, setJobs } = data;
   const [st, setSt] = useState({}); // kind → {id, busy, since, msg, ok}
   const [okFlash, setOkFlash] = useState(null); // {name, msg}
   const busy = Object.values(st).some((x) => x.busy);
@@ -114,6 +122,23 @@ function useRetry(online, data) {
       }
       return;
     }
+    // 12/4 신마 [이어서] — 보안 확인(Cloudflare)·로그인은 사람만 하므로 했는지 한 번 묻는다
+    if (a.kind === "sinma") {
+      if (!window.confirm("어사이드에서 신마에 들어가 로그인·보안 확인을 했어요?\n멈춘 사진부터 사무실 PC가 다시 찾아요.")) return;
+      setSt((v) => ({ ...v, sinma: { id, name: a.name, busy: true, since: Date.now(), msg: "", okMsg: "이어서 찾기를 맡겼어요 — 멈춘 사진부터 다시 찾아요(또 막히면 이 줄이 다시 떠요)" } }));
+      try {
+        const next = await changeKey(
+          JOBS_KEY,
+          online,
+          (v) => (v?.items || []).filter((j) => j.status === "blocked").reduce((acc, j) => resumeJob(j.id)(acc), v || { items: [] }),
+          { items: [] },
+        );
+        setJobs(next?.items || []);
+      } catch (e) {
+        setSt((v) => ({ ...v, sinma: { busy: false, msg: "맡기지 못했어요 — " + (e?.message || "다시 눌러 주세요"), at: Date.now() } }));
+      }
+      return;
+    }
     const caps = worker?.caps || [];
     const knows = caps.includes(`ops_retry:${a.kind}`) || (a.kind === "talk" && caps.includes("ops_retry"));
     // 예전 PC 코드: 톡톡·네이버페이 문의는 '지금 모으기'가 같이 읽어서 그걸로 대신, 재고는 대신할 게 없어서 안내만
@@ -138,16 +163,18 @@ function useRetry(online, data) {
 }
 
 function RetryButton({ a, s, onRun }) {
+  const resume = a.kind === "sinma";
+  const Icon = resume && !s?.busy ? Play : RefreshCw;
   return (
     <>
       <button
         type="button"
         onClick={() => onRun(a)}
         disabled={s?.busy}
-        title="어사이드에서 로그인한 뒤 누르면 사무실 PC가 바로 다시 읽어요(로그인은 직접)"
+        title={resume ? "어사이드에서 신마 로그인·보안 확인을 한 뒤 누르면 사무실 PC가 멈춘 사진부터 다시 찾아요" : "어사이드에서 로그인한 뒤 누르면 사무실 PC가 바로 다시 읽어요(로그인은 직접)"}
         className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100 disabled:opacity-70"
       >
-        <RefreshCw size={11} className={s?.busy ? "animate-spin" : ""} /> {s?.busy ? "다시 읽는 중…" : "새로고침"}
+        <Icon size={11} className={s?.busy ? "animate-spin" : ""} /> {s?.busy ? (resume ? "맡기는 중…" : "다시 읽는 중…") : a.retryLabel || "새로고침"}
       </button>
       {!s?.busy && s?.msg && <span className="text-xs font-semibold text-rose-700">{s.msg}</span>}
     </>

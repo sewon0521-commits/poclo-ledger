@@ -14,7 +14,9 @@ export const OPS = {
   kakao: { name: "카톡 채널", fix: "어사이드에서 카카오비즈니스 화면(로그인)을 확인한 뒤 [새로고침]", url: "https://business.kakao.com/space/10151425/channel/_xixaxbRX/chats", retry: true },
   stock: { name: "이지어드민 재고", fix: "어사이드에서 이지어드민에 로그인한 뒤 [새로고침]", url: "https://ka01.ezadmin.co.kr/template35.htm?template=I100", retry: true },
   // 11/25 [신마에서 찾기] — 사무실 PC(sinma_worker)가 신마 로그아웃·보안 확인으로 멈추면 fail, 다시 찾으면 ok
-  sinma: { name: "신마에서 찾기", fix: "어사이드 신마 화면에서 로그인·보안 확인을 직접 한 뒤 소싱 관리 회차에서 [이어서]", url: "https://sinsangmarket.kr" },
+  // 12/4 세원 "열기 눌렀을 때 랜딩링크 어사이드 아닌데?" — 열기는 크롬으로 열리고, 크롬에서 신마에 들어가면 어사이드 쪽 로그인까지 튕긴다
+  //   → 카톡(12/3)처럼 링크를 빼고 이 줄에서 바로 [이어서](멈춘 신마 일감을 다시 대기로 — 소싱 관리 회차의 [이어서]와 같음, PC 코드 그대로)
+  sinma: { name: "신마에서 찾기", fix: "어사이드에서 신마에 들어가 로그인·보안 확인을 직접 한 뒤 [이어서] — 크롬으로 열면 어사이드 쪽 로그인이 튕겨요", url: "", retry: true, retryLabel: "이어서" },
   // 12/2 '발주' · 'SO+ 변환까지'(13시 예약 포함) — 사무실 PC(ez_order_job · soplus_job)가 멈추면 fail, 끝나면 ok
   order: { name: "발주 자동", fix: "일 › SO+ 발주 변환의 '발주' · 'SO+ 변환까지' 칸에서 멈춘 이유를 보고 [이어서 하기]", url: "" },
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
@@ -34,8 +36,12 @@ export function sinceText(iso, now = Date.now()) {
   return d.toDateString() === new Date(now).toDateString() ? hm(d) : `${d.getMonth() + 1}/${d.getDate()} ${hm(d)}`;
 }
 
-/** 지금 멈춘 것들 [{kind, name, since, msg, fix, url, line}] — 종류마다 마지막 줄이 fail 이면, 그 연속 실패의 첫 줄 시각부터 */
-export function opsDown(ops, worker, now = Date.now()) {
+/**
+ * 지금 멈춘 것들 [{kind, name, since, msg, fix, url, line}] — 종류마다 마지막 줄이 fail 이면, 그 연속 실패의 첫 줄 시각부터.
+ * sinmaJobs(settings sinma_jobs 의 items, 못 읽었으면 null): 신마는 **멈춘(blocked) 일감이 있을 때만** — [이어서]를 누르면(또는 소싱 관리에서
+ *   이어서·닫기) 바로 사라진다. PC 는 사진 한 장(20~30분)을 끝내야 ok 를 쓰므로 그걸 기다리면 이어서 뒤에도 한참 빨간 줄이 남는다. 또 막히면 PC 가 새 fail 을 쓴다.
+ */
+export function opsDown(ops, worker, now = Date.now(), sinmaJobs = null) {
   const byKind = {};
   for (const r of ops?.items || []) (byKind[r.kind] ||= []).push(r);
   const out = [];
@@ -48,9 +54,10 @@ export function opsDown(ops, worker, now = Date.now()) {
     // 카톡은 세원이 [카톡 다시 켜기]를 누르면 PC 가 채널 상태를 ok 로 다시 적는다 — 그게 멈춤보다 나중이면 풀린 것(예전 PC 코드는 ok 줄을 안 썼다)
     const ch = worker?.channels?.[kind];
     if (kind === "kakao" && ch?.ok && new Date(ch.at || 0).getTime() > new Date(last.at || 0).getTime()) continue;
+    if (kind === "sinma" && Array.isArray(sinmaJobs) && !sinmaJobs.some((j) => j?.status === "blocked")) continue;
     const meta = OPS[kind] || { name: last.name || kind, fix: "확인 필요", url: "" };
     const name = meta.name || last.name || kind;
-    out.push({ kind, name, since: rows[i].at, msg: last.msg || "", fix: meta.fix, url: meta.url, retry: !!meta.retry, line: `${name}${iga(name)} ${sinceText(rows[i].at, now)}부터 멈췄어요` });
+    out.push({ kind, name, since: rows[i].at, msg: last.msg || "", fix: meta.fix, url: meta.url, retry: !!meta.retry, retryLabel: meta.retryLabel || "", line: `${name}${iga(name)} ${sinceText(rows[i].at, now)}부터 멈췄어요` });
   }
   // 12/3 카톡 멈춤(cs_worker.channels.kakao.stop)인데 ops_alerts 에 그 뒤 줄이 없으면(60줄 넘어 밀려남) 여기서 채운다 —
   // CS 관리의 따로 있던 '카톡 다시 켜기' 줄을 없애서, 멈춤은 늘 이 빨간 줄(+ [새로고침])로만 보인다
