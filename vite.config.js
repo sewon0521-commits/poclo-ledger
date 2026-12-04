@@ -109,6 +109,8 @@ export default defineConfig({
         // 11/10 본 묶음(index-*.js)이 2MB 를 넘어 기본 한도(2MiB)에서 빌드가 멈췄다(배포 Error 두 번) → 4MiB.
         // 나중에 화면을 나눠 불러오기(lazy)로 줄이면 이 줄은 그대로 둬도 된다.
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        // 12/4 ERP 앱 알림(웹 푸시) — public/push-sw.js 의 push·notificationclick 을 서비스 워커에 같이 싣는다(lib/push.js)
+        importScripts: ["push-sw.js"],
       },
     }),
   ],

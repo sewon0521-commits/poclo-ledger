@@ -3,6 +3,59 @@ import { Bell, Headset, AlertOctagon, ExternalLink } from "lucide-react";
 import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { channelOf, inTab } from "../lib/cs";
 import { useOps } from "./OpsAlerts";
+import { pushState, enablePush, disablePush } from "../lib/push";
+
+/** 12/4 [폰 알림 받기] — ERP 앱 알림(웹 푸시). 지금 보내는 알림 = 네이버페이 발송기한 내일인 처리 안 한 줄(아침 한 번, 사무실 PC) */
+function PushToggle({ online }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    let alive = true;
+    pushState().then((v) => alive && setSt(v));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!st) return null;
+  const who = (() => {
+    try {
+      return localStorage.getItem("poclo_journal_me") || "";
+    } catch {
+      return "";
+    }
+  })();
+  const go = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      if (st.on) {
+        await disablePush(online);
+        setMsg("이 기기 알림을 껐어요.");
+      } else {
+        await enablePush(online, who);
+        setMsg("이 기기로 알림이 와요 — 네이버페이 발송기한 전날 아침에 알려요.");
+      }
+      setSt(await pushState());
+    } catch (e) {
+      setMsg(e?.message || "켜지 못했어요");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="border-t border-stone-100 px-3 py-2 text-xs">
+      {st.ok ? (
+        <button type="button" onClick={go} disabled={busy} className={"w-full rounded-lg px-2 py-1.5 font-semibold " + (st.on ? "bg-stone-100 text-stone-600 hover:bg-stone-200" : "bg-rose-700 text-white hover:bg-rose-800")}>
+          {busy ? "…" : st.on ? "이 기기 알림 켜짐 · 끄기" : "폰 알림 받기"}
+        </button>
+      ) : (
+        <p className="text-[11px] text-stone-500">{st.why}</p>
+      )}
+      <p className="mt-1 text-[11px] text-stone-400">{msg || "네이버페이 발송기한 전날 아침(발송지연·처리 예약 안 한 줄)만 알려요"}</p>
+    </div>
+  );
+}
 
 /**
  * 위 오른쪽 알림 종 + 'HH:MM 기준' (11/10 세원: "넥스트팩처럼 알림이랑 언제 업데이트됐는지 보여줄 수 있어?")
@@ -184,6 +237,7 @@ export default function NotifyBell({ online, onPage }) {
               ))}
             </ul>
           )}
+          <PushToggle online={online} />
           <div className="border-t border-stone-100 text-xs">
             <button type="button" onClick={() => go("cs")} className="w-full py-2 font-semibold text-stone-600 hover:bg-stone-50">
               CS 관리
