@@ -515,4 +515,7 @@ export function smsDraft(x, kind = "account") {
   L.push("감사합니다 🤍");
   return L.join(NL);
 }
-export const draftBlank = (t) => /\[[^\]]+\]/.test(String(t || ""));
+// 12/6 세원 "대괄호 빈칸 채우라는데 뭘 채워야되는거야?" — 문자 첫머리 '[포클로]'까지 빈칸으로 잡아 복사가 늘 막혀 있었다(내 실수) → '[포클로]'는 빈칸 아님
+export const draftBlank = (t) => /\[(?!포클로\])[^\]]+\]/.test(String(t || ""));
+/** 남은 빈칸 이름들 — 화면에 '무엇을 채울지' 보여 주기 */
+export const draftBlanks = (t) => [...new Set(String(t || "").match(/\[(?!포클로\])[^\]]+\]/g) || [])];

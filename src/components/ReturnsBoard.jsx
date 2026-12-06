@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { RotateCcw, RefreshCw, Copy, Check, ExternalLink, ChevronDown, ChevronRight, TriangleAlert, ChartColumn, ListChecks, Truck } from "lucide-react";
+import { RotateCcw, RefreshCw, Copy, Check, ExternalLink, ChevronDown, ChevronRight, TriangleAlert, ChartColumn, ListChecks, Truck, Send } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
-import { c24JobsByReturn, C24_CS, returnRows, returnSummary, exchStock, draftOf, draftBlank, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
+import { c24JobsByReturn, C24_CS, returnRows, returnSummary, exchStock, draftOf, draftBlank, draftBlanks, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -13,8 +13,9 @@ import { Sheet, SheetHead } from "./ShootBits";
  * 세원 버튼은 ERP 기록만(넥스트팩 회수 접수함 · 입고됨 · 메모 · 사유 고침). 환불·손님에게 보내기·넥스트팩 입력은 안 한다.
  */
 
-const KEYS = ["returns_live", "returns_stats", "returns_marks", "stock", "cs_templates", "np_returns", "np_pickup", "orders_track", "c24_return"];
-const FALLBACK = { returns_marks: { marks: {} }, stock: null, cs_templates: null, returns_live: null, returns_stats: null, np_returns: null, np_pickup: { items: [] }, orders_track: null, c24_return: { items: [] } };
+// 12/6 delay_send = 문자 [보내기] 일감(반품 손님 문자도 같은 길, purpose 'return') · cs_worker = 사무실 PC 가 반품 문자 보내기를 아는지(caps returnSms)
+const KEYS = ["returns_live", "returns_stats", "returns_marks", "stock", "cs_templates", "np_returns", "np_pickup", "orders_track", "c24_return", "delay_send", "cs_worker"];
+const FALLBACK = { returns_marks: { marks: {} }, stock: null, cs_templates: null, returns_live: null, returns_stats: null, np_returns: null, np_pickup: { items: [] }, orders_track: null, c24_return: { items: [] }, delay_send: { items: [] }, cs_worker: {} };
 function useReturnsData(online) {
   const [d, setD] = useState({});
   useEffect(() => {
@@ -216,7 +217,7 @@ export default function ReturnsBoard({ online }) {
           ) : (
             <ul className="space-y-2.5 px-3 pb-4 sm:px-4">
               {shown.map((x) => (
-                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} onPickup={() => setPickOf(x)} c24={{ live2: c24Live2, onAccept: () => setAcceptOf(x), onProcess: () => processC24(x), onLive: liveC24 }} />
+                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} send={{ online, worker: D.cs_worker, jobs: (D.delay_send?.items || []).filter((j) => j.purpose === "return" && j.rid === x.id), reload: () => (D.reload("delay_send"), D.reload("returns_marks")) }} onPickup={() => setPickOf(x)} c24={{ live2: c24Live2, onAccept: () => setAcceptOf(x), onProcess: () => processC24(x), onLive: liveC24 }} />
               ))}
             </ul>
           )}
@@ -280,7 +281,7 @@ const NEXT = {
   refund: "카페24에서 반품 처리 → 결제 취소(환불) — 끝나면 저절로 완료",
   done: "끝났어요",
 };
-function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24 }) {
+function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
   const waitText = x.stage === "done" ? `${md(x.since)} 끝` : `${md(x.since)}부터 평일 ${x.waited}일째`;
   const staleWhy = x.stale ? (x.np?.state === "redo" ? "넥스트팩 다시 신청 필요" : x.job?.status === "error" ? "넥스트팩 접수 실패" : STALE[x.stage] != null ? `오래 멈춤 — 기준 ${STALE[x.stage]}일` : "오래 멈춤") : "";
   return (
@@ -327,7 +328,7 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24 }) {
           </button>
         </div>
       </div>
-      {open && <Judge x={x} mark={mark} stock={stock} tpl={tpl} />}
+      {open && <Judge x={x} mark={mark} stock={stock} tpl={tpl} send={send} />}
     </li>
   );
 }
@@ -697,7 +698,61 @@ function PickupSheet({ x, live, onClose, onGo }) {
 }
 
 /** 펼친 판단 초안 — 사유 · 배송비 · 7일 · 교환 재고 · 안내 글 · 메모 */
-function Judge({ x, mark, stock, tpl }) {
+/**
+ * 12/6 세원 "반품의 손님 문자 초안 보내는거 이거 어떻게 보내? 버튼 없어?" — 계좌 결제 손님 문자 [보내기]:
+ * 확인 창(받는 사람·주문번호·글 전체) → settings delay_send {purpose:'return', rid, orders:[주문번호], text} + cs_queue delay_send →
+ * 사무실 PC(poclo-cafe24 delay_send.py)가 주문을 다시 읽고(반품·교환 품목 있는지, 오늘 이미 보냈는지) 카페24 문자(LMS)로 → returns_marks[줄].sms.
+ * 전화번호는 어디에도 안 남김. 자동 발송 없음 — 세원이 누른 것만.
+ */
+const minutesAgo = (iso) => (Date.now() - new Date(iso || 0).getTime()) / 60000;
+const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2764}\u{1F90D}]/u;
+function SmsSend({ x, text, blank, send }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const caps = send?.worker?.caps || [];
+  const pcOn = !!send?.worker?.at && minutesAgo(send.worker.at) < 3;
+  const last = [...(send?.jobs || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+  const running = last && ["queued", "running"].includes(last.status);
+  const block = blank ? "빈칸을 채워야 보낼 수 있어요" : !caps.includes("returnSms") ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 보내져요(그 전엔 [글 복사]로)" : !pcOn ? "사무실 PC가 꺼져 있어요" : "";
+  const go = async () => {
+    if (block || busy) return;
+    if (!window.confirm(`${x.name || "손님"}님께 카페24 문자를 보낼까요?\n주문번호: ${x.order}\n\n${text}\n\n[확인]을 누르면 사무실 PC가 바로 보내요(오늘 이미 보냈으면 안 보내요).`)) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const id = newId("rsms");
+      const at = new Date().toISOString();
+      await changeKey("delay_send", send.online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []).slice(-60), { id, purpose: "return", rid: x.id, orders: [x.order], text, title: "[포클로] 반품 안내", by: "ERP", at, status: "queued" }] }), { items: [] });
+      await changeKey("cs_queue", send.online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "delay_send", at }] }), { items: [] });
+      setMsg("보내기를 사무실 PC에 맡겼어요 — 1분쯤 뒤 결과가 떠요.");
+      send.reload?.();
+    } catch (e) {
+      setMsg("맡기지 못했어요 — " + (e?.message || "다시 눌러 주세요"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const r = last?.results?.[0];
+  return (
+    <div className="space-y-1">
+      <button type="button" onClick={go} disabled={!!block || busy || running} title={block} className="flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-40">
+        <Send size={12} /> {running ? "보내는 중…" : "문자 보내기"}
+      </button>
+      {block && !blank && <p className="font-semibold text-amber-800">{block}</p>}
+      {EMOJI_RE.test(text) && <p className="text-amber-800">문자에 이모지(🤍 등)가 있으면 깨져 보일 수 있어요 — 지우고 보내는 걸 추천해요.</p>}
+      {x.mark.sms && <p className="font-semibold text-emerald-700">{md(x.mark.sms.on)} {hm(x.mark.sms.on)} 문자 보냄</p>}
+      {last && !running && r && r.status !== "sent" && <p className={r.status === "error" ? "font-semibold text-rose-700" : "text-amber-800"}>{r.status === "error" ? "못 보냈어요" : "안 보냈어요"} — {r.why}</p>}
+      {last && last.status === "error" && !r && <p className="font-semibold text-rose-700">못 보냈어요 — {last.error}</p>}
+      {msg && <p className="text-stone-600">{msg}</p>}
+    </div>
+  );
+}
+const hm = (iso) => {
+  const d = new Date(iso || "");
+  return Number.isNaN(d.getTime()) ? "" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+function Judge({ x, mark, stock, tpl, send }) {
   // 11/24 세원: 문자는 계좌이체(무통장) 손님만 — 그때 문자 초안, 나머지는 '필요할 때 보기'로 접어 둔다
   const sms = x.pay?.mode === "sms";
   const [smsKind, setSmsKind] = useState("account"); // 11/25 세원: 계좌이체 손님은 환불 계좌 받기(②)가 기본
@@ -860,7 +915,7 @@ function Judge({ x, mark, stock, tpl }) {
         (draftOpen ? (
           <div className="flex flex-col gap-1.5">
             <p className="font-semibold text-stone-800">
-              {sms ? "손님 문자 초안" : "손님 안내 글 초안"} <span className="font-normal text-stone-500">— 틀(0원) · 세원 확인 전 · 보내기 없음</span>
+              {sms ? "손님 문자 초안" : "손님 안내 글 초안"} <span className="font-normal text-stone-500">— 틀(0원) · {sms ? "고쳐서 [문자 보내기] 또는 복사" : "복사해서 카톡·톡톡으로"}</span>
             </p>
             {sms && (
               <div className="flex flex-wrap gap-1">
@@ -880,7 +935,11 @@ function Judge({ x, mark, stock, tpl }) {
               </div>
             )}
             <textarea value={text} onChange={(e) => setEdited(e.target.value)} rows={10} className="w-full flex-1 rounded-lg border border-stone-200 bg-white p-2 text-xs leading-relaxed text-stone-800" />
-            {blank && <p className="text-amber-800">[대괄호] 빈칸을 채워야 해요.</p>}
+            {blank && (
+              <p className="text-amber-800">
+                대괄호 칸을 지우고 알맞은 말로 바꿔 주세요: <b>{draftBlanks(text).join(", ")}</b>
+              </p>
+            )}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -900,6 +959,7 @@ function Judge({ x, mark, stock, tpl }) {
                   처음 초안으로
                 </button>
               )}
+              {sms && <SmsSend x={x} text={text} blank={blank} send={send} />}
               {!sms && (
                 <button type="button" onClick={() => setShowDraft(false)} className="text-stone-400 hover:text-stone-700">
                   접기
