@@ -529,8 +529,9 @@ export const SMS_KINDS = [
 export function smsDraft(x, kind = "account") {
   const names = [...new Set((x.items || []).map((it) => shortName(it.n)))].join(", ");
   const fee = won(x.fee?.amount || 0);
-  // 12/6 세원 "문자는 어짜피 이모티콘 안되서 걍 :) 이걸로 해줘"(방향성 전달) — 문자(LMS)엔 🤍 대신 :) · 인사 줄은 이미 :) 가 있어 끝 🤍만 뗌
-  const L = ["[포클로] 안녕하세요 고객님 :) 포클로입니다.", `${names} 반품 신청 확인했어요.`];
+  // 12/6 세원 "문자는 어짜피 이모티콘 안되서 걍 :) 이걸로 해줘"(방향성 전달) — 문자(LMS)엔 🤍 대신 :)
+  // 12/6 23시 세원 "이걸로 변경" — 첫 줄 '고객님' 뒤 :) 없음, 끝 줄만 '감사합니다 :)'
+  const L = ["[포클로] 안녕하세요 고객님 포클로입니다.", `${names} 반품 신청 확인했어요.`];
   if (kind === "account") {
     L.push(x.refundAcct ? "적어 주신 환불 계좌로 상품 확인 후 3영업일 안에 보내 드릴게요." : "환불 받으실 계좌(은행 · 계좌번호 · 예금주)를 알려 주시면 상품 확인 후 3영업일 안에 보내 드릴게요.");
   } else {
