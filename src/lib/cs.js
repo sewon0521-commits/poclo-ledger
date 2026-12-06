@@ -58,6 +58,7 @@ export const PC_CHANNELS = [
   ["npay", "네이버페이"],
   ["kakao", "카톡 채널"],
   ["talk", "톡톡"],
+  ["c24admin", "카페24 관리자"],
 ];
 
 // 서버(api/cs.js TYPES)와 같은 이름·순서

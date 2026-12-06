@@ -19,6 +19,9 @@ export const OPS = {
   sinma: { name: "신마에서 찾기", fix: "어사이드에서 신마에 들어가 로그인·보안 확인을 직접 한 뒤 [이어서] — 크롬으로 열면 어사이드 쪽 로그인이 튕겨요", url: "", retry: true, retryLabel: "이어서" },
   // 12/2 '발주' · 'SO+ 변환까지'(13시 예약 포함) — 사무실 PC(ez_order_job · soplus_job)가 멈추면 fail, 끝나면 ok
   order: { name: "발주 자동", fix: "일 › SO+ 발주 변환의 '발주' · 'SO+ 변환까지' 칸에서 멈춘 이유를 보고 [이어서 하기]", url: "" },
+  // 12/7 카페24 세션 만료 120분 — 사무실 PC(c24_keepalive)가 1시간마다 관리자 화면을 열어 둔다. 로그인 화면이면 fail, 다시 되면 ok
+  //   [새로고침] = 사무실 PC 가 바로 한 번 다시 열어 봄(읽기만, 비밀번호는 안 다룸 — 로그인은 세원이 어사이드에서)
+  c24: { name: "카페24 관리자 로그인", fix: "어사이드에서 카페24 관리자에 세원이 로그인한 뒤 [새로고침]", url: "", retry: true },
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
 };
 export const PC_STALE_MIN = 15;
@@ -32,6 +35,8 @@ export const NEED_CAPS = [
   { from: "cs", cap: "npPhoto", what: "네이버페이 반품 손님 사진 받기" },
   { from: "cs", cap: "delaySend", what: "늦는 주문 안내 문자 [보내기]" },
   { from: "cs", cap: "push", what: "네이버페이 기한 전날 앱 알림" },
+  { from: "cs", cap: "c24Keep", what: "카페24 관리자 로그인 유지(1시간마다)" },
+  { from: "cs", cap: "c24RefundLive", what: "반품·교환 자사몰 [환불 처리] 실제 실행" },
 ];
 /** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
 export const NO_DONE = ["pc", "pcOld"];
