@@ -109,7 +109,13 @@ export default function ReturnsBoard({ online }) {
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "c24_return", at: item.at }] }), { items: [] });
     D.reload("c24_return");
     setMsg(
-      kind === "accept"
+      kind === "refund"
+        ? extra?.step === "live"
+          ? "카페24 환불 처리를 사무실 PC에 맡겼어요 — 1~2분 뒤 결과(결제사 취소 T)가 떠요."
+          : extra?.step === "check"
+            ? "결제사 취소 상태 다시 읽기를 맡겼어요 — 1분쯤 뒤 바뀌어요."
+            : "환불 미리보기를 맡겼어요 — 사무실 PC가 카페24 반품 금액만 읽고 아무것도 안 눌러요. 1분쯤 뒤 [확인 창 열기]가 떠요."
+        : kind === "accept"
         ? "카페24 반품접수를 사무실 PC에 맡겼어요 — 다른 화면으로 가도 돼요. 1분쯤 뒤 결과가 떠요."
         : c24Live2
           ? "카페24 반품 처리를 맡겼어요 — 1분쯤 뒤 결과가 떠요. 결제 취소(환불)는 세원이 카페24에서."
@@ -127,6 +133,9 @@ export default function ReturnsBoard({ online }) {
     await changeKey("c24_return", online, (v) => ({ ...(v || {}), live2: true }), { items: [] });
     D.reload("c24_return");
   };
+  // 12/6 [환불 처리] — 미리보기(preview) → 확인 창 → 세원이 한 번 더(live) · 결과 다시 읽기(check). lib/returns refundOf 머리말
+  const [refundSheet, setRefundSheet] = useState(null);
+  const queueRefund = (x, step, extra = {}) => queueC24(x, "refund", { step, ...extra });
   const npRefresh = async () => {
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id: newId("q"), kind: "np_recent", at: new Date().toISOString() }] }), { items: [] });
     setMsg("넥스트팩 최근 신청 다시 읽기를 맡겼어요 — 1분쯤 뒤 바뀌어요.");
@@ -202,7 +211,7 @@ export default function ReturnsBoard({ online }) {
         <button type="button" onClick={npRefresh} className="rounded-lg px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800">
           넥스트팩 다시 읽기
         </button>
-        <span className="ml-auto text-stone-400">환불·손님 연락은 자동으로 안 해요</span>
+        <span className="ml-auto text-stone-400">환불·손님 연락은 세원이 누른 것만 해요</span>
       </div>
       {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
       {view === "stats" ? (
@@ -217,11 +226,19 @@ export default function ReturnsBoard({ online }) {
           ) : (
             <ul className="space-y-2.5 px-3 pb-4 sm:px-4">
               {shown.map((x) => (
-                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} send={{ online, worker: D.cs_worker, jobs: (D.delay_send?.items || []).filter((j) => j.purpose === "return" && j.rid === x.id), reload: () => (D.reload("delay_send"), D.reload("returns_marks")) }} onPickup={() => setPickOf(x)} c24={{ live2: c24Live2, onAccept: () => setAcceptOf(x), onProcess: () => processC24(x), onLive: liveC24 }} />
+                <Row key={x.id} x={x} open={open.has(x.id)} onToggle={() => toggle(x.id)} mark={mark} stock={D.stock} tpl={D.cs_templates} send={{ online, worker: D.cs_worker, jobs: (D.delay_send?.items || []).filter((j) => j.purpose === "return" && j.rid === x.id), reload: () => (D.reload("delay_send"), D.reload("returns_marks")) }} onPickup={() => setPickOf(x)} c24={{ live2: c24Live2, onAccept: () => setAcceptOf(x), onProcess: () => processC24(x), onLive: liveC24, refund: { worker: D.cs_worker, onPreview: () => queueRefund(x, "preview"), onOpen: () => setRefundSheet(x.id), onCheck: (since) => queueRefund(x, "check", { since }) } }} />
               ))}
             </ul>
           )}
         </>
+      )}
+      {refundSheet && list.find((r) => r.id === refundSheet) && (
+        <RefundSheet
+          x={list.find((r) => r.id === refundSheet)}
+          onClose={() => setRefundSheet(null)}
+          live={(D.cs_worker?.caps || []).includes("c24RefundLive")}
+          onGo={(x, j) => queueRefund(x, "live", { expect: { total: j.preview.total, amounts: j.preview.amounts, at: j.preview.at }, previewId: j.id }).then(() => setRefundSheet(null))}
+        />
       )}
       {acceptOf && <AcceptSheet x={acceptOf} onClose={() => setAcceptOf(null)} onGo={(cs) => queueC24(acceptOf, "accept", { cs }).then(() => setAcceptOf(null))} />}
       {pickOf && <PickupSheet x={pickOf} live={npLive} onClose={() => setPickOf(null)} onGo={(f) => queuePickup(pickOf, f).then(() => setPickOf(null))} />}
@@ -320,7 +337,7 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
         <div className="flex shrink-0 flex-col items-stretch gap-1.5 sm:w-56 sm:items-end">
           <p className={"text-xs sm:text-right " + (x.needNp ? "font-semibold text-amber-800" : "text-stone-500")}>{NEXT[x.stage] || x.how}</p>
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-            <Actions x={x} mark={mark} onPickup={onPickup} />
+            <Actions x={x} mark={mark} onPickup={onPickup} rf={c24?.refund} />
           </div>
           {x.c24 && c24 && <C24Box x={x} {...c24} />}
           <button type="button" onClick={onToggle} className="flex items-center gap-0.5 self-start rounded-lg px-1.5 py-1 text-xs font-semibold text-stone-500 hover:bg-stone-100 hover:text-stone-800 sm:self-end">
@@ -383,7 +400,7 @@ function NpChip({ x }) {
   return out;
 }
 
-function Actions({ x, mark, onPickup }) {
+function Actions({ x, mark, onPickup, rf }) {
   if (x.kind === "C") return null;
   const busy = x.job && ["queued", "running"].includes(x.job.status);
   if (x.stage === "req")
@@ -410,6 +427,7 @@ function Actions({ x, mark, onPickup }) {
         <button type="button" onClick={() => mark(x.id, { arrived: { on: nowIso() } })} className="rounded-lg border border-violet-300 px-2.5 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-50">
           입고됐어요
         </button>
+        {x.refund?.auto && <RefundGo x={x} mark={mark} rf={rf} />}
       </>
     );
   if (x.stage === "check")
@@ -420,10 +438,11 @@ function Actions({ x, mark, onPickup }) {
             {md(x.mark.arrived.on)} 입고 표시 · 되돌리기
           </button>
         )}
-        {x.refund && <RefundGo x={x} mark={mark} />}
+        {x.refund && <RefundGo x={x} mark={mark} rf={rf} />}
       </>
     );
-  if (x.stage === "refund") return x.refund ? <RefundGo x={x} mark={mark} /> : null;
+  if (x.stage === "refund") return x.refund ? <RefundGo x={x} mark={mark} rf={rf} /> : null;
+  if (x.stage === "done" && ["live", "check"].includes(x.c24Job?.refund?.step)) return <RefundResult j={x.c24Job.refund} onCheck={rf?.onCheck} />;
   return null;
 }
 
@@ -431,7 +450,7 @@ function Actions({ x, mark, onPickup }) {
  * [환불하러 가기] (12/4 세원 — lib/returns refundOf 머리말). 돈은 카페24 화면에서 세원이 — 여기선 주문번호 복사 + 카페24 화면 새 탭 + '환불하러 감' 칸으로.
  * 새 탭은 누른 그 순간에 열어야 막히지 않아서 저장보다 먼저 연다.
  */
-function RefundGo({ x, mark }) {
+function RefundGo({ x, mark, rf }) {
   const [copied, setCopied] = useState(false);
   const r = x.refund;
   const going = x.stage === "refund";
@@ -445,26 +464,187 @@ function RefundGo({ x, mark }) {
   };
   return (
     <div className={"w-full rounded-xl border px-3 py-2 text-left " + (going ? "border-orange-200 bg-orange-50" : "border-emerald-200 bg-emerald-50/70")}>
-      <p className="text-[11px] font-semibold text-stone-500">넥스트팩 {x.np?.stat || "양품"} · {going ? `${md(x.mark.refund.on)} 환불하러 감` : "환불할 차례"}</p>
+      <p className="text-[11px] font-semibold text-stone-500">넥스트팩 {x.np?.stat || "양품"} · {going ? `${md(x.mark.refund.on)} 환불하러 감` : r.go ? "환불할 차례" : "카페24 반품 처리됨"}</p>
       {r.amount != null && (
         <p className="mt-0.5 text-sm text-stone-700">
-          환불 약 <b className="text-lg text-stone-900 tabular-nums">{won(r.amount)}</b>
-          {r.deduct ? <span className="text-xs text-stone-500"> (결제 {won(r.paid)} − 배송비 {won(r.deduct)})</span> : null}
+          {r.auto ? "카페24 총 환불액 " : "환불 약 "}<b className="text-lg text-stone-900 tabular-nums">{won(r.amount)}</b>
+          {r.deduct && !r.auto ?<span className="text-xs text-stone-500"> (결제 {won(r.paid)} − 배송비 {won(r.deduct)})</span> : null}
         </p>
       )}
       {r.check && <p className="text-[11px] font-semibold text-rose-800">차감 확인 필요 — {r.check}</p>}
       <p className="text-[11px] text-stone-600">{r.how}</p>
       {r.cash && <p className="text-[11px] font-semibold text-amber-800">{r.cash}</p>}
+      {r.auto && <RefundAuto x={x} rf={rf} />}
+      {r.go && (
+      <>
       <button type="button" onClick={go} className={"mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (going ? "border border-orange-300 bg-white text-orange-800 hover:bg-orange-100" : "bg-emerald-700 text-white hover:bg-emerald-800")}>
         <ExternalLink size={12} /> {going ? "카페24 다시 열기" : "환불하러 가기"}
       </button>
-      <p className="mt-1 text-[10px] text-stone-400">{copied ? `주문번호 ${x.order} 복사했어요` : "누르면 주문번호 복사 + 카페24 화면이 새 탭으로 · 환불(결제 취소)은 카페24에서 세원이"}</p>
+      <p className="mt-1 text-[10px] text-stone-400">{copied ? `주문번호 ${x.order} 복사했어요` : r.auto ? "직접 하려면 — 주문번호 복사 + 카페24 화면 새 탭" : "누르면 주문번호 복사 + 카페24 화면이 새 탭으로 · 환불(결제 취소)은 카페24에서 세원이"}</p>
+      </>
+      )}
       {going && (
         <button type="button" onClick={() => mark(x.id, { refund: null })} className="mt-0.5 text-[10px] text-stone-400 hover:text-stone-700">
           입고·검수로 되돌리기
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * 12/6 [환불 처리] 칸 — 반품처리중(R3x) 카페24 카드 결제 줄. 사무실 PC c24_return.refund(③ 머리말).
+ *  ① [환불 처리] = 미리보기 맡김(카페24 반품 API 만 읽음) → ② [확인 창 열기] → RefundSheet 에서 세원이 한 번 더 → ③ live(수거완료 → 환불 전 → 환불처리) → 결제사 취소 T 확인.
+ */
+const PREVIEW_MIN = 110; // 미리보기 뒤 이 분이 지나면 다시(사무실 PC 는 2시간 넘으면 안 함)
+const pgText = (pg) => (pg?.status === "T" ? "결제사 취소 끝(T)" : pg?.status === "F" ? "결제사 취소 아직(F)" : pg?.status === "M" ? "관리자에서 따로 처리(M)" : "결제사 취소 기록 아직 없음");
+function RefundAuto({ x, rf }) {
+  const a = x.refund.auto;
+  const j = x.c24Job?.refund;
+  const caps = rf?.worker?.caps || [];
+  const pcOn = !!rf?.worker?.at && minutesAgo(rf.worker.at) < 3;
+  const busy = c24Busy(j);
+  const pv = j?.status === "preview" && j.step !== "live" ? j.preview : null;
+  const old = pv && minutesAgo(pv.at) > PREVIEW_MIN;
+  const block = a.block || (!caps.includes("c24Refund") ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 돼요" : !pcOn ? "사무실 PC가 꺼져 있어요" : "");
+  const live = j?.step === "live" || (j?.step === "check" && j.status !== "error");
+  return (
+    <div className="mt-1.5 space-y-1 rounded-lg border border-rose-200 bg-white px-2.5 py-2">
+      <p className="text-[11px] font-bold text-rose-800">환불 처리 — 수거완료 → 환불(카드 결제 취소)</p>
+      {live && j.status !== "error" && !busy ? (
+        <RefundResult j={j} onCheck={rf?.onCheck} />
+      ) : busy ? (
+        <p className="text-[11px] font-semibold text-sky-800">{j.step === "live" ? "사무실 PC가 카페24에서 환불 처리 중… (1~2분)" : j.step === "check" ? "결제사 취소 상태 읽는 중…" : "사무실 PC가 미리보기 중… (아무것도 안 누름)"}</p>
+      ) : pv && !old ? (
+        pv.stops?.length ? (
+          <>
+            <p className="text-[11px] font-semibold text-rose-800">세원이 직접 — {pv.stops.join(" · ")}</p>
+            <button type="button" disabled={!!block} onClick={rf?.onPreview} className="text-[11px] font-semibold text-stone-600 underline disabled:opacity-40">
+              다시 미리보기
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={rf?.onOpen} className="w-full rounded-lg bg-rose-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800">
+            확인 창 열기 · 카드 {won(pv.total)}
+          </button>
+        )
+      ) : (
+        <>
+          {j?.status === "error" && <p className="text-[11px] font-semibold text-rose-700">{j.step === "live" ? "환불 처리 멈춤" : "미리보기 실패"} — {j.error}</p>}
+          {old && <p className="text-[11px] text-amber-800">미리보기가 오래됐어요 — 다시 해 주세요</p>}
+          <button type="button" disabled={!!block} onClick={rf?.onPreview} title={block} className="w-full rounded-lg bg-rose-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-40">
+            환불 처리 (미리보기부터)
+          </button>
+          {block ? <p className="text-[11px] font-semibold text-amber-800">{block}</p> : <p className="text-[10px] text-stone-400">먼저 금액만 읽어 와요 — 실제 환불은 확인 창에서 한 번 더 눌러야</p>}
+        </>
+      )}
+    </div>
+  );
+}
+/** 환불 처리 결과 — 결제사 취소(T)까지 */
+function RefundResult({ j, onCheck }) {
+  const pg = j.result?.pg;
+  const ok = pg?.status === "T";
+  return (
+    <div className="space-y-0.5 text-[11px]">
+      <p className={"font-semibold " + (ok ? "text-emerald-700" : "text-amber-800")}>
+        {j.doneAt ? `${md(j.doneAt)} ${hm(j.doneAt)} ` : ""}{j.step === "check" && !j.result?.refunded ? "결과 다시 읽음" : "카페24 환불 처리함"} · {pgText(pg)}
+        {pg?.date ? ` · ${md(pg.date)}` : ""}
+      </p>
+      {j.note && <p className="font-semibold text-amber-800">{j.note}</p>}
+      {!ok && onCheck && (
+        <button type="button" onClick={() => onCheck(j.at)} className="font-semibold text-stone-600 underline">
+          결제사 취소 다시 확인
+        </button>
+      )}
+    </div>
+  );
+}
+/** 마지막 확인 창 — 미리보기(카페24 반품 API) 금액 그대로 보여 주고, 체크해야 [환불 처리 맡기기] */
+function RefundSheet({ x, live, onClose, onGo }) {
+  const j = x.c24Job?.refund;
+  const pv = j?.status === "preview" ? j.preview : null;
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const row = (label, v, strong) =>
+    v ? (
+      <div className={"flex justify-between gap-3 " + (strong ? "text-base font-bold text-stone-900" : "text-stone-700")}>
+        <span>{label}</span>
+        <span className="tabular-nums">{won(v)}</span>
+      </div>
+    ) : null;
+  const OTHER = { additional_shipping_fee: "추가 배송비", return_regional_surcharge: "도서산간 반품비", refund_regional_surcharge: "도서산간 환불", defer_commission: "후불 수수료", partner_discount_amount: "제휴 할인", add_discount_amount: "추가 할인", member_grade_discount_amount: "회원 등급 할인", shipping_discount_amount: "배송비 할인" };
+  return (
+    <Sheet onClose={onClose}>
+      <SheetHead title={`카페24 환불 처리 · ${x.name || "손님"}`} onClose={onClose} />
+      {!pv ? (
+        <p className="p-4 text-sm text-stone-500">미리보기가 없어요 — 줄의 [환불 처리]부터 눌러 주세요.</p>
+      ) : (
+        <div className="space-y-3 overflow-y-auto p-4 text-sm">
+          <p className="text-xs text-stone-500">
+            주문 <span className="font-mono">{x.order}</span> · 클레임 <span className="font-mono">{pv.claim}</span> · 카페24 {(pv.status || []).join(", ")} {(pv.pickup || []).filter(Boolean).join(", ")}
+          </p>
+          <ul className="space-y-1">
+            {(pv.items || []).map((it, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-stone-900">{shortName(it.n)}</span>
+                {it.o && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{String(it.o).replace(/^[^=]*=/, "")}</span>}
+                <span className="text-xs text-stone-500">
+                  {it.q}장 · {won(it.price)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="space-y-1 rounded-xl bg-stone-50 px-3 py-2.5">
+            {row("상품 금액", pv.orderPrice)}
+            {row("쿠폰 회수", pv.coupon)}
+            {row("반품 배송비 차감", pv.returnShip)}
+            {Object.entries(pv.other || {}).map(([k, v]) => (
+              <div key={k}>{row(OTHER[k] || k, v)}</div>
+            ))}
+            <div className="border-t border-stone-200 pt-1">{row("총 환불액", pv.total, true)}</div>
+            <p className="text-xs text-stone-600">
+              환불 방식: {(pv.methods || []).join(", ") || "?"} · {(pv.amounts || []).map((a) => `${a.method === "card" ? "카드" : a.method} ${won(a.amount)}`).join(" + ")}
+            </p>
+            <p className="text-[11px] text-stone-400">카페24 {when(pv.at)} 읽음</p>
+          </div>
+          <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-900">
+            <p className="font-semibold">누르면 사무실 PC가 카페24에서 이렇게 해요</p>
+            <p>① 반품관리 '반품처리중'에서 이 줄 체크 → [수거완료]</p>
+            <p>② 환불관리 '환불 전' → [환불처리] — 손님 카드로 {won(pv.total)} 승인 취소</p>
+            <p>③ 결제사 취소(T)·환불일 확인해서 이 줄에 남겨요</p>
+            <p className="mt-1 text-rose-700">카페24 화면 총 환불액이 {won(pv.total)}과 1원이라도 다르면 안 누르고 멈춰요.</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm font-semibold text-stone-800">
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="h-4 w-4 accent-rose-700" />
+            손님 · 상품 · 총 환불액 {won(pv.total)} 확인했어요
+          </label>
+          {!live && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              아직 못 맡겨요 — 사무실 PC가 카페24 환불 화면을 확인하기 전이에요(세원이 어사이드에서 카페24 관리자 로그인 → ERP 창이 화면 확인). 그 전엔 위 금액대로 카페24에서 직접 해 주세요.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="flex justify-end gap-2 border-t border-stone-200 px-4 py-3">
+        <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm text-stone-500">
+          닫기
+        </button>
+        {pv && (
+          <button
+            type="button"
+            disabled={!ok || busy || !live}
+            onClick={async () => {
+              setBusy(true);
+              await onGo(x, j);
+            }}
+            className="rounded-lg bg-rose-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-40"
+          >
+            카드 {won(pv.total)} 환불 처리 맡기기
+          </button>
+        )}
+      </div>
+    </Sheet>
   );
 }
 

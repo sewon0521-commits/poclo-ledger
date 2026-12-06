@@ -282,6 +282,7 @@ export function payWay(x, method = "") {
  *  ② 반품 처리 — 넥스트팩 '양품' 뒤: 총 배송비 상세보기 → 환불액에서 차감 4,000(주문 때 배송비 냄) / 7,000(무료배송) → 확인.
  *     불량·오배송 · 넥스트팩 불량·보류 · 도서산간 · 무료배송인데 남는 상품이 7만↑(무료배송 그대로일 수 있음)은 버튼 대신 '확인 필요'.
  *     ⛔ 결제 취소(돈 돌려주기)는 안 한다 — 카페24 주문상세 카드취소 버튼은 세원이.
+ *     ⭐ 12/6 바뀜: 반품처리중(R3x) 카드 결제 줄은 세원이 그 줄의 [환불 처리] → 확인 창에서 한 번 더 누르면 수거완료 → 환불(카드 승인 취소)까지(아래 refundOf · autoRefund, CLAUDE.md 143장).
  */
 export const C24_CS = [
   ["A", "고객변심"],
@@ -327,19 +328,44 @@ const C24_ADMIN = "https://ppoclo.cafe24.com/admin/php/s_new";
  *  금액 = 품목 결제금액 합 − 차감(c24Of: 주문 때 배송비 냈으면 4,000 · 무료배송이면 7,000 · 그 밖은 세원 확인) — 카페24 화면 금액이 기준.
  */
 export function refundOf(x) {
-  if (x.kind !== "R" || x.mno || x.channel !== "카페24" || !npGood(x.np) || !["check", "refund"].includes(x.stage)) return null;
+  if (x.kind !== "R" || x.mno || x.channel !== "카페24") return null;
+  const good = npGood(x.np);
+  const goOk = good && ["check", "refund"].includes(x.stage);
+  const step3 = !!x.cc && /^R3\d$/.test(x.s || "") && !x.ref; // 12/6 반품처리중 — 세원이 '반품 처리'(반품배송비 차감)까지 한 줄 → [환불 처리]
+  if (!goOk && !step3) return null;
   const step2 = !!x.cc && /^R(1\d|2\d)$/.test(x.s || "");
   const url = step2 ? `${C24_ADMIN}/order_back_list.php?mode=step2&order_id=${x.order}&sManageId=${x.cc}` : orderAdminUrl(x.order);
   const paid = (x.items || []).reduce((n, it) => n + (Number(it.pay) || 0), 0);
   const p = x.c24?.process;
   const deduct = p?.deduct || 0;
   const check = p?.check || "";
-  const amount = paid > 0 ? paid - deduct : null;
+  // 12/6 반품처리중 줄은 카페24가 쿠폰 회수·반품 배송비까지 뺀 값이 있어서 우리 짐작(결제 − 차감)을 안 쓴다 — 미리보기가 있으면 그 총 환불액
+  const pvTotal = x.c24Job?.refund?.preview?.total;
+  const amount = step3 ? (pvTotal != null ? pvTotal : null) : paid > 0 ? paid - deduct : null;
   const how = step2
     ? `카페24 '반품 처리'에서 ${deduct ? `환불액에서 ${won(deduct)} 차감 → ` : ""}[확인] → 주문상세에서 결제 취소`
-    : "반품 처리는 됐어요 — 카페24 주문상세에서 결제 취소(신용카드 전체·부분취소)";
+    : step3
+      ? `반품 처리는 됐어요 — [환불 처리]로 수거완료 → 환불(카드 결제 취소)까지, 아니면 카페24에서 직접${pvTotal == null ? " · 금액은 미리보기에서(쿠폰 회수·반품 배송비 반영)" : ""}`
+      : "반품 처리는 됐어요 — 카페24 주문상세에서 결제 취소(신용카드 전체·부분취소)";
   const cash = x.pay?.mode === "sms" ? "계좌 결제라 현금 환불(손님 계좌로 입금) + 문자 안내" : "";
-  return { url, step2, paid, deduct, check, amount, how, cash };
+  return { url, step2, paid, deduct, check, amount, how, cash, go: goOk, auto: step3 ? autoRefund(x, good) : null };
+}
+/**
+ * [환불 처리] (12/6 세원 — 방향성 전달, 원문은 poclo-cafe24/c24_return.py 머리말 ③):
+ *   "환불처리는 내가 하는게 맞아. 근데 환불하러감 에서는 내가 컨펌하고 진행까지 했으니까 너는 취소처리해줘야돼. …
+ *    반품 처리중에 체크표시로 체크하고 수거완료 -> 환불전에서 환불 처리 너가 해줘. 버튼 만들어줘."
+ * 반품처리중(R3x) 카페24 카드 결제 줄만. 넥스트팩 '양품'이 아니면 꺼짐(N페이 반품 단추와 같은 기준). 무통장·적립금·선불금 섞이면 꺼짐(세원이 직접).
+ * 누르면 먼저 미리보기(사무실 PC 가 카페24 반품 API 만 읽음) → 확인 창(총 환불액) → 세원이 한 번 더 눌러야 실제 처리.
+ */
+export const REFUND_PAY_OK = ["card", "coupon"]; // returns_live pm — coupon 은 할인이라 괜찮음
+function autoRefund(x, good) {
+  const other = (x.pm || []).filter((p) => !REFUND_PAY_OK.includes(p));
+  const block = !good
+    ? `넥스트팩 ${x.np?.stat || "양품 확인 전"} — 양품이 되면 켜져요`
+    : other.length || x.pay?.mode === "sms"
+      ? `카드 결제만 해요 — ${x.pmName || other.join(", ") || "계좌 결제"} 주문은 세원이 카페24에서 직접`
+      : "";
+  return { ok: !block, block };
 }
 
 /** 반품 줄마다 카페24 버튼 일감(c24_return) — {accept, process} 각각 마지막 것 */
@@ -503,7 +529,8 @@ export const SMS_KINDS = [
 export function smsDraft(x, kind = "account") {
   const names = [...new Set((x.items || []).map((it) => shortName(it.n)))].join(", ");
   const fee = won(x.fee?.amount || 0);
-  const L = ["[포클로] 안녕하세요 고객님 :) 포클로입니다 🤍", `${names} 반품 신청 확인했어요.`];
+  // 12/6 세원 "문자는 어짜피 이모티콘 안되서 걍 :) 이걸로 해줘"(방향성 전달) — 문자(LMS)엔 🤍 대신 :) · 인사 줄은 이미 :) 가 있어 끝 🤍만 뗌
+  const L = ["[포클로] 안녕하세요 고객님 :) 포클로입니다.", `${names} 반품 신청 확인했어요.`];
   if (kind === "account") {
     L.push(x.refundAcct ? "적어 주신 환불 계좌로 상품 확인 후 3영업일 안에 보내 드릴게요." : "환불 받으실 계좌(은행 · 계좌번호 · 예금주)를 알려 주시면 상품 확인 후 3영업일 안에 보내 드릴게요.");
   } else {
@@ -512,7 +539,7 @@ export function smsDraft(x, kind = "account") {
     L.push("상품이 저희에게 도착해 확인되면 3영업일 안에 환불해 드릴게요.");
   }
   if (x.w7 && x.w7.ok === false) L.push("[⚠ 받으신 지 7일이 지났어요 — 받아 줄지 세원이 정하고 이 줄을 고치기]");
-  L.push("감사합니다 🤍");
+  L.push("감사합니다 :)");
   return L.join(NL);
 }
 // 12/6 세원 "대괄호 빈칸 채우라는데 뭘 채워야되는거야?" — 문자 첫머리 '[포클로]'까지 빈칸으로 잡아 복사가 늘 막혀 있었다(내 실수) → '[포클로]'는 빈칸 아님
