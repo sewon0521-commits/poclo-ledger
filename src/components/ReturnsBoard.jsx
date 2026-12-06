@@ -494,10 +494,13 @@ function RefundGo({ x, mark, rf }) {
 
 /**
  * 12/6 [환불 처리] 칸 — 반품처리중(R3x) 카페24 카드 결제 줄. 사무실 PC c24_return.refund(③ 머리말).
- *  ① [환불 처리] = 미리보기 맡김(카페24 반품 API 만 읽음) → ② [확인 창 열기] → RefundSheet 에서 세원이 한 번 더 → ③ live(수거완료 → 환불 전 → 환불처리) → 결제사 취소 T 확인.
+ *  ① [환불 처리] = 미리보기 맡김(카페24 반품 API 만 읽음) → ② [확인 창 열기] → RefundSheet 에서 세원이 한 번 더 → ③ live(수거완료 → 환불 처리 창 [환불완료처리]) → 결제사 취소 T(부분이면 M + 취소일) 확인.
+ *  12/7 실제 실행 켬 — 사무실 PC 가 카페24 확인 창 글을 보고 PG 취소 확인 창만 '확인'(다른 창은 '취소'하고 멈춤), 화면 총 환불액이 미리보기와 1원이라도 다르면 안 누름.
  */
 const PREVIEW_MIN = 110; // 미리보기 뒤 이 분이 지나면 다시(사무실 PC 는 2시간 넘으면 안 함)
-const pgText = (pg) => (pg?.status === "T" ? "결제사 취소 끝(T)" : pg?.status === "F" ? "결제사 취소 아직(F)" : pg?.status === "M" ? "관리자에서 따로 처리(M)" : "결제사 취소 기록 아직 없음");
+/** 결제사 취소 끝 = 전체 취소 T 또는 부분 취소 M + 취소일(반품은 보통 부분 취소라 M) — c24_return.pg_ok 와 같은 규칙 */
+const pgDone = (pg) => pg?.status === "T" || (pg?.status === "M" && !!pg?.date);
+const pgText = (pg) => (pg?.status === "T" ? "결제사 취소 끝(T)" : pg?.status === "M" ? (pg?.date ? "결제사 부분 취소 끝(M)" : "결제사 부분 취소 — 취소일 아직(M)") : pg?.status === "F" ? "결제사 취소 아직(F)" : "결제사 취소 기록 아직 없음");
 function RefundAuto({ x, rf }) {
   const a = x.refund.auto;
   const j = x.c24Job?.refund;
@@ -541,10 +544,10 @@ function RefundAuto({ x, rf }) {
     </div>
   );
 }
-/** 환불 처리 결과 — 결제사 취소(T)까지 */
+/** 환불 처리 결과 — 결제사 취소(T, 부분 취소면 M + 취소일)까지 */
 function RefundResult({ j, onCheck }) {
   const pg = j.result?.pg;
-  const ok = pg?.status === "T";
+  const ok = pgDone(pg);
   return (
     <div className="space-y-0.5 text-[11px]">
       <p className={"font-semibold " + (ok ? "text-emerald-700" : "text-amber-800")}>
@@ -611,8 +614,8 @@ function RefundSheet({ x, live, onClose, onGo }) {
           <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-900">
             <p className="font-semibold">누르면 사무실 PC가 카페24에서 이렇게 해요</p>
             <p>① 반품관리 '반품처리중'에서 이 줄 체크 → [수거완료]</p>
-            <p>② 환불관리 '환불 전' → [환불처리] — 손님 카드로 {won(pv.total)} 승인 취소</p>
-            <p>③ 결제사 취소(T)·환불일 확인해서 이 줄에 남겨요</p>
+            <p>② 환불 처리 창 → [환불완료처리] — 손님 카드로 {won(pv.total)} 결제 취소</p>
+            <p>③ 결제사 취소(부분 취소 M·전체 T)·취소일을 확인해서 이 줄에 남겨요</p>
             <p className="mt-1 text-rose-700">카페24 화면 총 환불액이 {won(pv.total)}과 1원이라도 다르면 안 누르고 멈춰요.</p>
           </div>
           <label className="flex items-center gap-2 text-sm font-semibold text-stone-800">
