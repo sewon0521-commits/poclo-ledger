@@ -1,3 +1,4 @@
+import { codeOf, colorsOf, sizeOf, stockOf, pickRow } from "./eta";
 // CS 관리 (10/13 세원: 온라인테크트리 'CS 자동화' 영상·PDF — "포클로 일 칸에 CS 관리를 할 수 있는 칸. 너가 더 잘하니까 맡길게")
 //
 // 영상의 구조 그대로: 여러 채널 문의를 한 화면에 모으고 → 채널·유형으로 나누고 → 답변 초안을 미리 써 두고 → 사람이 확인해서 보낸다.
@@ -422,26 +423,41 @@ export function pickExamples(learn, x, n = 3) {
 //   now = 지금 출고 가능 · date = 그 날 입고(memo 에 '밤 입고' 등) · later = 날짜 모름이지만 대략(memo: '다음 주 주중') · unknown = 모름
 // 화면: 일 › 배송지연 안내 '거래처 입고 예정' · 사무실 PC `python poclo-cafe24/inbound.py set 578 네이비 2026-11-15 "밤 입고"`
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
-export const codeOf = (name) => (String(name || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "").trim().split(/\s+/)[0] || "");
+export { codeOf };
+// auto = 12/6 자동 추정 줄(lib/inbound — SO+ 발주일 + 거래처 평소 걸린 날) — 세원이 적은 줄이 있으면 안 쓰고, 라벨에 '(추정)'
 function etaLabel(x) {
   if (x?.status === "now") return "지금 출고 가능" + (x.memo ? `(${x.memo})` : "");
   if (x?.status === "date" && x.date) {
     const d = new Date(x.date + "T00:00:00");
-    return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]}) ${x.memo || "입고"}`;
+    return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]}) ${x.memo || "입고"}${x.auto ? " (추정)" : ""}`;
   }
   if (x?.status === "later") return x.memo || "입고 예정";
   return "입고일 모름";
 }
+/** 한 색의 출고 전망 — 넥스트팩 재고가 먼저, 그다음 입고 예정 줄. 12/6: 세원이 '지금 출고 가능'이라 적어도 넥스트팩 가용이 마이너스면 모자람(투톤 네이비 −21) */
+function etaOne(inbound, stock, code, color, size) {
+  const s = stockOf(stock, code, color, size);
+  const row = pickRow(inbound, code, color);
+  const base = { row, color, short: s.short, est: !!row?.auto, date: row?.status === "date" ? row.date || "" : "" };
+  if (s.ok) return { ...base, tone: "ok", label: "지금 출고 가능", memo: row?.status === "now" ? row.memo || "" : "재고 있음", stockOk: true };
+  if (row?.status === "now" && !s.short) return { ...base, tone: "ok", label: "지금 출고 가능", memo: row.memo || "" };
+  if (row?.status === "date" && row.date) return { ...base, tone: "wait", label: etaLabel(row), memo: row.memo || "" };
+  if (row?.status === "later") return { ...base, tone: "wait", label: row.memo || "입고 예정", memo: row.memo || "" };
+  return { ...base, tone: "none", label: "입고일 모름", memo: "" };
+}
+/**
+ * 상품 한 줄(옵션 글 그대로)의 출고 전망 → {tone: ok|wait|none, label, memo, row(정한 줄), est(자동 추정 줄), short(모자란 장수), stockOk(재고로 나감)}.
+ * 1+1 처럼 색이 둘이면 둘 다 나가야 나간다 — 늦는 색 기준(모르는 색 > 늦은 날).
+ */
 export function etaFor(inbound, stock, code, option) {
   const opt = String(option || "");
-  const rows = (inbound?.items || []).filter((x) => x.code && x.code === code);
-  const hit = rows.find((x) => x.option && opt.includes(x.option)) || rows.find((x) => !x.option);
-  // 11/11 출고는 넥스트팩에서만 — 사무실 렉 재고는 안 본다
-  const inStock = (stock?.nextpack?.rows || []).some((r) => String(r.name || "").includes(code) && (!opt || opt.split(/[,/+ ]/).some((o) => o && String(r.option || "").includes(o))) && (r.avail ?? r.qty ?? 0) > 0);
-  if (inStock || hit?.status === "now") return { tone: "ok", label: "지금 출고 가능", memo: hit?.memo || (inStock ? "재고 있음" : "") };
-  if (hit?.status === "date" && hit.date) return { tone: "wait", label: etaLabel(hit), memo: hit.memo || "" };
-  if (hit?.status === "later") return { tone: "wait", label: hit.memo || "입고 예정", memo: hit.memo || "" };
-  return { tone: "none", label: "입고일 모름", memo: "" };
+  const size = sizeOf(opt);
+  const per = colorsOf(opt).map((c) => etaOne(inbound, stock, code, c, size));
+  const bad = per.filter((e) => e.tone !== "ok");
+  if (!bad.length) return { ...per[0], stockOk: per.every((e) => e.stockOk) };
+  const none = bad.find((e) => e.tone === "none");
+  if (none) return none;
+  return [...bad].sort((a, b) => String(b.date || "~").localeCompare(String(a.date || "~")))[0];
 }
 /** 초안에 같이 보낼 '옵션별 출고 가능' 글 */
 export function etaText(inbound, stock, lines) {
@@ -482,8 +498,9 @@ export function fillDelay(tpl, { when = "", until = "", expect = "", naver = fal
 const MD = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : "");
 /** (일정)에 넣을 말 — 거래처 입고 예정에서. '밤 입고 → 11/13 출고' → '11/13' · '리오더 중 · 11/23~27 출고 예정' → '11/23~27' · '다음 주 주중 입고' → '다음 주 주중' */
 export function scheduleText(inbound, code, option) {
-  const rows = (inbound?.items || []).filter((x) => x.code === code);
-  const hit = rows.find((x) => x.option && String(option || "").includes(x.option)) || rows.find((x) => !x.option);
+  // 색이 둘(1+1)이면 늦는 쪽 줄 — 날짜 없는 줄(대략·모름)이 제일 늦은 것으로
+  const picks = colorsOf(option).map((c) => pickRow(inbound, code, c)).filter(Boolean);
+  const hit = [...picks].sort((a, b) => String(b.status === "date" ? b.date || "~" : "~").localeCompare(String(a.status === "date" ? a.date || "~" : "~")))[0];
   if (!hit) return "";
   const memo = String(hit.memo || "");
   const arrow = memo.match(/→\s*([^\s·]+)\s*출고/);

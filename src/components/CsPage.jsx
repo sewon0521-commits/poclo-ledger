@@ -318,7 +318,7 @@ const SECTIONS = [
   ["returns", "반품·교환"], // 11/24 방향성 창 전달 — 반품·교환 자동화 1단계(ReturnsBoard, lib/returns.js)
 ];
 const SECTION_KEY = "poclo_cs_section";
-export default function CsPage({ online, products = [], part = "" }) {
+export default function CsPage({ online, products = [], part = "", tx = [], vendors = [] }) {
   const D = useCs(online);
   const [sec, setSec] = useState(() => {
     if (part) return part;
@@ -370,9 +370,9 @@ export default function CsPage({ online, products = [], part = "" }) {
         </>
       ) : (
         <>
-          {sec === "delay" && <LateOrders online={online} inbox={D.inbox} saveCard={D.saveItem} openCard={openCard} />}
+          {sec === "delay" && <LateOrders online={online} inbox={D.inbox} saveCard={D.saveItem} openCard={openCard} tx={tx} vendors={vendors} />}
           {sec === "delay" && <p className="pt-2 text-sm text-stone-500">아래는 예전 '먼저 연락' 칸 그대로 — 네이버페이 발송지연 처리 · 카페24 지연 문자(세원 "지연 칸은 남겨둬야 된다").</p>}
-          <DelayPage online={online} part={sec} replied={replied} />
+          <DelayPage online={online} part={sec} replied={replied} tx={tx} vendors={vendors} />
         </>
       )}
     </div>

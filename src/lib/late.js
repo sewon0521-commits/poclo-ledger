@@ -62,13 +62,6 @@ export function lastDayOf(text, today) {
   return `${y}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** 넥스트팩에 실제로 남은 재고가 있나 (lib/cs etaFor 와 같은 맞춤 — 출고는 넥스트팩에서만) */
-function stockHas(stock, code, opt) {
-  return (stock?.nextpack?.rows || []).some(
-    (r) => String(r.name || "").includes(code) && (!opt || opt.split(/[,/+ ]/).some((o) => o && String(r.option || "").includes(o))) && (r.avail ?? r.qty ?? 0) > 0,
-  );
-}
-
 /** 상품 한 줄의 출고 전망 — tone: ok(지금 출고 가능) · due(입고 예정 날이 오늘이거나 지남 — 나갔는지 확인) · wait(입고 기다림) · none(모름) */
 export function itemEta(inbound, stock, it, today) {
   const code = codeOf(it.n);
@@ -78,24 +71,25 @@ export function itemEta(inbound, stock, it, today) {
   const by = e.tone === "ok" ? "" : lastDayOf(sched, today);
   const tone = e.tone === "wait" && by && by <= today ? "due" : e.tone;
   const label = tone === "due" ? (by === today ? `오늘 출고 예정 (${e.label})` : `${md(by)} 출고 예정이었음 — 나갔는지 확인`) : e.label;
-  // 입고 예정 줄을 마지막으로 고친 시각 — 안내한 뒤에 바뀌었으면 '다시 안내?'
-  const rows = (inbound?.items || []).filter((x) => x.code && x.code === code);
-  const row = rows.find((x) => x.option && opt.includes(x.option)) || rows.find((x) => !x.option);
+  // 입고 예정 줄(세원이 적은 줄 먼저, 없으면 12/6 자동 추정 줄) — 1+1 이면 늦는 색의 줄
+  const row = e.row || null;
   // 12/4 단계별 보기: '먼저 보낼 수 있는 상품' = 넥스트팩 재고가 실제로 있는 것만(입고 예정 표의 '지금 출고 가능'은 오래된 값일 수 있다 — 투톤 네이비 11/24 '입고 완료'인데 재고 −20)
-  const stockOk = stockHas(stock, code, opt);
+  // 12/6 가용 0 이어도 재고가 있으면(이미 잡힌 주문까지 덮음) 나간다 · 1+1 은 두 색 다
+  const stockOk = !!e.stockOk;
   // 12/4 세원 확정: 문자의 (입고일)은 ERP 입고 예정에서 — 'date' 줄의 날짜, 아니면 메모에 적힌 날짜. 비었거나 지났으면 보내지 않고 세원에게(skill poclo-cs-delay)
   const inDay = row?.status === "date" && row.date ? md(row.date) : (String(row?.memo || "").match(/\d{1,2}\/\d{1,2}(?:\s*~\s*(?:\d{1,2}\/)?\d{1,2})?/) || [""])[0];
   const inBy = inDay ? lastDayOf(inDay, today) : "";
   const inPast = !!inBy && inBy < today;
-  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row: row || null, check: stockOk ? "" : etaCheck(row, tone, by, today), inDay, inBy, inPast };
+  return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row, est: !!e.est && tone !== "ok", short: e.short || 0, check: stockOk ? "" : etaCheck(row, tone, by, today, e.short), inDay, inBy, inPast };
 }
 
 export const STALE_ETA_DAYS = 10; // 입고 예정 줄을 적은 지 이만큼 지났으면 '입고일 확인 필요'
 /** 입고 예정이 믿을 만한가 — 아니면 그 이유 한 줄('' = 괜찮음). 날짜를 지어내지 않고 적힌 값과 언제 적었는지만 말한다 */
-function etaCheck(row, tone, by, today) {
+function etaCheck(row, tone, by, today, short = 0) {
   if (!row) return "입고일 모름 — 입고 예정 탭에 적어 주세요";
   const at = dayOf(row.at);
-  if (row.status === "now") return `${at ? md(at) + "에 " : ""}'${String(row.memo || "지금 출고 가능").slice(0, 24)}'로 적혀 있는데 넥스트팩 재고가 없어요`;
+  if (row.status === "now") return `${at ? md(at) + "에 " : ""}'${String(row.memo || "지금 출고 가능").slice(0, 24)}'로 적혀 있는데 넥스트팩 재고가 ${short ? `${short}장 모자라요` : "없어요"}`;
+  if (row.auto) return tone === "due" ? `추정한 날(${md(by)})이 지났어요` : "";
   if (tone === "due") return `적힌 날(${md(by)})이 지났어요`;
   if (at && daysBetween(at, today) > STALE_ETA_DAYS) return `${md(at)}에 적은 값이에요`;
   return "";

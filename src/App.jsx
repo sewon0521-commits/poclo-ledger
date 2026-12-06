@@ -601,10 +601,10 @@ pg === "home" ? (
               ) : pg.startsWith("finance") ? (
                 <FinancePage key={pg} view={pg} vendors={vendors} tx={tx} pricing={S.pricing} salesRows={S.rows} salesConf={S.conf} onPage={go} online={L.mode === "remote" && !!L.session} />
               ) : pg === "cs" ? (
-                <CsPage key="cs" online={L.mode === "remote" && !!L.session} products={S.productStats?.all || NO_PRODUCTS} />
+                <CsPage key="cs" online={L.mode === "remote" && !!L.session} products={S.productStats?.all || NO_PRODUCTS} tx={tx} vendors={vendors} />
               ) : pg === "delay" ? (
                 // 11/11 세원 "합쳐줘" — '배송지연 안내' 메뉴는 CS 관리의 '먼저 연락' 탭으로 연다
-                <CsPage key="delay" part="delay" online={L.mode === "remote" && !!L.session} products={S.productStats?.all || NO_PRODUCTS} />
+                <CsPage key="delay" part="delay" online={L.mode === "remote" && !!L.session} products={S.productStats?.all || NO_PRODUCTS} tx={tx} vendors={vendors} />
               ) : pg === "pending" ? (
                 <PendingPage tx={tx} vendors={vendors} onOpenTx={editTx} initialTab={pendingTab} />
               ) : pg === "vendors" ? (

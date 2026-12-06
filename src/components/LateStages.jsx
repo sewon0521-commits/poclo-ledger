@@ -193,6 +193,12 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
                 입고 예정 <b className={"font-semibold " + (e?.check ? "text-stone-500 line-through decoration-stone-300" : "text-stone-900")}>{sched || (e?.row ? "적힌 날 없음" : "모름")}</b>
               </span>
             )}
+            {e?.est && !e.check && (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 ring-1 ring-amber-200" title="세원이 정한 날이 아니라 SO+ 발주·장끼로 짐작한 날 — 입고 예정 탭에서 고쳐요">
+                추정{e.row?.why ? ` · ${e.row.why}` : ""}
+              </span>
+            )}
+            {e?.short > 0 && e?.row?.status !== "now" && <span className="rounded-full bg-rose-50 px-2 py-0.5 font-semibold text-rose-700">넥스트팩 {e.short}장 모자람</span>}
             {e?.check && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
                 <AlertTriangle size={11} /> 입고일 확인 필요 · {e.check}

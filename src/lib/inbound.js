@@ -1,0 +1,309 @@
+// 입고 예정 자동 (2026-12-06, 포클로_방향성 창 전달)
+// 세원: "입고예정일 정하는거 디벨롭해줘. 내가 항상 쓰는게 존나 비효율적이야" — 상품마다 손으로 날짜를 적고, 지난 날짜가 그대로 남아 늦는 주문 1차 문자 [보내기]가 막혔다
+//   (볼륨 조거 11/27 지남 · 투톤 네이비 '입고 완료'인데 넥스트팩 −20 · 테디 아이보리 12/2 지남).
+//
+// 주문이 기다리는 상품·색(카페24 출고 전 주문)마다:
+//   ① 넥스트팩 재고가 덮으면 끝(입고 완료) — 가용이 마이너스면 'N장 모자람'(완료 아님)
+//   ② 세원이 적은 줄이 있으면 그게 먼저(날짜가 지났으면 '날짜 지난 것'으로 모아 +1일·+3일·+7일·미정)
+//   ③ 없으면 추정 = 마지막 SO+ 발주(최근 21일) 뒤 장끼의 마지막 일(미송 잡힘 → + 그 거래처 평소 미송 걸린 날 · 사입·미송 받음 → +1일),
+//      장끼가 아직 없으면 발주일 +1일. 발주가 없고 남은 미송만 있으면 미송 잡은 날 + 평소 걸린 날. 주말이면 월요일.
+//      추정이 이미 지났으면 날짜를 지어내지 않는다('추정 지남' — 세원이 정함).
+// 추정은 inbound_eta 에 {auto:true} 줄로 저장해 CS 초안·사무실 PC 도 같이 본다. 세원이 적은 줄이 생기면 그 색의 자동 줄은 빠진다.
+// 자동 정리 = 넥스트팩 재고가 덮은 세원 줄 · '지금 출고 가능'인데 모자란 줄을 지우고 hist 에 남긴다(되돌리기 — 되돌린 줄은 keep 이라 다시 안 지움).
+// 숫자(12/6 장끼 10/1~ 분석): 미송 → 받음 중앙값 3일(오웰티·슈퍼땅콩 3.5~4) · SO+ 발주 → 넥스트팩 대부분 다음 날.
+import { codeOf, colorsOf, sizeOf, stockOf, pickRow, isAuto } from "./eta";
+import { flowBoard } from "./pending";
+import { sameVendor, misongFor, splitOpt } from "./soOrder";
+
+export const MISONG_LEAD = 3; // 거래처 기록이 없을 때 미송 잡힘 → 넥스트팩
+export const ORDER_LEAD = 1; // SO+ 발주(삼촌 사입) → 넥스트팩
+export const LOOK_DAYS = 21; // 이만큼 안의 SO+ 발주만 본다
+export const HIST_MAX = 40;
+const UNSHIP = ["N10", "N20", "N21", "N22"];
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+export const addDays = (day, n) => {
+  const d = new Date(`${day}T00:00:00`);
+  d.setDate(d.getDate() + n);
+  return ymd(d);
+};
+/** 토·일이면 월요일로 */
+export const weekdayOn = (day) => {
+  const w = new Date(`${day}T00:00:00`).getDay();
+  return w === 6 ? addDays(day, 2) : w === 0 ? addDays(day, 1) : day;
+};
+const daysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 864e5);
+export const mdw = (day) => {
+  if (!day) return "";
+  const d = new Date(`${day}T00:00:00`);
+  return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]})`;
+};
+const md = (day) => (day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : "");
+const squash = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
+const median = (a) => {
+  const s = [...a].sort((x, y) => x - y);
+  return s.length ? s[Math.floor((s.length - 1) / 2)] : null;
+};
+/** '[주문UP] 투톤 후리스 나그랑 티 (4color)' → '투톤 후리스 나그랑 티' · '볼륨 … 팬츠 (3color) (12/9~10 순차 출고)' → '볼륨 … 팬츠' */
+export const plainName = (n) =>
+  String(n || "")
+    .replace(/^\s*(\[[^\]]*\]\s*)+/, "")
+    .replace(/(\s*\([^()]*\))+\s*$/, "") // 끝 괄호들 — (3color) (12/9~10 순차 출고)
+    .trim();
+
+/**
+ * 거래처마다 미송 잡힘 → 받음 걸린 날(중앙값) — 장끼 미송 줄(잡은 날)과 미송 출고 줄(받은 날)을 먼저 잡은 것부터 한 장씩 맞춘다.
+ * → {by: {vendorId: {days, n}}, all: 전체 중앙값|null}
+ */
+export function misongLeads(tx, vendorName = () => "") {
+  const by = {};
+  const all = [];
+  for (const g of flowBoard(tx || [], vendorName, "pending").groups)
+    for (const l of g.lines) {
+      const unit = (list) => list.flatMap((t) => Array(Math.min(Math.max(t.qty || 1, 1), 30)).fill(t.date)).sort();
+      const takes = unit(l.takenDates);
+      const outs = unit(l.outDates);
+      const seen = new Set();
+      for (let i = 0; i < Math.min(takes.length, outs.length); i++) {
+        const k = `${takes[i]}|${outs[i]}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const d = daysBetween(takes[i], outs[i]);
+        if (d < 0 || d > 30) continue;
+        (by[l.vendorId] ||= []).push(d);
+        all.push(d);
+      }
+    }
+  const out = {};
+  for (const [v, a] of Object.entries(by)) out[v] = { days: median(a), n: a.length };
+  return { by: out, all: median(all) };
+}
+
+/** 장끼 품목 '레트로후리스나그랑티/ 네이비' ↔ 도매 상품명·색 */
+function txHit(itemName, wkey, color) {
+  const [base, ...rest] = String(itemName || "").split("/");
+  const b = squash(base);
+  if (!b || !wkey) return false;
+  const same = b === wkey || (b.length >= 3 && wkey.startsWith(b)) || (wkey.length >= 3 && b.startsWith(wkey));
+  if (!same) return false;
+  const opt = squash(rest.join("/"));
+  return !opt || !color || opt.includes(squash(color));
+}
+
+/** SO+ 발주 줄(최근) → '고유네임|색' 마다 [{on, qty, want, misUsed, store, vendor, wname, title, oid}] 최근 것 먼저 */
+function soIndex(orders, today) {
+  const from = addDays(today, -LOOK_DAYS);
+  const idx = new Map();
+  for (const o of [...(orders || [])].sort((a, b) => String(b.on || "").localeCompare(String(a.on || "")) || String(b.stamp || "").localeCompare(String(a.stamp || "")))) {
+    const on = o.reqOn || o.on || "";
+    if (!on || on < from) continue;
+    for (const r of o.rows || []) {
+      if (r.off) continue;
+      const code = codeOf(r.shopName);
+      if (!code) continue;
+      const color = splitOpt(r.optionFile || r.option).color.trim();
+      const k = `${code}|${color}`;
+      if (!idx.has(k)) idx.set(k, []);
+      idx.get(k).push({ on, qty: Number(r.qty) || 0, want: Number(r.want ?? r.qty) || 0, misUsed: Number(r.misUsed) || 0, store: r.store || "", vendor: r.vendor || "", wname: r.name || r.rawName || "", title: o.title || "", oid: o.id || "" });
+    }
+  }
+  return idx;
+}
+
+/** 이 색이 끝났나 — 세원 줄이 덮는 색이면 그 줄 */
+const manualOf = (inbound, code, color) => {
+  const r = pickRow(inbound, code, color);
+  return r && !isAuto(r) ? r : null;
+};
+
+/**
+ * 입고 예정 계획 — 주문이 기다리는 상품·색마다 한 줄.
+ * live = settings orders_track_live · orders = SO+ 저장한 발주 [{id, on, reqOn, stamp, title, rows}] · tx = 장끼 · vendors = 거래처
+ * → {lines:[{key, code, color, name, orders, pieces, since, stock, manual, est, why, base, vendor, vendorId, so, state}], autoRows, cleanup:[{row, why}], leads, ready}
+ *   state: done(재고가 덮음) · set(세원 날짜) · past(세원 날짜 지남) · later(대략) · unknown(미정) · nowShort('지금 가능'인데 모자람) · now · est(추정) · late(추정도 지남) · none(근거 없음)
+ */
+export function inboundPlan({ inbound, stock, live, orders, tx = [], vendors = [], today, stockFresh = true }) {
+  const vmap = new Map((vendors || []).map((v) => [v.id, v.name]));
+  const vName = (id) => vmap.get(id) || "";
+  const leads = misongLeads(tx, vName);
+  const openLines = flowBoard(tx || [], vName, "pending").groups.flatMap((g) => g.lines.filter((l) => l.left > 0));
+  const so = soIndex(orders, today);
+  const vendorIdOf = (...names) => {
+    for (const n of names.filter(Boolean)) {
+      const v = (vendors || []).find((x) => sameVendor(x.name, n));
+      if (v) return v.id;
+    }
+    return "";
+  };
+
+  // ① 주문이 기다리는 상품·색
+  const need = new Map();
+  for (const r of live?.rows || []) {
+    if (!r?.paid) continue;
+    for (const i of r.items || []) {
+      if (!UNSHIP.includes(i.s)) continue;
+      const code = codeOf(i.n);
+      if (!code) continue;
+      const opt = String(i.o || "");
+      const pay = String(r.pay || r.at || "").slice(0, 10);
+      for (const color of colorsOf(opt)) {
+        const k = `${code}|${color}`;
+        if (!need.has(k)) need.set(k, { key: k, code, color, size: sizeOf(opt), name: plainName(i.n), orders: new Set(), pieces: 0, since: "" });
+        const n = need.get(k);
+        n.orders.add(r.id);
+        n.pieces += Number(i.q) || 1;
+        if (pay && (!n.since || pay < n.since)) n.since = pay;
+      }
+    }
+  }
+
+  const lines = [];
+  for (const n of need.values()) {
+    const st = stockOf(stock, n.code, n.color, n.size);
+    const manual = manualOf(inbound, n.code, n.color);
+    const sos = so.get(n.key) || [];
+    const last = sos.find((x) => x.qty > 0 || x.misUsed > 0) || null;
+    const sr = st.rows[0] || null;
+    const store = last?.store || sr?.maker || "";
+    const vendorId = vendorIdOf(last?.store, last?.vendor, sr?.maker);
+    const vendor = vName(vendorId) || store || "";
+    const wname = last?.wname || sr?.supplyName || "";
+    const vl = (vendorId ? leads.by[vendorId]?.days : null) ?? leads.all ?? MISONG_LEAD;
+    const vlead = Math.max(1, Math.min(vl, 10));
+    // 남은 미송(장끼) — 이 상품·색
+    const mis = wname ? misongFor({ name: wname, store, vendor: last?.vendor || store, option: `[${n.color}]` }, openLines).exact : [];
+    const misAt = mis.flatMap((l) => l.takenDates.map((t) => t.date)).sort().pop() || "";
+    // 발주 뒤 장끼에 찍힌 마지막 일
+    let ev = null;
+    if (last && vendorId && wname) {
+      const wkey = squash(String(wname).replace(/\s*\([^)]*\)\s*$/, ""));
+      for (const t of tx || []) {
+        if (t.vendorId !== vendorId || !t.date || t.date < last.on) continue;
+        for (const it of t.items || []) {
+          if (!["buy", "pending", "pendingOut"].includes(it.kind || "buy") || !txHit(it.name, wkey, n.color)) continue;
+          if (!ev || t.date >= ev.date) ev = { date: t.date, kind: it.kind || "buy" };
+        }
+      }
+    }
+    let est = "";
+    let why = "";
+    let base = "";
+    if (last && last.qty > 0) {
+      if (ev?.kind === "pending") [est, why, base] = [addDays(ev.date, vlead), `${md(last.on)} 발주 → ${md(ev.date)} 미송 + 보통 ${vlead}일`, "misong"];
+      else if (ev) [est, why, base] = [addDays(ev.date, ORDER_LEAD), `${md(last.on)} 발주 → ${md(ev.date)} ${ev.kind === "pendingOut" ? "미송 받음" : "사입"} + ${ORDER_LEAD}일`, "bought"];
+      else [est, why, base] = [addDays(last.on, ORDER_LEAD), `${md(last.on)} 발주 + 보통 ${ORDER_LEAD}일 (장끼 아직)`, "order"];
+    } else if (misAt) [est, why, base] = [addDays(misAt, vlead), `${md(misAt)} 미송 잡힘 + 보통 ${vlead}일`, "misong"];
+    else if (last) [est, why, base] = [addDays(last.on, vlead), `${md(last.on)} 발주(남은 미송 받기) + 보통 ${vlead}일`, "misong"];
+    if (est) est = weekdayOn(est);
+
+    let state;
+    if (st.ok) state = "done";
+    else if (manual) {
+      if (manual.status === "date") state = manual.date && manual.date >= today ? "set" : "past";
+      else if (manual.status === "later") state = "later";
+      else if (manual.status === "now") state = st.short ? "nowShort" : "now";
+      else state = "unknown";
+    } else if (est) state = est >= today ? "est" : "late";
+    else state = "none";
+    lines.push({ ...n, orders: n.orders.size, stock: st, manual, est, why, base, vendor, vendorId, store, so: last, vlead, state });
+  }
+
+  // ② 자동 추정 줄 — 세원 줄이 없고, 재고가 안 덮고, 추정이 오늘 이후인 색만
+  const autoRows = lines
+    .filter((l) => l.state === "est")
+    .map((l) => ({ id: `auto|${l.code}|${l.color}`, code: l.code, option: l.color, status: "date", date: l.est, memo: "", auto: true, why: l.why, by: "자동" }));
+
+  // ③ 자동 정리 — 재고가 덮은 세원 줄 · '지금 출고 가능'인데 모자란 줄 (넥스트팩 현재고가 오래됐으면 안 함)
+  const cleanup = [];
+  if (stockFresh)
+    for (const x of inbound?.items || []) {
+      if (isAuto(x) || x.keep || !x.code) continue;
+      if (x.option) {
+        const s = stockOf(stock, x.code, x.option);
+        if (s.ok) cleanup.push({ row: x, why: `넥스트팩 입고 — 재고 ${s.qty}장${s.avail ? ` · 가용 ${s.avail}` : ""}` });
+        else if (x.status === "now" && s.short) cleanup.push({ row: x, why: `'지금 출고 가능'인데 넥스트팩 ${s.short}장 모자람` });
+      } else {
+        // '모든 색' 줄 — 넥스트팩에 그 상품 줄이 있고 전부 덮였고, 그 상품을 기다리는 색이 하나도 없을 때만
+        const s = stockOf(stock, x.code);
+        const waiting = lines.some((l) => l.code === x.code && l.state !== "done");
+        if (s.listed && s.rows.every((r) => (Number(r.avail ?? r.qty) || 0) >= 0 && (Number(r.qty) || 0) > 0) && !waiting && lines.some((l) => l.code === x.code)) cleanup.push({ row: x, why: "넥스트팩 입고 — 기다리는 색 없음" });
+      }
+    }
+
+  const rank = { past: 0, late: 1, nowShort: 2, none: 3, unknown: 4, est: 5, later: 6, set: 7, now: 8, done: 9 };
+  lines.sort((a, b) => rank[a.state] - rank[b.state] || b.orders - a.orders || a.code.localeCompare(b.code));
+  return { lines, autoRows, cleanup, leads };
+}
+
+/** 계획을 inbound_eta 값에 — 세원 줄은 그대로(정리할 것만 빼고 hist 에), 자동 줄은 통째로 새로(날짜·근거가 같으면 예전 줄 그대로) */
+export function applyPlan(w, plan, at = new Date().toISOString()) {
+  const items = w?.items || [];
+  const drop = new Set(plan.cleanup.map((c) => c.row.id));
+  const prev = new Map(items.filter(isAuto).map((x) => [x.id, x]));
+  const manual = items.filter((x) => !isAuto(x) && !drop.has(x.id));
+  const autos = plan.autoRows.map((r) => {
+    const p = prev.get(r.id);
+    return p && p.date === r.date && p.why === r.why ? p : { ...r, at };
+  });
+  const hist = plan.cleanup.length ? [{ id: `h${Date.now().toString(36)}`, at, by: "자동 정리", why: plan.cleanup.map((c) => `${c.row.code} ${c.row.option || "모든 색"} — ${c.why}`).join(" · "), before: plan.cleanup.map((c) => ({ id: c.row.id, row: c.row })) }, ...(w?.hist || [])].slice(0, HIST_MAX) : w?.hist || [];
+  return { ...(w || {}), items: [...manual, ...autos], hist };
+}
+/** 저장할 게 있나 — 정리할 줄이 있거나 자동 줄(id·날짜·근거)이 다르면 */
+export function planChanged(w, plan) {
+  if (plan.cleanup.length) return true;
+  const have = (w?.items || []).filter(isAuto).map((x) => `${x.id}|${x.date}|${x.why}`).sort().join("\n");
+  const want = plan.autoRows.map((x) => `${x.id}|${x.date}|${x.why}`).sort().join("\n");
+  return have !== want;
+}
+
+/**
+ * 세원이 누른 것(한 줄·묶음) — targets [{line}] 마다 그 줄이 쓰는 세원 줄(없으면 '고유네임|색' 새 줄)을 patch 로 바꾸고, 같은 색 자동 줄은 뺀다.
+ * patch(line) → {status, date, memo?} · hist 에 바꾸기 전 줄을 남겨 되돌린다.
+ */
+export function editLines(w, targets, patch, why, at = new Date().toISOString(), by = "ERP") {
+  let items = [...(w?.items || [])];
+  const before = [];
+  for (const l of targets) {
+    const id = l.manual?.id || `${l.code}|${l.color}`;
+    const cur = items.find((x) => x.id === id) || null;
+    if (!before.some((b) => b.id === id)) before.push({ id, row: cur });
+    const p = patch(l, cur);
+    if (!p) continue;
+    const row = { ...(cur || { id, code: l.code, option: l.manual ? l.manual.option || "" : l.color, memo: "" }), ...p, at, by };
+    if (row.status !== "date") row.date = "";
+    items = items.filter((x) => x.id !== id && !(isAuto(x) && x.code === row.code && (!row.option || x.option === row.option)));
+    items.push(row);
+  }
+  const hist = [{ id: `h${Date.now().toString(36)}`, at, by, why, before }, ...(w?.hist || [])].slice(0, HIST_MAX);
+  return { ...(w || {}), items, hist };
+}
+/** 기록 하나 되돌리기 — 그때 줄로(없던 줄은 지움). 자동 정리를 되돌린 줄은 keep(다시 자동으로 안 지움) */
+export function undoHist(w, hid) {
+  const h = (w?.hist || []).find((x) => x.id === hid);
+  if (!h) return w;
+  let items = [...(w?.items || [])];
+  for (const b of h.before || []) {
+    items = items.filter((x) => x.id !== b.id);
+    if (b.row) items.push(h.by === "자동 정리" ? { ...b.row, keep: true } : b.row);
+  }
+  return { ...w, items, hist: (w.hist || []).filter((x) => x.id !== hid) };
+}
+
+/** 세원 줄 지우기(그 색은 자동 추정으로 돌아감) — hist 에 남겨 되돌린다 */
+export function dropRows(w, ids, why, at = new Date().toISOString(), by = "ERP") {
+  const items = w?.items || [];
+  const before = ids.map((id) => ({ id, row: items.find((x) => x.id === id) || null })).filter((b) => b.row);
+  if (!before.length) return w;
+  return { ...(w || {}), items: items.filter((x) => !ids.includes(x.id)), hist: [{ id: `h${Date.now().toString(36)}`, at, by, why, before }, ...(w?.hist || [])].slice(0, HIST_MAX) };
+}
+/** 직접 넣기 — 같은 id 줄은 바꾸고, 같은 상품·색 자동 줄은 뺀다(hist 에 예전 줄) */
+export function putRow(w, row, why, at = new Date().toISOString(), by = "ERP") {
+  const items = w?.items || [];
+  const cur = items.find((x) => x.id === row.id) || null;
+  const next = items.filter((x) => x.id !== row.id && !(isAuto(x) && x.code === row.code && (!row.option || x.option === row.option)));
+  return { ...(w || {}), items: [...next, row], hist: [{ id: `h${Date.now().toString(36)}`, at, by, why, before: [{ id: row.id, row: cur }] }, ...(w?.hist || [])].slice(0, HIST_MAX) };
+}
+
+/** +N일 — 지금 날짜가 오늘 이후면 거기서, 지났거나 없으면 오늘에서 */
+export const bumpDate = (cur, n, today) => addDays(cur && cur >= today ? cur : today, n);

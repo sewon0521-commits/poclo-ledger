@@ -7,6 +7,7 @@ import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead } from "./ShootBits";
 import LateStages from "./LateStages";
+import { useInboundPlan } from "../lib/useInbound";
 
 // 12/4 세원 "늦는 주문 화면 일단 변경 진행해봐 지금보다 나은지 한번 보고 진행하자" — 단계별 보기(새) / 예전 표, 기기마다 기억
 const VIEW_KEY = "poclo_late_view";
@@ -89,7 +90,7 @@ function useLateData(online) {
   return { ...d, done, reload: (k) => loadKey(k, online, k in EMPTY ? EMPTY[k] : { items: [] }).then((v) => setD((s) => ({ ...s, [k]: v }))) };
 }
 
-export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
+export default function LateOrders({ online, inbox = [], saveCard, openCard, tx = [], vendors = [] }) {
   const D = useLateData(online);
   const [filter, setFilter] = useState("all");
   const [draftOf, setDraftOf] = useState(null);
@@ -97,12 +98,15 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard }) {
   const [open, setOpen] = useState(() => new Set());
   const today = todayStr();
   const live = D.orders_track_live;
+  // 12/6 입고 예정 자동 — 세원 줄이 없는 색은 SO+ 발주·장끼로 추정(앰버 '추정'), 넥스트팩이 덮은 줄은 정리. 저장이 닿기 전에도 이 값으로 본다
+  const IP = useInboundPlan({ online, inbound: D.inbound_eta, stock: D.stock, live, tx, vendors, today, onSaved: () => D.reload("inbound_eta") });
+  const inbound = IP.effective || D.inbound_eta;
   const list = useMemo(
     () =>
       live
-        ? lateRows({ rows: live.rows || [], sent: live.sent, npay: D.npay_delay, sms: D.delay_sms, manual: D.delay_sent_manual, cs: [...inbox, ...D.done], inbound: D.inbound_eta, stock: D.stock, today })
+        ? lateRows({ rows: live.rows || [], sent: live.sent, npay: D.npay_delay, sms: D.delay_sms, manual: D.delay_sent_manual, cs: [...inbox, ...D.done], inbound, stock: D.stock, today })
         : [],
-    [live, D.npay_delay, D.delay_sms, D.delay_sent_manual, D.done, D.inbound_eta, D.stock, inbox, today],
+    [live, D.npay_delay, D.delay_sms, D.delay_sent_manual, D.done, inbound, D.stock, inbox, today],
   );
   const sum = lateSummary(list);
   const [view, setView] = useState(readView);
@@ -483,7 +487,9 @@ function noticeVals(row) {
   const bad = ws.filter((l) => !l.eta?.inDay || l.eta.inPast);
   const latest = ws.filter((l) => l.eta?.inDay && !l.eta.inPast).sort((a, b) => String(a.eta.inBy).localeCompare(String(b.eta.inBy))).pop();
   const inRaw = bad.length ? bad.map((l) => `${itemLabel(l)} ${l.eta?.inDay ? `${l.eta.inDay} 지남` : "비어 있음"}`).join(", ") : latest?.eta.inDay || "";
-  return { head, item: head, late: [...new Set(wait.map(itemLabel))].join(", "), ready: [...new Set(ready.map(itemLabel))].join(", "), inDay: bad.length ? "" : latest?.eta.inDay || "", inRaw, inBad: bad.length > 0 || !ws.length, hasReady: ready.length > 0 && wait.length > 0 };
+  // 12/6 추정(자동) 날짜가 섞였나 — 초안 창에 '추정'으로 보여 세원이 확인하고 보내게(막지는 않음)
+  const inEst = !bad.length && ws.some((l) => l.eta?.est);
+  return { head, item: head, late: [...new Set(wait.map(itemLabel))].join(", "), ready: [...new Set(ready.map(itemLabel))].join(", "), inDay: bad.length ? "" : latest?.eta.inDay || "", inRaw, inBad: bad.length > 0 || !ws.length, inEst, hasReady: ready.length > 0 && wait.length > 0 };
 }
 const defaultKind = (row, v) => ((row.stage || row.rows?.[0]?.stage) === "second" ? "second" : !row.rows && v.hasReady ? "split" : "wait");
 const draftKey = (row) => (row.rows ? `g:${row.gkey}` : `o:${row.id}`);
@@ -668,8 +674,9 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
               {label}
             </button>
           ))}
-          <span className={"ml-auto text-[11px] " + (vals.inBad ? "font-semibold text-rose-700" : "text-stone-500")}>
+          <span className={"ml-auto text-[11px] " + (vals.inBad ? "font-semibold text-rose-700" : vals.inEst ? "font-semibold text-amber-800" : "text-stone-500")}>
             입고일(ERP 입고 예정): {vals.inRaw || "비어 있음"}
+            {vals.inEst && !vals.inBad && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-px text-amber-900">추정 — 맞는지 확인하고 보내기</span>}
           </span>
         </div>
         {kind === "split" && !row.rows && (
