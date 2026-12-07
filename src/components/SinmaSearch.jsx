@@ -95,7 +95,13 @@ export function SinmaJobBar({ job, change, busy }) {
           )}
         </span>
       </div>
-      {job.status === "blocked" && <p className="mt-1 text-[11px]">어사이드 신마 화면에서 로그인·보안 확인을 직접 해 주신 뒤 [이어서]를 눌러 주세요. 멈춘 사진부터 다시 찾아요.</p>}
+      {job.status === "blocked" && (
+        <p className="mt-1 text-[11px]">
+          {/모델|claude-code/.test(job.msg || "")
+            ? "어사이드 앱 설정에서 AI 모델(Claude) 로그인을 다시 해 주신 뒤 [이어서]를 눌러 주세요. 신마 로그인과는 따로예요. 멈춘 사진부터 다시 찾아요."
+            : "어사이드 신마 화면에서 로그인·보안 확인을 직접 해 주신 뒤 [이어서]를 눌러 주세요. 멈춘 사진부터 다시 찾아요."}
+        </p>
+      )}
       {isActive(job) && <p className="mt-1 text-[11px] opacity-80">찾는 동안 신마를 웹에서 열면 어사이드 쪽 로그인이 튕겨요(신마는 한 곳만 로그인). 사진 한 장에 20~30분쯤 걸려요.</p>}
       {err && <p className="mt-1 text-[11px] text-rose-700">{err}</p>}
     </div>
