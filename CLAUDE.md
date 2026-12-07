@@ -4290,6 +4290,11 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   BLOCKED(신마 로그아웃·보안 확인)면 일감 blocked + ops_alerts kind **sinma**(`lib/ops.js` OPS.sinma — 알림 종·CS 관리 빨간 줄) + PC 알림. 찜 폴더 `YYMMDD_N번코디`.
 - 확인(이 기기 저장 모드, 어사이드로 localhost): 단추 · 기본 2장(후보 있는 사진 빠짐) · 일감 저장(룩 메모) · 대기 → 멈추기 → 이어서 · PC 상태 흉내(찾는 중 / 멈춤 / 끝 13개) · 닫기 · 폰 390 넘침 없음.
   PC 쪽은 가짜 어사이드 답으로 시험 키(zz_test_)에서 막힘 → 이어서 → 끝 · 세원 추천 안 덮음 · 멈춘 일감 안 돎(시험 키·사진 지움). **실제 신마 검색은 아직 안 돌림**(세원이 처음 누를 때).
+- ⛔ 12/7 261125_김태은 '11~16번 사진을 못 찾았어요 · 10/16장 끝'(방향성 전달): 12/5·12/6 [이어서] 때 사진마다 2~3초 만에 '후보 목록을 못 읽었어요'.
+  원인 = **어사이드가 브라우저 일에 쓰는 AI 모델(claude-code = Claude 구독 로그인)이 풀림**(어사이드 기록 `~/.aside/logs/daemon-날짜.log` 'Authentication failed for "claude-code"' 12/5~ · 'The claude-code sign-in has expired' 12/7 17:55).
+  신마 로그인과 따로다. CLI 는 이 오류를 stderr 로만 내는데 일꾼이 stderr 를 버려서 몰랐다. 로그인은 세원이 어사이드 앱 설정에서(Claude 가 안 함).
+  → `sinma_worker.model_trouble`(stderr·답·inspect 글 + 어사이드 기록의 그 세션 줄) → 사진마다 오류로 넘기지 않고 **일감 blocked** + 이유 '어사이드 AI 모델(Claude · claude-code) 로그인이 풀렸어요 …' + PC 알림 '어사이드 설정에서 Claude 다시 로그인 후 ERP [이어서]'.
+  stderr 는 `_보관/신마소싱/<회차>/stderr_NN.txt` 로 남김. ERP 멈춤 안내 글도 모델이면 따로(SinmaSearch). 백업 `_보관/코드백업/_sinma_worker_백업_261207_모델로그인전.py`. ⚠ PocloReels 다시 켜야 새 판정이 돎(로그인만 다시 하면 [이어서]는 지금 코드로도 됨).
 
 ## 112. SO+ 발주 변환 — 발주에 없는 남은 미송도 '미송만 받을 줄'로 (2026-11-26, 포클로_방향성 창)
 
@@ -4661,6 +4666,9 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - 사무실 PC: `webpush.py`(cryptography 로 VAPID ES256 + RFC 8291 aes128gcm 직접 — 설치 없음, 비밀 키 .env VAPID_PRIVATE · 출력 X, 없어진 기기 404/410 은 push_subs 에서 뺌) ·
   `npay_delay.push_tomorrow`(cs_worker 차례, 9~13시, 하루 한 번 npay_delay_notice.pushDay — 아침 읽기를 11시까지 기다림). 제목 '네이버페이 발송기한 내일 N건', 누르면 /#cs. caps 'push'.
   시험: `python webpush.py --test "제목" "내용"` (등록된 기기 전부). 암호화는 가짜 기기 키로 풀어 보는 시험 통과 — 진짜 기기 수신은 세원이 [폰 알림 받기] 누른 뒤 확인.
+- ✅ 12/7 첫 시험(방향성 전달): 구독 3대(세원 PC 크롬 · 세원 아이폰 · 지원 아이폰, 12/7 14:48~14:49). 크롬(FCM)은 바로 201, **아이폰(web.push.apple.com)만 `CERTIFICATE_VERIFY_FAILED`** —
+  윈도우 인증서 목록에 애플 상위 인증서가 아직 없어서(윈도우는 쓸 때 내려받는데 파이썬은 그걸 안 부름) → `webpush._ssl_ctx` = 윈도우 목록 + certifi 묶음 → 아이폰 2대 201.
+  백업 `poclo-cafe24/_보관/코드백업/_webpush_백업_261207_애플인증서전.py`. ⚠ 자동 알림(npay_delay.push_tomorrow · c24_keepalive)은 PocloReels 를 다시 켜야 고친 코드로 아이폰에 간다. 기기 화면에 떴는지는 세원·지원 확인.
 
 ## 141. 반품 손님 문자 — 빈칸 오류 고침 · [문자 보내기] (2026-12-06)
 
