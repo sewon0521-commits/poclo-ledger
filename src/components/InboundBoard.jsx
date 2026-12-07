@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { PackageSearch, Plus, Trash2, Undo2, ChevronDown, AlertTriangle, CalendarClock } from "lucide-react";
+import { PackageSearch, Plus, Trash2, Undo2, ChevronDown, AlertTriangle, CalendarClock, Store } from "lucide-react";
 import { changeKey } from "../lib/shoot";
 import { when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { isAuto } from "../lib/eta";
-import { editLines, undoHist, dropRows, putRow, bumpDate, weekdayOn, mdw } from "../lib/inbound";
+import { editLines, undoHist, dropRows, putRow, bumpDate, weekdayOn, mdw, vendorEdit, vendorClear } from "../lib/inbound";
+import { VendorChip, VendorFix } from "./InboundVendor";
 import { useInboundData, useInboundPlan, stockAge } from "../lib/useInbound";
 
 /**
@@ -13,6 +14,7 @@ import { useInboundData, useInboundPlan, stockAge } from "../lib/useInbound";
  * 날짜가 지난 것·모르는 것은 '정할 것'에 모이고 +1일·+3일·+7일·미정 한 번에. 거래처·발주 묶음째로도.
  * 넥스트팩 재고가 덮으면 저절로 '입고 완료'(세원 줄은 자동 정리 — 아래 '바뀐 것'에서 되돌리기). 모자라면 완료 아님.
  * 문자는 여전히 세원이 [보내기]를 눌러야 나간다(늦는 주문). 추정 날짜는 초안 창에 '추정'으로 보인다.
+ * 12/7 거래처 고치기 — 줄의 '거래처 ○○' 단추(모든 색 / 이 색만) · 거래처 묶음 머리 '거래처 바꾸기'(묶음 전부). lib/inbound.js setVendor.
  */
 
 const STATE = {
@@ -105,6 +107,15 @@ export default function InboundBoard({ online, tx = [], vendors = [] }) {
     memo: (l, memo) => edit([l], (x, cur) => ({ ...(cur ? {} : { status: x.est && x.est >= today ? "date" : "unknown", date: x.est && x.est >= today ? x.est : "" }), memo }), "메모"),
     drop: (l) => save((w) => dropRows(w, [l.manual.id], `${nameOf(l)} — 세원 줄 지움(추정으로)`), `${nameOf(l)} 세원 줄 지움 — 추정으로`),
     undo: (hid) => save((w) => undoHist(w, hid), "되돌렸어요"),
+    // 거래처 고치기(12/7) — scope 'code' 모든 색 · 'color' 그 색만
+    vendor: (ls, scope, v) => {
+      const e = vendorEdit(ls, scope, v);
+      return e ? save(e.fn, e.text) : Promise.resolve();
+    },
+    vendorReset: (ls) => {
+      const e = vendorClear(ls);
+      return e ? save(e.fn, e.text) : Promise.resolve();
+    },
   };
 
   const { at: stockAt } = stockAge(data.stock);
@@ -192,7 +203,7 @@ export default function InboundBoard({ online, tx = [], vendors = [] }) {
             {!groups.length ? (
               <p className="py-3 text-center text-xs text-stone-400">{f === "todo" ? "정할 것이 없어요 — 날짜가 지난 것·모르는 것이 생기면 여기에 모여요." : "해당하는 상품이 없어요."}</p>
             ) : (
-              groups.map((g) => <Group key={g.key || "-"} g={g} today={today} act={act} busy={busy} by={by} />)
+              groups.map((g) => <Group key={g.key || "-"} g={g} today={today} act={act} busy={busy} by={by} vendors={vendors} tx={tx} />)
             )}
             <p className="text-[11px] leading-relaxed text-stone-400">
               추정 = 최근 21일 SO+ 발주 뒤 장끼 — 사입·미송 받음이면 +1일, 미송 잡힘이면 + 그 거래처가 평소 걸린 날{leads?.all != null ? `(전체 ${leads.all}일${leadText ? ` · ${leadText}` : ""})` : ""}, 주말이면 월요일. 세원이 적은 날이 늘 먼저예요. 손님 문자는 늦는 주문에서 [보내기]를 눌러야만 나가요.
@@ -205,15 +216,21 @@ export default function InboundBoard({ online, tx = [], vendors = [] }) {
   );
 }
 
-function Group({ g, today, act, busy, by }) {
+function Group({ g, today, act, busy, by, vendors, tx }) {
   const open = g.lines.filter((l) => OPEN.has(l.state));
   const est = g.lines.filter((l) => l.state === "est");
   const [day, setDay] = useState("");
+  const [vOpen, setVOpen] = useState(false);
   return (
     <div className="rounded-xl border border-stone-200">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-stone-100 bg-stone-50/60 px-3 py-2">
         <span className="text-sm font-bold text-stone-900">{g.label}</span>
         <span className="text-xs text-stone-500 tabular-nums">{g.lines.length}개</span>
+        {by === "vendor" && (
+          <button type="button" onClick={() => setVOpen((v) => !v)} aria-expanded={vOpen} title="이 묶음 상품 전부의 거래처를 한 번에" className={"inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold " + (g.key ? "text-stone-500 hover:bg-white hover:text-stone-800" : "bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100")}>
+            <Store size={11} /> {g.key ? "거래처 바꾸기" : "거래처 고르기"}
+          </button>
+        )}
         {by === "vendor" && g.lines[0]?.vlead && g.lines.some((l) => l.base === "misong") && <span className="text-[11px] text-stone-400">미송 보통 {g.lines[0].vlead}일</span>}
         {open.length > 1 && (
           <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -248,17 +265,23 @@ function Group({ g, today, act, busy, by }) {
           </div>
         )}
       </div>
+      {vOpen && (
+        <div className="border-b border-stone-100 px-3 pb-2">
+          <VendorFix targets={g.lines} vendors={vendors} tx={tx} busy={busy} onSave={(scope, v) => act.vendor(g.lines, scope, v).then(() => setVOpen(false))} onReset={() => act.vendorReset(g.lines).then(() => setVOpen(false))} onClose={() => setVOpen(false)} />
+        </div>
+      )}
       <ul className="divide-y divide-stone-100">
         {g.lines.map((l) => (
-          <Line key={l.key} l={l} today={today} act={act} busy={busy} />
+          <Line key={l.key} l={l} today={today} act={act} busy={busy} vendors={vendors} tx={tx} />
         ))}
       </ul>
     </div>
   );
 }
 
-function Line({ l, today, act, busy }) {
+function Line({ l, today, act, busy, vendors, tx }) {
   const [memoOpen, setMemoOpen] = useState(false);
+  const [vOpen, setVOpen] = useState(false);
   const m = l.manual;
   const [label, tone] = STATE[l.state] || ["", ""];
   const s = l.stock;
@@ -290,7 +313,9 @@ function Line({ l, today, act, busy }) {
           주문 {l.orders}건 · {l.pieces}장{days > 0 ? ` · 결제 ${days}일째` : ""}
         </span>
         <span className={"text-xs " + (s.ok ? "text-emerald-700" : s.short ? "font-semibold text-rose-700" : "text-stone-400")}>{stockText}</span>
+        <VendorChip line={l} open={vOpen} onClick={() => setVOpen((v) => !v)} />
       </div>
+      {vOpen && <VendorFix targets={[l]} vendors={vendors} tx={tx} busy={busy} onSave={(scope, v) => act.vendor([l], scope, v).then(() => setVOpen(false))} onReset={() => act.vendorReset([l]).then(() => setVOpen(false))} onClose={() => setVOpen(false)} />}
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className={"rounded-full px-2 py-0.5 text-[11px] font-bold " + tone}>{label}</span>
         {dayText && <span className={"text-sm font-semibold tabular-nums " + (["past", "late"].includes(l.state) ? "text-rose-700 line-through decoration-rose-300" : "text-stone-900")}>{dayText}</span>}

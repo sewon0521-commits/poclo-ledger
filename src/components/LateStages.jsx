@@ -3,11 +3,13 @@ import { AlertTriangle, Check, ChevronDown, Copy, MessageSquareText, Truck, X } 
 import { orderAdminUrl, when } from "../lib/cs";
 import { md, plainName, SECOND_DAYS, NOTICE_DAYS, BOARD_DAYS } from "../lib/late";
 import { watchHit } from "../lib/supplyWatch";
+import { VendorChip, VendorFix } from "./InboundVendor";
 
 /**
  * CS 관리 › 늦는 주문 — 단계별 보기 (12/4 세원 "가독성이 떨어지고 한눈에 안 보인다", 포클로_방향성 창 전달 · lib/late.js lateStages 머리말).
  * 위에서 아래로 할 일 순서: 네이버 발송기한 급한 것(빨간 줄) → 오늘 1차 문자 → 2차 문자 → 안내함·입고 대기(접힘).
  * 칸 안은 늦는 상품(상품+색)마다 묶고 머리에 입고 예정일 — 오래됐거나 지난 값이면 '입고일 확인 필요'(날짜를 지어내지 않음).
+ * 12/7 묶음 머리 거래처 단추 — 입고 예정과 같은 거래처 고치기(모든 색 / 이 색만, LateOrders 의 vend).
  * 보내기는 여기서 안 한다: [안내 초안](세원 틀) → 복사해 세원이 보내고 '보냈어요' · 네이버페이는 아래 '네이버페이 발송지연' 칸에서 세원 [처리].
  */
 
@@ -73,7 +75,7 @@ const STAGES = [
   },
 ];
 
-export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [] }) {
+export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [], vend = null }) {
   const [restOpen, setRestOpen] = useState(false);
   // 12/4 '먼저 보낼 수 있는 주문'(넥스트팩 재고가 있는 상품 + 늦는 상품이 섞인 1차 주문)만 보기
   const [onlySplit, setOnlySplit] = useState(false);
@@ -123,7 +125,7 @@ export default function LateStages({ stages, urgent = [], onDraft, openCard, dro
               (groups.length ? (
                 <div className="space-y-2.5 bg-white p-2.5 sm:p-3">
                   {groups.map((g) => (
-                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} watch={watch} />
+                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} watch={watch} vend={vend} />
                   ))}
                 </div>
               ) : (
@@ -168,8 +170,10 @@ function UrgentNpay({ list }) {
   );
 }
 
-function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
+function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
   const [copied, setCopied] = useState(false);
+  const [vOpen, setVOpen] = useState(false);
+  const vl = vend?.lineOf(g) || null; // 입고 예정 줄(같은 상품+색) — 거래처·고친 거래처
   const e = g.line?.eta;
   const sched = e ? e.sched || (e.tone === "ok" ? "" : e.label) : "";
   const canDraft = stage !== "rest" || g.rows.some((x) => ["need", "watch", "board"].includes(x.state) || x.stale);
@@ -193,6 +197,7 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
                 입고 예정 <b className={"font-semibold " + (e?.check ? "text-stone-500 line-through decoration-stone-300" : "text-stone-900")}>{sched || (e?.row ? "적힌 날 없음" : "모름")}</b>
               </span>
             )}
+            {vl && <VendorChip line={vl} open={vOpen} onClick={() => setVOpen((v) => !v)} />}
             {e?.est && !e.check && (
               <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 ring-1 ring-amber-200" title="세원이 정한 날이 아니라 SO+ 발주·장끼로 짐작한 날 — 입고 예정 탭에서 고쳐요">
                 추정{e.row?.why ? ` · ${e.row.why}` : ""}
@@ -222,6 +227,19 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch }) {
           )}
         </div>
       </div>
+      {vOpen && vl && (
+        <div className="border-b border-stone-100 px-3 pb-2">
+          <VendorFix
+            targets={[vl]}
+            vendors={vend.vendors}
+            tx={vend.tx}
+            busy={vend.busy}
+            onSave={(scope, v) => vend.save([vl], scope, v).then(() => setVOpen(false))}
+            onReset={() => vend.reset([vl]).then(() => setVOpen(false))}
+            onClose={() => setVOpen(false)}
+          />
+        </div>
+      )}
       <ul className="divide-y divide-stone-100">
         {g.rows.map((x) => (
           <Row key={x.id} x={x} stage={stage} onDraft={(o = {}) => onDraft({ row: x, ...o })} openCard={openCard} dropManual={dropManual} watch={watch} />

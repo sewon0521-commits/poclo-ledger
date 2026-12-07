@@ -56,10 +56,27 @@ const vendorParts = (s) =>
     .split(/[\s()/·,]+/)
     .map(squash)
     .filter(Boolean);
+// 12/7 세원 "늦는 주문에서 거래처 안맞는 곳이 너무 많아서" — '주식회사 디바샵'이 '주식회사 좋아 JOA'로, '원스모어 구 저널'이 '스튜디오제이 구 줄리'로 잡혔다.
+// 회사 꼴 말(주식회사 · (주) · 구=옛 이름)과 짧은 영문(a · by · j)은 여러 가게가 같이 써서 같은 가게의 근거가 못 된다. 둘 중 한쪽이 이런 말뿐이면 원래 조각으로.
+const GENERIC = new Set(["주식회사", "주", "㈜", "유한회사", "구", "the", "co", "corp", "inc", "ltd", "company", "컴퍼니"]);
+const meanParts = (s) => {
+  const all = vendorParts(s);
+  const m = all.filter((p) => !GENERIC.has(p) && !(/^[a-z0-9.&;'-]+$/.test(p) && p.replace(/[^a-z0-9]/g, "").length <= 2));
+  return m.length ? m : all;
+};
 export const sameVendor = (a, b) => {
-  const pa = vendorParts(a);
-  const pb = vendorParts(b);
+  const pa = meanParts(a);
+  const pb = meanParts(b);
   return pa.some((x) => pb.includes(x)) || (squash(a) && squash(a) === squash(b));
+};
+/** 얼마나 같은 가게인가 — 3 이름 통째로 같음 · 2 첫 조각(가게 이름)이 같음 · 1 다른 조각 하나가 같음 · 0 다름 (입고 예정 거래처 고르기 — 여럿이 맞으면 높은 것) */
+export const vendorScore = (a, b) => {
+  if (!squash(a) || !squash(b)) return 0;
+  if (squash(a) === squash(b)) return 3;
+  const pa = meanParts(a);
+  const pb = meanParts(b);
+  if (pa[0] && pa[0] === pb[0]) return 2;
+  return pa.some((x) => pb.includes(x)) ? 1 : 0;
 };
 
 /** '단추딥브이니트 (남평화 3층 100 / 퍼플그레이)' → {name: 단추딥브이니트, place: 남평화 3층 100, store: 퍼플그레이} */

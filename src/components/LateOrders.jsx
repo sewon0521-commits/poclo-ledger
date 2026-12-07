@@ -8,6 +8,7 @@ import { newId } from "../lib/id";
 import { Sheet, SheetHead } from "./ShootBits";
 import LateStages from "./LateStages";
 import { useInboundPlan } from "../lib/useInbound";
+import { vendorEdit, vendorClear } from "../lib/inbound";
 
 // 12/4 세원 "늦는 주문 화면 일단 변경 진행해봐 지금보다 나은지 한번 보고 진행하자" — 단계별 보기(새) / 예전 표, 기기마다 기억
 const VIEW_KEY = "poclo_late_view";
@@ -101,6 +102,31 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
   // 12/6 입고 예정 자동 — 세원 줄이 없는 색은 SO+ 발주·장끼로 추정(앰버 '추정'), 넥스트팩이 덮은 줄은 정리. 저장이 닿기 전에도 이 값으로 본다
   const IP = useInboundPlan({ online, inbound: D.inbound_eta, stock: D.stock, live, tx, vendors, today, onSaved: () => D.reload("inbound_eta") });
   const inbound = IP.effective || D.inbound_eta;
+  // 12/7 세원 "늦는 주문에서 거래처 안 맞는 곳이 너무 많아 직접 바꿀 수 있게 · 색상도 옵션별로" — 묶음 머리의 거래처 단추(입고 예정과 같은 inbound_eta.vendorOf)
+  const planLines = IP.plan?.lines;
+  const lineMap = useMemo(() => new Map((planLines || []).map((l) => [`${l.code}|${l.color}`, l])), [planLines]);
+  const [vBusy, setVBusy] = useState(false);
+  const vSave = async (e) => {
+    if (!e) return;
+    setVBusy(true);
+    try {
+      await changeKey("inbound_eta", online, e.fn, { items: [] });
+      await D.reload("inbound_eta");
+      setMsg(`${e.text} — 입고 예정 탭 '바뀐 것'에서 되돌릴 수 있어요.`);
+    } catch (err) {
+      setMsg(err?.message || "거래처를 저장 못 했어요 — 한 번 더 눌러 주세요.");
+    } finally {
+      setVBusy(false);
+    }
+  };
+  const vend = {
+    vendors,
+    tx,
+    busy: vBusy,
+    lineOf: (g) => (g.line ? lineMap.get(`${g.line.eta?.code || ""}|${g.color}`) || null : null),
+    save: (ls, scope, v) => vSave(vendorEdit(ls, scope, v)),
+    reset: (ls) => vSave(vendorClear(ls)),
+  };
   const list = useMemo(
     () =>
       live
@@ -194,7 +220,7 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
         <>
           {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
           <SendResults v={D.delay_send} />
-          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} watch={D.supply_watch?.items || []} />}
+          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} watch={D.supply_watch?.items || []} vend={vend} />}
         </>
       ) : (
       <>

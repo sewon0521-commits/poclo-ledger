@@ -13,7 +13,13 @@
 // 숫자(12/6 장끼 10/1~ 분석): 미송 → 받음 중앙값 3일(오웰티·슈퍼땅콩 3.5~4) · SO+ 발주 → 넥스트팩 대부분 다음 날.
 import { codeOf, colorsOf, sizeOf, stockOf, pickRow, isAuto } from "./eta";
 import { flowBoard } from "./pending";
-import { sameVendor, misongFor, splitOpt } from "./soOrder";
+import { vendorScore, misongFor, splitOpt } from "./soOrder";
+//
+// 거래처 직접 고치기 (2026-12-07 세원 "cs관리 늦는 주문에서 거래처 안맞는 곳이 너무 많아서 직접 바꿀 수 있게 해주고 색상도 옵션별로 변경할 수 있게"):
+//   inbound_eta.vendorOf = {'고유네임': {vendorId, name, at, by}, '고유네임|색': {…}} — 색 줄이 먼저, 없으면 상품(모든 색) 줄, 없으면 자동 찾기.
+//   자동 찾기 = SO+ 발주 매장명 → 제조사 → 넥스트팩 제조사 이름으로 거래처를 찾되, 여럿이 맞으면 가장 같은 것(vendorScore) · 같으면 장끼가 많은 곳.
+//   (예전엔 이름 조각 하나만 같아도 목록 첫 거래처 — '주식회사 디바샵' → '주식회사 좋아 JOA'.)
+//   고친 거래처는 미송 걸린 날·장끼 찾기(추정)에도 쓰인다. 고칠 때마다 hist 에 남아 되돌린다(before 의 vkey).
 
 export const MISONG_LEAD = 3; // 거래처 기록이 없을 때 미송 잡힘 → 넥스트팩
 export const ORDER_LEAD = 1; // SO+ 발주(삼촌 사입) → 넥스트팩
@@ -111,6 +117,56 @@ function soIndex(orders, today) {
   return idx;
 }
 
+/** 세원이 고친 거래처 — 색 줄('고유네임|색')이 먼저, 없으면 상품 줄('고유네임') → {vendorId, name, at, by, scope: 'color'|'code'} | null */
+export function vendorFixOf(inbound, code, color) {
+  const m = inbound?.vendorOf || {};
+  const c = color ? m[`${code}|${color}`] : null;
+  if (c?.vendorId || c?.name) return { ...c, scope: "color" };
+  const p = m[code];
+  return p?.vendorId || p?.name ? { ...p, scope: "code" } : null;
+}
+
+/**
+ * 거래처 고치기 — scope 'color' = 그 색만, 'code' = 모든 색(그 상품의 색 줄은 지움). vendor = {id, name} · null = 자동 찾기로 되돌림.
+ * targets [{code, color, scope?}] (묶음이면 여럿, 줄마다 scope 를 주면 그게 먼저). hist 에 바꾸기 전 값을 남긴다.
+ */
+export function setVendor(w, targets, scope, vendor, why, at = new Date().toISOString(), by = "ERP") {
+  const vendorOf = { ...(w?.vendorOf || {}) };
+  const before = [];
+  const keep = (vkey) => !before.some((b) => b.vkey === vkey) && before.push({ vkey, v: vendorOf[vkey] || null });
+  for (const t of targets) {
+    if (!t?.code) continue;
+    const sc = t.scope || scope; // 되돌리기는 줄마다 고친 범위로
+    const vkey = sc === "color" && t.color ? `${t.code}|${t.color}` : t.code;
+    keep(vkey);
+    if (vkey === t.code)
+      for (const k of Object.keys(vendorOf))
+        if (k.startsWith(`${t.code}|`)) {
+          keep(k);
+          delete vendorOf[k];
+        }
+    if (vendor) vendorOf[vkey] = { vendorId: vendor.id || "", name: vendor.name || "", at, by };
+    else delete vendorOf[vkey];
+  }
+  if (!before.length) return w;
+  return { ...(w || {}), vendorOf, hist: [{ id: `h${Date.now().toString(36)}`, at, by, why, before }, ...(w?.hist || [])].slice(0, HIST_MAX) };
+}
+
+/** 화면 단추용 — 줄들(입고 예정 줄 · 늦는 주문 묶음의 줄)에 거래처 v 를 scope 로. {fn(w), text} 또는 null(할 것 없음) */
+export function vendorEdit(ls, scope, v) {
+  const t = [...new Map((ls || []).filter((l) => l?.code).map((l) => [scope === "color" ? `${l.code}|${l.color}` : l.code, l])).values()];
+  if (!t.length || !v) return null;
+  const head = `${t[0].name || t[0].code}${scope === "color" && t[0].color ? ` ${t[0].color}` : ""}${t.length > 1 ? ` 외 ${t.length - 1}개` : scope === "code" && t[0].color ? " 모든 색" : ""}`;
+  return { fn: (w) => setVendor(w, t.map((l) => ({ code: l.code, color: l.color })), scope, { id: v.id, name: v.name }, `${head} — 거래처 ${v.name}`), text: `${head} 거래처 → ${v.name}` };
+}
+/** 고친 거래처 지우고 자동 찾기로 — {fn, text} 또는 null */
+export function vendorClear(ls) {
+  const t = (ls || []).filter((l) => l?.vendorFix).map((l) => ({ code: l.code, color: l.color, scope: l.vendorFix.scope }));
+  if (!t.length) return null;
+  const head = `${ls[0].name || ls[0].code}${t.length > 1 ? ` 외 ${t.length - 1}개` : ""}`;
+  return { fn: (w) => setVendor(w, t, "code", null, `${head} — 고친 거래처 지움(자동 찾기로)`), text: `${head} 고친 거래처 지움 — 자동 찾기로` };
+}
+
 /** 이 색이 끝났나 — 세원 줄이 덮는 색이면 그 줄 */
 const manualOf = (inbound, code, color) => {
   const r = pickRow(inbound, code, color);
@@ -129,10 +185,17 @@ export function inboundPlan({ inbound, stock, live, orders, tx = [], vendors = [
   const leads = misongLeads(tx, vName);
   const openLines = flowBoard(tx || [], vName, "pending").groups.flatMap((g) => g.lines.filter((l) => l.left > 0));
   const so = soIndex(orders, today);
+  // 거래처 자동 찾기 — 이름마다 가장 같은 거래처(점수 같으면 장끼가 많은 곳), 앞 이름에서 찾으면 끝
+  const txN = new Map();
+  for (const t of tx || []) if (t.vendorId) txN.set(t.vendorId, (txN.get(t.vendorId) || 0) + 1);
   const vendorIdOf = (...names) => {
     for (const n of names.filter(Boolean)) {
-      const v = (vendors || []).find((x) => sameVendor(x.name, n));
-      if (v) return v.id;
+      let best = null;
+      for (const x of vendors || []) {
+        const s = vendorScore(x.name, n);
+        if (s && (!best || s > best.s || (s === best.s && (txN.get(x.id) || 0) > (txN.get(best.id) || 0)))) best = { s, id: x.id };
+      }
+      if (best) return best.id;
     }
     return "";
   };
@@ -166,13 +229,17 @@ export function inboundPlan({ inbound, stock, live, orders, tx = [], vendors = [
     const last = sos.find((x) => x.qty > 0 || x.misUsed > 0) || null;
     const sr = st.rows[0] || null;
     const store = last?.store || sr?.maker || "";
-    const vendorId = vendorIdOf(last?.store, last?.vendor, sr?.maker);
-    const vendor = vName(vendorId) || store || "";
+    const autoId = vendorIdOf(last?.store, last?.vendor, sr?.maker);
+    const vendorAuto = vName(autoId) || store || "";
+    const fix = vendorFixOf(inbound, n.code, n.color); // 세원이 고친 거래처가 먼저
+    const vendorId = fix ? fix.vendorId || "" : autoId;
+    const vendor = fix ? vName(fix.vendorId) || fix.name || "" : vendorAuto;
+    const vendorHow = fix ? (fix.scope === "color" ? "이 색만 고침" : "모든 색 고침") : last?.store ? `SO+ 발주 매장 '${last.store}'` : sr?.maker ? `넥스트팩 제조사 '${sr.maker}'` : "";
     const wname = last?.wname || sr?.supplyName || "";
     const vl = (vendorId ? leads.by[vendorId]?.days : null) ?? leads.all ?? MISONG_LEAD;
     const vlead = Math.max(1, Math.min(vl, 10));
-    // 남은 미송(장끼) — 이 상품·색
-    const mis = wname ? misongFor({ name: wname, store, vendor: last?.vendor || store, option: `[${n.color}]` }, openLines).exact : [];
+    // 남은 미송(장끼) — 이 상품·색 (거래처를 고쳤으면 고친 이름으로)
+    const mis = wname ? misongFor({ name: wname, store: fix ? vendor : store, vendor: fix ? vendor : last?.vendor || store, option: `[${n.color}]` }, openLines).exact : [];
     const misAt = mis.flatMap((l) => l.takenDates.map((t) => t.date)).sort().pop() || "";
     // 발주 뒤 장끼에 찍힌 마지막 일
     let ev = null;
@@ -206,7 +273,7 @@ export function inboundPlan({ inbound, stock, live, orders, tx = [], vendors = [
       else state = "unknown";
     } else if (est) state = est >= today ? "est" : "late";
     else state = "none";
-    lines.push({ ...n, orders: n.orders.size, stock: st, manual, est, why, base, vendor, vendorId, store, so: last, vlead, state });
+    lines.push({ ...n, orders: n.orders.size, stock: st, manual, est, why, base, vendor, vendorId, vendorFix: fix, vendorAuto, vendorHow, store, so: last, vlead, state });
   }
 
   // ② 자동 추정 줄 — 세원 줄이 없고, 재고가 안 덮고, 추정이 오늘 이후인 색만
@@ -283,11 +350,18 @@ export function undoHist(w, hid) {
   const h = (w?.hist || []).find((x) => x.id === hid);
   if (!h) return w;
   let items = [...(w?.items || [])];
+  const vendorOf = { ...(w?.vendorOf || {}) };
   for (const b of h.before || []) {
+    if (b.vkey) {
+      // 거래처 고친 것(setVendor)
+      if (b.v) vendorOf[b.vkey] = b.v;
+      else delete vendorOf[b.vkey];
+      continue;
+    }
     items = items.filter((x) => x.id !== b.id);
     if (b.row) items.push(h.by === "자동 정리" ? { ...b.row, keep: true } : b.row);
   }
-  return { ...w, items, hist: (w.hist || []).filter((x) => x.id !== hid) };
+  return { ...w, items, vendorOf, hist: (w.hist || []).filter((x) => x.id !== hid) };
 }
 
 /** 세원 줄 지우기(그 색은 자동 추정으로 돌아감) — hist 에 남겨 되돌린다 */
