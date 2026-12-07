@@ -97,7 +97,9 @@ export function SinmaJobBar({ job, change, busy }) {
       </div>
       {job.status === "blocked" && (
         <p className="mt-1 text-[11px]">
-          {/모델|claude-code/.test(job.msg || "")
+          {/크레딧/.test(job.msg || "")
+            ? "어사이드 앱 설정에서 AI 모델을 Claude(claude-code)로 바꾸거나 어사이드 크레딧을 채운 뒤 [이어서]를 눌러 주세요. 지금은 어사이드 자체 모델이라 크레딧이 들어요. 멈춘 사진부터 다시 찾아요."
+            : /모델|claude-code/.test(job.msg || "")
             ? "어사이드 앱 설정에서 AI 모델(Claude) 로그인을 다시 해 주신 뒤 [이어서]를 눌러 주세요. 신마 로그인과는 따로예요. 멈춘 사진부터 다시 찾아요."
             : "어사이드 신마 화면에서 로그인·보안 확인을 직접 해 주신 뒤 [이어서]를 눌러 주세요. 멈춘 사진부터 다시 찾아요."}
         </p>

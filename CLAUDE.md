@@ -4295,6 +4295,11 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   신마 로그인과 따로다. CLI 는 이 오류를 stderr 로만 내는데 일꾼이 stderr 를 버려서 몰랐다. 로그인은 세원이 어사이드 앱 설정에서(Claude 가 안 함).
   → `sinma_worker.model_trouble`(stderr·답·inspect 글 + 어사이드 기록의 그 세션 줄) → 사진마다 오류로 넘기지 않고 **일감 blocked** + 이유 '어사이드 AI 모델(Claude · claude-code) 로그인이 풀렸어요 …' + PC 알림 '어사이드 설정에서 Claude 다시 로그인 후 ERP [이어서]'.
   stderr 는 `_보관/신마소싱/<회차>/stderr_NN.txt` 로 남김. ERP 멈춤 안내 글도 모델이면 따로(SinmaSearch). 백업 `_보관/코드백업/_sinma_worker_백업_261207_모델로그인전.py`. ⚠ PocloReels 다시 켜야 새 판정이 돎(로그인만 다시 하면 [이어서]는 지금 코드로도 됨).
+- ⛔ 12/7 23:23 [이어서] → 11번이 17분 돌다 **402 {"error":"Insufficient credits"}** → 12~16번은 몇 초씩 '못 읽었어요'. 세션 정보(`aside session inspect <id> --json`)의 모델 = **provider aside · modelId normal**
+  (어사이드 자체 모델, 크레딧제) — 다시 로그인하면서 기본 모델이 Claude(claude-code)에서 바뀐 것. 11번은 니트 한 개를 신마 찜 `261203_11번코디` 에 담은 뒤 끊겨 ERP 엔 안 들어감.
+  → `CREDIT_RE`·`CREDIT_MSG` — `model_trouble` 이 이제 이유 글('' 이면 문제 없음)을 돌려주고, 크레딧이면 '어사이드 AI 모델 크레딧이 떨어졌어요(지금 모델 = 어사이드 자체 모델) — … Claude(claude-code)로 바꾸거나 크레딧을 채운 뒤 [이어서]'.
+  ERP 안내(SinmaSearch)도 '크레딧'이면 따로. 일감 sjmx7mph0urkti 는 status blocked + 11~16번 줄 이유를 크레딧으로 고쳐 둠(조건부 쓰기). 백업 `_보관/코드백업/_sinma_worker_백업_261207_크레딧전.py`.
+  ⚠ 세원: 어사이드 설정에서 모델을 Claude 로 되돌리거나 크레딧 → [이어서] · PocloReels 다시 켜야 새 판정.
 
 ## 112. SO+ 발주 변환 — 발주에 없는 남은 미송도 '미송만 받을 줄'로 (2026-11-26, 포클로_방향성 창)
 
@@ -4763,3 +4768,24 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   화면(이 기기 저장 모드, PC·폰 390px): 늦는 주문 묶음 단추 7개 → 투톤 네이비 '이 색만' 좋아 → 저장·단추 '고침(이 색)'·알림 → 자동 찾기로 → 원래대로 / 입고 예정 줄 단추 / 넘침 없음.
   프렌치 브라운·리플 차콜은 SO+ 발주도 넥스트팩 제조사도 없어 여전히 '거래처 모름' — 세원이 한 번 골라 주면 된다.
 - ⚠ `api/*.js` 가 가져오는 `src/lib` 파일은 **상대 경로에 `.js` 를 꼭 붙인다**(Node ESM — 12/7 cs.js 의 `./eta` 때문에 CS 초안 전부 500). 브라우저 전용 파일은 상관없음.
+
+## 146. ERP 백업 — 매주 OneDrive 에 통째로 (2026-12-07, 포클로_방향성 창 전달)
+
+세원: "우리 포클로erp가 갑자기 사라지거나 할 수 있나? 이거 백업해두는 게 좋을 것 같은데 어떻게 생각해?"
+
+- 지금 상태(12/7): 코드 = GitHub `sewon0521-commits/poclo-ledger`(9c6fdc7) · Supabase Pro 는 날마다 DB 백업(대시보드 Database › Backups, 보통 7일 · PITR 은 따로 사야 함 — 세원 확인) ·
+  **Storage(사진·영상)는 Supabase DB 백업에 안 들어감** · Vercel 환경변수 사본 없음 · **poclo-cafe24(사무실 PC 일꾼 코드)는 바깥 사본이 없었다**.
+- 도구 `poclo-cafe24/erp_backup.py`(**읽기만 — DB·Storage 안 바꿈**) → `OneDrive - 포클로 POCLO/포클로/_보관/ERP백업/<YYMMDD>/`, 최근 **8주** 남기고 지움:
+  `db/<표>.json`(vendors · transactions · sales_daily · settings(26MB) · shoot_sheets · product_views · contracts · contract_rrn_log, 1,000줄씩(settings 50줄씩) Range) ·
+  `code/poclo-ledger.bundle`(git bundle 전체 기록) · `code/poclo-cafe24_code.zip`(.py·.bat·.js·.md·.json 등 글 파일, .env·토큰 파일 뺌) · `schema/*.sql` 4개 · `env_이름.txt`(**이름만**) ·
+  `파일목록.tsv`(Storage 전체 목록) · `되살리는_법.md` · `manifest.json`(맨 마지막에 씀 = 끝났다는 표시). Storage 파일은 `ERP백업/파일(storage)/` **한 벌만**(새것·바뀐 것만 더함, 12/7 7,925개 약 2.5GB).
+- 빼는 것: 열쇠·비밀번호 — 값이 `sk-ant…`·JWT·`GOCSPX…` 이거나 칸 이름이 access_token·refresh_token·client_secret·password·api_key·secret·p256dh·auth 면 `[백업에서 뺌]`
+  (그래서 settings `push_subs` 는 되살린 뒤 기기마다 알림 다시 켜기) · `contracts.rrn_enc`(주민번호 암호문) 칸 통째로.
+- ⚠ 만들 때 걸린 것: ① OneDrive 안에서 폴더 이름 바꾸기 → WinError 5 → **`~/.poclo_erp_stage/<날짜>` 에서 다 만들고 복사**, manifest 는 맨 마지막
+  ② 스토어 파이썬은 `AppData\Local` 아래 쓰기를 자기 상자로 몰래 옮겨 git 이 못 봄(bundle.lock 오류) → 작업 폴더를 AppData 밖으로.
+- 되살리기: `python erp_backup.py --restore <폴더> --env <새 프로젝트 .env> [--go]` — **지금 쓰는 Supabase 주소면 거절**, upsert(on_conflict 기본키), Storage 는 파일목록의 종류(Content-Type)대로 올림.
+  `--check <폴더>`(빠진 것 점검) · `--sqlite <폴더> <db>`(표를 SQLite 로 풀어 보기). 순서 문서 `poclo-cafe24/erp_backup_되살리는_법.md`(백업마다 사본).
+- 시험(12/7): 첫 백업 36초·점검 OK · SQLite 로 전부 풀림 · **로컬 가짜 Supabase 에 실제 restore 코드로 되살려 표마다 sha256 같음** · bundle 에서 git clone · zip 풀림 · 스키마 = 실제 칸.
+- 언제: 작업 스케줄러 `포클로_ERP백업` 일요일 04:30 · `poclo-cafe24/_ERP백업_실행.bat` · 기록 `_보관/기록/erp_backup_log.txt` · 문제 있으면 PC 알림.
+  ⏳ **12/7 등록은 권한 확인에서 막힘 — 세원이 이 창에 직접 말해야 건다.** 손으로: `python erp_backup.py`(파일까지) / `--no-files`(DB·코드만).
+- 표·칸을 새로 만들면 `erp_backup.TABLES` 와 `supabase/*.sql` 도 같이 고칠 것.
