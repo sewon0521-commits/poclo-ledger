@@ -4787,5 +4787,5 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   `--check <폴더>`(빠진 것 점검) · `--sqlite <폴더> <db>`(표를 SQLite 로 풀어 보기). 순서 문서 `poclo-cafe24/erp_backup_되살리는_법.md`(백업마다 사본).
 - 시험(12/7): 첫 백업 36초·점검 OK · SQLite 로 전부 풀림 · **로컬 가짜 Supabase 에 실제 restore 코드로 되살려 표마다 sha256 같음** · bundle 에서 git clone · zip 풀림 · 스키마 = 실제 칸.
 - 언제: 작업 스케줄러 `포클로_ERP백업` 일요일 04:30 · `poclo-cafe24/_ERP백업_실행.bat` · 기록 `_보관/기록/erp_backup_log.txt` · 문제 있으면 PC 알림.
-  ⏳ **12/7 등록은 권한 확인에서 막힘 — 세원이 이 창에 직접 말해야 건다.** 손으로: `python erp_backup.py`(파일까지) / `--no-files`(DB·코드만).
+  ✅ **12/8 00:2x 세원이 이 창에 직접 "ERP 백업 예약 걸어" → 등록**(사용자 `PC이름\WD`·Interactive·놓치면 켜질 때·2시간 한도) · 시험 실행 결과 0·49초·검사 OK · 다음 12/13 04:30. 손으로: `python erp_backup.py`(파일까지) / `--no-files`(DB·코드만).
 - 표·칸을 새로 만들면 `erp_backup.TABLES` 와 `supabase/*.sql` 도 같이 고칠 것.
