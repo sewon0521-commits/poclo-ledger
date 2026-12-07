@@ -1,4 +1,4 @@
-import { codeOf, colorsOf, sizeOf, stockOf, pickRow } from "./eta";
+import { codeOf, colorsOf, sizeOf, stockOf, pickRow } from "./eta.js";
 // CS 관리 (10/13 세원: 온라인테크트리 'CS 자동화' 영상·PDF — "포클로 일 칸에 CS 관리를 할 수 있는 칸. 너가 더 잘하니까 맡길게")
 //
 // 영상의 구조 그대로: 여러 채널 문의를 한 화면에 모으고 → 채널·유형으로 나누고 → 답변 초안을 미리 써 두고 → 사람이 확인해서 보낸다.
