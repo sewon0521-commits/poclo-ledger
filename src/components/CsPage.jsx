@@ -5,6 +5,7 @@ import { CHANNELS, channelOf, canSend, pcState, PC_CHANNELS, stockFor, learnRow,
 import DelayPage from "./DelayPage";
 import LateOrders from "./LateOrders";
 import ReturnsBoard from "./ReturnsBoard";
+import ReviewRewards from "./ReviewRewards";
 import NpayReturns from "./NpayReturns";
 import { OpsBanner } from "./OpsAlerts";
 import { shrink } from "../lib/photos";
@@ -316,6 +317,7 @@ const SECTIONS = [
   ["delay", "늦는 주문"],
   ["inbound", "입고 예정"],
   ["returns", "반품·교환"], // 11/24 방향성 창 전달 — 반품·교환 자동화 1단계(ReturnsBoard, lib/returns.js)
+  ["reviews", "리뷰 적립금"], // 12/8 방향성 창 전달 — 리뷰 적립금 반자동(ReviewRewards, lib/reviewRewards.js · PC review_reward.py)
 ];
 const SECTION_KEY = "poclo_cs_section";
 export default function CsPage({ online, products = [], part = "", tx = [], vendors = [] }) {
@@ -352,9 +354,9 @@ export default function CsPage({ online, products = [], part = "", tx = [], vend
       <OpsBanner online={online} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-xl font-bold text-stone-900">CS 관리</h2>
-        <nav className="flex gap-1 rounded-xl bg-stone-100 p-1" aria-label="CS 관리 갈래">
+        <nav className="flex max-w-full flex-wrap gap-1 rounded-xl bg-stone-100 p-1" aria-label="CS 관리 갈래">
           {SECTIONS.map(([k, label]) => (
-            <button key={k} type="button" onClick={() => pick(k)} className={"rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors " + (sec === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
+            <button key={k} type="button" onClick={() => pick(k)} className={"shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors " + (sec === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
               {label}
               {k === "inbox" && todo > 0 && <span className="ml-1 rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{todo}</span>}
             </button>
@@ -363,6 +365,8 @@ export default function CsPage({ online, products = [], part = "", tx = [], vend
       </div>
       {sec === "inbox" ? (
         <CsInbox products={products} D={D} online={online} focus={focus} />
+      ) : sec === "reviews" ? (
+        <ReviewRewards online={online} />
       ) : sec === "returns" ? (
         <>
           <NpayReturns online={online} />
