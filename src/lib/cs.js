@@ -537,6 +537,32 @@ export function slotExpect(v) {
 export function kstToday(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
+/** 'YYYY-MM-DD' 의 n달 뒤 같은 날 — 그 달에 그날이 없으면 그달 마지막 날(1/31 → 2/28). npay_delay.py add_month 와 같게 */
+export function addMonth(iso, n = 1) {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  const t = y * 12 + (m - 1) + n;
+  const ny = Math.floor(t / 12);
+  const nm = (t % 12) + 1;
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+/** 네이버 '발송지연 안내' 창: 발송기한은 결제일부터 최대 90일 — 결제일을 1일째로 세도 넘지 않게 89일(npay_delay.py MAX_FROM_PAID) */
+export const NPAY_MAX_FROM_PAID = 89;
+/**
+ * 새 발송기한 기본값 — ⭐ 12/8 세원 "1달로 변경해달라했는데 2주로 고정돼있어서" → 처리하는 날(on) + 1달.
+ * 사무실 PC 가 적어 둔 특별 날짜(ruleDeadline, npay_delay DELAY_RULES)가 더 늦으면 그 날, 결제일 + 89일을 넘으면 거기서 자른다.
+ * paidAt 은 네이버 목록 그대로('2026.12.08 15:19:25').
+ */
+export function npayDefaultDeadline(on, { ruleDeadline = "", paidAt = "" } = {}) {
+  let d = addMonth(on, 1);
+  if (ruleDeadline && ruleDeadline > d) d = ruleDeadline;
+  const p = String(paidAt || "").match(/(\d{4})[.-](\d{2})[.-](\d{2})/);
+  if (p) {
+    const cap = new Date(Date.UTC(+p[1], +p[2] - 1, +p[3] + NPAY_MAX_FROM_PAID)).toISOString().slice(0, 10);
+    if (d > cap) d = cap;
+  }
+  return d;
+}
 const dayShift = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 /** 글 속 날짜 → [{raw, day:'YYYY-MM-DD'}] — 12/8 · 12/08~10(끝 날) · 12월 8일 · 오늘·어제. 해는 오늘에서 반년 안쪽으로(12월에 본 '1/5' = 다음 해) */
 export function slotDays(text, today = kstToday()) {

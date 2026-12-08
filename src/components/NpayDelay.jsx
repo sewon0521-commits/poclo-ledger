@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Truck, RefreshCw, ChevronDown, AlertTriangle } from "lucide-react";
 import { changeKey, loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
-import { when, DELAY_TEMPLATE, fillDelay, scheduleText, codeOf, mdKo, kstToday, delayTextProblems } from "../lib/cs";
+import { when, DELAY_TEMPLATE, fillDelay, scheduleText, codeOf, mdKo, kstToday, delayTextProblems, npayDefaultDeadline } from "../lib/cs";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -96,8 +96,12 @@ export default function NpayDelay({ online, always = false, replied = null }) {
   // 11/11 세원 배송지연 틀 — 네이버 문단 포함, (일정)=출고 예정 · (2주뒤)=새 발송기한 · (예상일자)=실제 예상일
   const base = detail || fillDelay(DELAY_TEMPLATE, { naver: true }).replace(/\(2주뒤\)|\(일정\)|\(예상일자\)/g, (m) => m);
   const whenOf = (x) => sched[x.id] ?? scheduleText(inbound, codeOf(x.product), x.option);
-  const textOf = (x) => fillDelay(base, { when: whenOf(x), until: mdKo(dates[x.id] || x.newDeadline), expect: whenOf(x), naver: true });
   const busy = isBusy;
+  // ⭐ 12/8 세원 "1달로 변경해달라했는데 2주로 고정돼있어서" — 새 발송기한 기본 = 처리하는 날 + 1달(처리 예약이면 처리할 날 + 1달).
+  //   손으로 고친 날(dates)이 먼저. 맡김·예약 줄은 그때 정한 날 그대로. 예전 '처음 읽은 날 + 14일'(x.newDeadline)은 안 씀.
+  const onOf = (x, mode = "now") => (mode === "sched" && runOf(x) > today() ? runOf(x) : today());
+  const ndOf = (x, mode = "now") => (busy(x) ? x.newDeadline : dates[x.id] || npayDefaultDeadline(onOf(x, mode), x));
+  const textOf = (x, mode = "now") => fillDelay(base, { when: whenOf(x), until: mdKo(ndOf(x, mode)), expect: whenOf(x), naver: true });
   const picked = items.filter((x) => sel.has(x.id) && !busy(x));
   const pickAll = (list, on) =>
     setSel((s) => {
@@ -118,18 +122,18 @@ export default function NpayDelay({ online, always = false, replied = null }) {
   // mode 'sched' 면 처리할 날 기준으로 본다(그날 손님이 보는 글이니까).
   const runOf = (x) => runOn || runDefault(x);
   const probsOf = (x, mode = "now") => {
-    const on = mode === "sched" && runOf(x) > today() ? runOf(x) : today();
+    const on = onOf(x, mode);
     const pre = on !== today() ? `처리할 날(${md(on)}) 기준 — ` : "";
     const out = [];
     const w = String(whenOf(x) || "").trim();
-    const t = textOf(x);
+    const t = textOf(x, mode);
     if (!w) out.push({ at: "when", msg: "출고 예정(일정) 칸이 비었어요 — 입고 예정 탭에 입고일을 적거나, 이 줄의 '출고 예정' 칸에 직접 적어 주세요" });
     for (const m of delayTextProblems(t, on)) {
       if (!w && /^안 채운 칸/.test(m)) continue; // 위 줄과 같은 말
       out.push({ at: /^안 채운 칸/.test(m) && !/\(일정\)|\(예상일자\)/.test(m) ? "text" : "when", msg: pre + m });
     }
     if (t.length > 500) out.push({ at: "text", msg: `상세사유가 ${t.length}자예요 — 500자까지라 아래 '손님에게 보이는 상세사유'를 줄여 주세요` });
-    const nd = dates[x.id] || x.newDeadline;
+    const nd = ndOf(x, mode);
     if (!nd) out.push({ at: "date", msg: "새 발송기한이 비었어요 — 이 줄의 '새 발송기한' 칸에 날짜를 넣어 주세요" });
     else if (nd <= on) out.push({ at: "date", msg: `${pre}새 발송기한(${md(nd)})이 ${nd === on ? "그날" : "이미 지난 날"}이에요 — '새 발송기한' 칸을 뒤로 미뤄 주세요` });
     return out;
@@ -144,9 +148,12 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     if (!rows.length || rows.some((x) => probsOf(x, "now").length)) return;
     const ids = rows.map((x) => x.id);
     setAsk(null);
+    const pick = new Map(rows.map((x) => [x.id, { newDeadline: ndOf(x, "now"), detail: textOf(x, "now") }]));
+    const at = new Date().toISOString();
+    // 12/8 서버 최신에서 아직 처리 전(new·error)인 줄만 맡긴다 — 그새 다른 곳에서 처리함·맡김이 된 줄을 다시 queued 로 돌리지 않게(네이버 발송지연은 주문당 1번)
     await changeKey("npay_delay", online, (w) => ({
       ...w,
-      items: (w.items || []).map((x) => (ids.includes(x.id) ? { ...x, status: "queued", newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x), error: "", askedAt: new Date().toISOString() } : x)),
+      items: (w.items || []).map((x) => (pick.has(x.id) && ["new", "error"].includes(x.status) ? { ...x, status: "queued", ...pick.get(x.id), error: "", askedAt: at } : x)),
     }));
     await changeKey("cs_queue", online, (q) => ({ ...q, items: [...(q.items || []), { id: `npay-${Date.now()}`, kind: "npay_delay", ids, at: new Date().toISOString() }] }));
     setSel(new Set());
@@ -162,7 +169,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     if (!rows.length || (runOn && runOn < today()) || rows.some((x) => probsOf(x, "sched").length)) return;
     setAsk(null);
     const at = new Date().toISOString();
-    const pick = new Map(rows.map((x) => [x.id, { runOn: runOf(x), newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x) }]));
+    const pick = new Map(rows.map((x) => [x.id, { runOn: runOf(x), newDeadline: ndOf(x, "sched"), detail: textOf(x, "sched") }]));
     await changeKey("npay_delay", online, (w) => ({
       ...w,
       items: (w.items || []).map((x) => (pick.has(x.id) && ["new", "error"].includes(x.status) ? { ...x, status: "scheduled", ...pick.get(x.id), error: "", schedAt: at, schedBy: "ERP" } : x)),
@@ -226,7 +233,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
           {md(x.deadline)} {d < 0 ? `${-d}일 지남` : d === 0 ? "오늘" : d === 1 ? "내일" : `D-${d}`}
         </td>
         <td className="py-1.5 pr-2">
-          <input type="date" value={dates[x.id] || x.newDeadline || ""} disabled={busy(x)} onChange={(e) => setDates((s) => ({ ...s, [x.id]: e.target.value }))} className={"rounded-lg border px-1.5 py-0.5 text-xs " + (dateBad ? "border-rose-400 bg-rose-50 text-rose-800" : "border-stone-200 bg-white")} />
+          <input type="date" value={ndOf(x) || ""} disabled={busy(x)} title={busy(x) || dates[x.id] ? "" : "기본 = 오늘 + 1달 (처리 예약이면 처리할 날 + 1달)"} onChange={(e) => setDates((s) => ({ ...s, [x.id]: e.target.value }))} className={"rounded-lg border px-1.5 py-0.5 text-xs " + (dateBad ? "border-rose-400 bg-rose-50 text-rose-800" : "border-stone-200 bg-white")} />
         </td>
         <td className="py-1.5 pr-2">
           <input value={whenOf(x) || ""} disabled={busy(x)} onChange={(e) => setSched((s) => ({ ...s, [x.id]: e.target.value }))} placeholder="예: 다음 주 주중" className={"w-28 rounded-lg border px-1.5 py-0.5 text-xs " + (whenBad ? "border-rose-400 bg-rose-50 text-rose-800" : whenOf(x) ? "border-stone-200 bg-white" : "border-amber-300 bg-amber-50")} />
@@ -283,8 +290,8 @@ export default function NpayDelay({ online, always = false, replied = null }) {
           <ol className="space-y-2.5">
             {rows.map((x, i) => {
               const pr = probs.get(x.id);
-              const nd = dates[x.id] || x.newDeadline;
-              const t = textOf(x);
+              const nd = ndOf(x, ask.mode);
+              const t = textOf(x, ask.mode);
               return (
                 <li key={x.id} className={"rounded-xl border " + (pr.length ? "border-rose-300" : "border-stone-200")}>
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-stone-100 px-3 py-2">
@@ -416,7 +423,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
                         <th className="py-1 pr-2">손님</th>
                         <th className="py-1 pr-2">결제</th>
                         <th className="py-1 pr-2">발송기한</th>
-                        <th className="py-1 pr-2">새 발송기한 (2주뒤)</th>
+                        <th className="py-1 pr-2" title="손님 글의 (2주뒤) 자리에 들어가는 날 — 기본 = 처리하는 날 + 1달">새 발송기한 (기본 +1달)</th>
                         <th className="py-1 pr-2">출고 예정 (일정)</th>
                         <th className="py-1 pr-2">상태</th>
                       </tr>
@@ -478,7 +485,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
               </span>
             )}
             <span className="ml-auto flex flex-wrap items-center gap-1.5">
-              <label className="flex items-center gap-1 text-[11px] text-stone-500" title="비우면 줄마다 기한 전날(기한이 월요일이면 일요일) 10시">
+              <label className="flex items-center gap-1 text-[11px] text-stone-500" title="비우면 줄마다 기한 전날(기한이 월요일이면 일요일) 10시 · 예약하면 새 발송기한 기본은 처리할 날 + 1달">
                 처리할 날
                 <input type="date" value={runOn} min={today()} onChange={(e) => setRunOn(e.target.value)} className="rounded-lg border border-stone-200 bg-white px-1.5 py-1 text-xs" />
                 {!runOn && <span className="text-stone-400">비우면 기한 전날</span>}
