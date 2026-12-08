@@ -38,6 +38,84 @@ const LOGI_NAME = {
 };
 const LOGI_ORDER = Object.keys(LOGI_NAME);
 const ym2label = (ym) => `${Number(ym.slice(5, 7))}월`;
+const MONTH_HEAD = ["달", "순매출", "매출원가", "광고비", "결제 수수료", "물류비", "삼촌·고정비", "영업이익"];
+
+/** 순매출 대비 % (작은 글씨) */
+function Of({ v, net, strong }) {
+  const r = net ? (v / net) * 100 : 0;
+  return (
+    <span className={"block text-[11px] leading-4 font-normal " + (strong ? "text-stone-400" : "text-stone-400/80")}>
+      {r < 0 ? "−" : ""}
+      {pct(Math.abs(r), 0)}%
+    </span>
+  );
+}
+
+/**
+ * 달마다 한 줄 — 진짜 손익 HTML 표 1 모양(12/8 세원 "월별로 볼 수 있게").
+ * 비용 칸 아래 작은 숫자는 모두 순매출 대비 %. 날마다 표와 같은 하루치(withOrders)를 달로 더한 것이라 합계가 같다.
+ */
+function MonthTable({ list, total }) {
+  const cost = (v, net, strong) => (
+    <>
+      {won(v)}
+      <Of v={v} net={net} strong={strong} />
+    </>
+  );
+  const profit = (t, strong) => (
+    <>
+      <span className={t.profit >= 0 ? "text-emerald-700" : "text-rose-700"}>
+        {t.profit >= 0 ? "+" : "−"}
+        {won(Math.abs(t.profit))}
+      </span>
+      <Of v={t.profit} net={t.net} strong={strong} />
+    </>
+  );
+  return (
+    <table className="w-full min-w-[700px] text-sm whitespace-nowrap">
+      <thead>
+        <tr className="border-b border-stone-200 text-xs text-stone-400">
+          {MONTH_HEAD.map((h, i) => (
+            <th key={h} className={"px-3 py-2.5 font-medium " + (i === 0 ? "text-left" : "text-right")}>
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-stone-100 tabular-nums">
+        {list.map(({ ym, t }) => (
+          <tr key={ym} className="align-top hover:bg-stone-50">
+            <td className="px-3 py-2 text-left whitespace-nowrap text-stone-600">
+              {ym.slice(0, 4)}년 {ym2label(ym)}
+              <span className="block text-[11px] leading-4 text-stone-400">{t.days}일</span>
+            </td>
+            <td className="px-3 py-2 text-right font-medium text-stone-900">{won(t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{cost(t.cogs, t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{cost(t.ads, t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{cost(t.fee, t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{cost(t.logistics, t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{cost(t.samchonDay + t.fixedDay, t.net)}</td>
+            <td className="px-3 py-2 text-right font-semibold">{profit(t)}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr className="border-t-2 border-stone-300 bg-stone-50 align-top font-semibold">
+          <td className="px-3 py-2.5 text-left whitespace-nowrap text-stone-900">
+            합계 <span className="block text-[11px] leading-4 font-normal text-stone-400">{total.days}일</span>
+          </td>
+          <td className="px-3 py-2.5 text-right text-stone-900">{won(total.net)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.cogs, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.ads, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.fee, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.logistics, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.samchonDay + total.fixedDay, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right">{profit(total, true)}</td>
+        </tr>
+      </tfoot>
+    </table>
+  );
+}
 
 function ModeTag({ mode }) {
   const m = MODE[mode];
@@ -387,6 +465,19 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
   const total = useMemo(() => totalPnl(withOrders), [withOrders]);
   const months = useMemo(() => monthsOf(withOrders, conf.monthly), [withOrders, conf.monthly]);
   const skipped = days.filter((d) => d.revenue > 0 && !d.inPnl).length;
+  // 아래 표: 날마다 / 달마다. 고른 기간이 두 달 이상이면 기본은 달마다, 기간을 바꾸면 다시 기본으로.
+  const monthRows = useMemo(() => {
+    const by = new Map();
+    for (const d of withOrders) {
+      const ym = d.date.slice(0, 7);
+      if (!by.has(ym)) by.set(ym, []);
+      by.get(ym).push(d);
+    }
+    return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ym, list]) => ({ ym, t: totalPnl(list) }));
+  }, [withOrders]);
+  const rangeKey = `${range.from}~${range.to}`;
+  const [viewSel, setViewSel] = useState({ key: null, v: null });
+  const view = viewSel.key === rangeKey && viewSel.v ? viewSel.v : monthRows.length >= 2 ? "month" : "day";
 
   return (
     <div>
@@ -416,7 +507,7 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
             <p className="mb-4 flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">
               <AlertCircle size={13} className="mt-0.5 shrink-0" />
               <span>
-                이 기간 {skipped}일은 매출은 있는데 <b className="font-semibold">원가를 몰라서</b> 손익에서 뺐어요. 주문 데이터는 2026-08-01부터 있습니다.
+                이 기간 {skipped}일은 매출은 있는데 <b className="font-semibold">원가를 몰라서</b> 손익에서 뺐어요. 주문 데이터는 2026-02-21부터 있어요 — 그 뒤로 빠진 날은 대개 결제일과 주문일이 하루 어긋난 날이에요.
               </span>
             </p>
           )}
@@ -460,8 +551,31 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
             )}
           </section>
 
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-1 rounded-lg bg-stone-100 p-0.5 text-sm">
+              {[
+                ["day", "날마다"],
+                ["month", "달마다"],
+              ].map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={view === k}
+                  onClick={() => setViewSel({ key: rangeKey, v: k })}
+                  className={"rounded-md px-3 py-1 font-medium " + (view === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {view === "month" && <span className="text-xs text-stone-400">금액 아래 작은 숫자는 순매출 대비 %</span>}
+          </div>
+
           <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white">
-            <table className="w-full min-w-[820px] text-sm">
+            {view === "month" ? (
+              <MonthTable list={monthRows} total={total} />
+            ) : (
+            <table className="w-full min-w-[700px] text-sm whitespace-nowrap">
               <thead>
                 <tr className="border-b border-stone-200 text-xs text-stone-400">
                   {HEAD.map((h, i) => (
@@ -500,9 +614,9 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
               </tbody>
               {/* 맨 아래 합계 — 표를 눈으로 더하지 않아도 되게. 위 KPI와 같은 값이다. */}
               <tfoot>
-                <tr className="border-t-2 border-stone-300 bg-stone-50 font-semibold">
+                <tr className="border-t-2 border-stone-300 bg-stone-50 align-top font-semibold">
                   <td className="px-3 py-2.5 text-left whitespace-nowrap text-stone-900">
-                    합계 <span className="text-xs font-normal text-stone-400">{total.days}일</span>
+                    합계 <span className="block text-[11px] leading-4 font-normal text-stone-400">{total.days}일</span>
                   </td>
                   <td className="px-3 py-2.5 text-right text-stone-900">{won(total.revenue)}</td>
                   <td className="px-3 py-2.5 text-right text-stone-500">{total.refund ? "−" + won(total.refund) : "—"}</td>
@@ -525,6 +639,7 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                 </tr>
               </tfoot>
             </table>
+            )}
           </div>
 
           <div className="mt-3 rounded-lg bg-stone-50 px-3 py-2.5 text-xs leading-relaxed text-stone-500">

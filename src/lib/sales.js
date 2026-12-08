@@ -450,7 +450,7 @@ export function buildDays(daily, costs, monthly, ctx) {
     withCount[ym] = { ...M, monthOrders: agg[ym].orders, agg: agg[ym], est };
   }
   // 손익에 넣는 날 = 원가를 아는 날 + 결제가 한 건도 없던 날(광고비·고정비는 나간다). 원가를 모르는데 매출만 있는 날은 뺀다(이익이 부푼다).
-  // 처음 원가를 안 날(2026-08-01) 전은 다 뺀다.
+  // 처음 원가를 안 날(2026-02-21 — 12/8 2~7월 원가를 채움, 그 전엔 2026-08-01) 전은 다 뺀다.
   const out = daily.map((d) => dayPnl(d, costs, null, withCount, ctx));
   const first = out.find((d) => d.hasOrders)?.date;
   for (const d of out) d.inPnl = !!first && d.date >= first && (d.hasOrders || !(d.revenue > 0 || d.refund > 0));
