@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { loadKey, onSettingsChange, watchKeys } from "./shoot";
+import { loadLatest, onSettingsChange, watchKeys } from "./shoot";
 
 /**
  * 둘이 같이 쓰기 (11/25 세원: "소싱관리 → 촬영 레퍼런스도 바로바로 지원이랑 동기화 가능?")
@@ -16,10 +16,11 @@ export function useLiveKey(keys, online, apply, fallback) {
   useEffect(() => {
     if (!online) return;
     const ks = list.split("|");
-    const again = (key) => {
+    // 12/8: 같은 키 읽기는 하나로 합치고, 늦게 온 예전 답은 버린다(lib/shoot loadLatest)
+    const again = (key, at) => {
       if (!ks.includes(key)) return;
-      loadKey(key, online, fallback)
-        .then((v) => fn.current(key, v))
+      loadLatest(key, online, fallback, at)
+        .then((r) => !r.skip && !r.older && fn.current(key, r.value))
         .catch(() => {});
     };
     const off = onSettingsChange(again);

@@ -143,6 +143,19 @@ function StarPill({ list }) {
   );
 }
 
+// 12/8 세원 "샘플 반납 막 사라지고" — 단추를 누르면 그 카드가 목록에서 빠지고 옆 카드가 그 자리로 당겨진다.
+// 화면이 버벅일 때 두 번 누르거나 손이 빨리 가면 **당겨진 다음 카드의 같은 단추**가 눌려 엉뚱한 상품이 옮겨졌다(그래서 '사라진' 것처럼 보임).
+// 카드가 빠진 직후 잠깐(0.6초)은 다른 카드 단추를 안 받는다.
+// 카드 전체(단추·사진·기한 연장·실측 재기 …)에 걸어 둔다 — 카드마다 높이가 달라 당겨진 자리에 다른 단추가 올 수 있어서.
+let vanishAt = -1e9;
+const markVanish = () => (vanishAt = performance.now());
+const blockAfterVanish = (e) => {
+  if (performance.now() - vanishAt < 600) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+};
+
 export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExtend, onMeasure, selectable, selected, mates, star }) {
   const sample = x.type !== "buy";
   const act = (patch) => (e) => {
@@ -172,7 +185,7 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
               : { text: " ", tone: "" };
 
   return (
-    <div className={"overflow-hidden rounded-xl border bg-white " + (selected ? "border-rose-600 ring-2 ring-rose-600" : "border-stone-200")}>
+    <div onClickCapture={blockAfterVanish} className={"overflow-hidden rounded-xl border bg-white " + (selected ? "border-rose-600 ring-2 ring-rose-600" : "border-stone-200")}>
       <button type="button" onClick={onOpen} className="block w-full text-left">
         <span className="relative block">
           <Photo url={url} className="aspect-[3/4] w-full" />
@@ -2007,6 +2020,8 @@ const cut = (groups, limit) => {
   }
   return out;
 };
+// 카드가 빠졌을 때 '어디로 갔나' 찾는 순서 — 끝난 곳 먼저(반납 완료로 간 샘플은 단계 탭에도 걸리지만 반납 완료라고 알려야 맞다)
+const WHERE = ["returned", "trash", "drop", "returns", "done", "shot", "pick", "arrived", "request"];
 // 별표 상품만 볼 때 묶는 순서 (10/21 세원: "신상 관리에서 별표 상품 누르면 요청, 입고·픽 다 보여 줄 수 있어?") — 탭과 상관없이 한 화면에
 const STAR_STAGES = ["request", "arrived", "pick", "shot", "back", "drop"];
 
@@ -2058,6 +2073,7 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
   const [guide, setGuide] = useState(false);
   const [msgFor, setMsgFor] = useState(null);
   const [refuseFor, setRefuseFor] = useState(null);
+  const [undoFor, setUndoFor] = useState(null); // 방금 목록에서 빠진 카드 {id, name, to, back, n} — '되돌리기' (12/8)
   const [extendFor, setExtendFor] = useState(null); // 반납 기한 연장 창 (10/4)
   const [measureFor, setMeasureFor] = useState(null); // 실측 재기 창 (10/6)
   const ext = extendOps(d.saveItems, today);
@@ -2252,8 +2268,26 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
     // 바뀐 칸만 (단계 옮기기는 moveTo 가 상품 전체를 돌려줘서 — 통째로 쓰면 다른 데서 고친 걸 되돌린다, 10/27)
     const ch = changedOf({ ...x, ...p }, x);
     if (!Object.keys(ch).length) return Promise.resolve();
+    // 이 탭에서 빠지는 카드면 아래에 '○○ → 반납 완료 · 되돌리기' (12/8 — 잘못 눌러도 어디로 갔는지 보이고 바로 되돌린다)
+    const after = { ...x, ...p };
+    if (!starOnly && inTab(x, tab) && !inTab(after, tab)) {
+      markVanish();
+      const to = (WHERE.map((t) => TABS.find(([k]) => k === t)).find((t) => t && t[0] !== tab && inTab(after, t[0])) || [null, "다른 곳"])[1];
+      setUndoFor({ id: x.id, name: x.name || "상품", to, back: Object.fromEntries(Object.keys(ch).map((k) => [k, x[k]])), n: Date.now() });
+    }
     return d.saveItems(upsert({ id: x.id, ...ch }));
   };
+  const undo = () => {
+    const u = undoFor;
+    if (!u) return;
+    setUndoFor(null);
+    d.saveItems(upsert({ id: u.id, ...u.back }));
+  };
+  useEffect(() => {
+    if (!undoFor) return;
+    const t = setTimeout(() => setUndoFor(null), 8000);
+    return () => clearTimeout(t);
+  }, [undoFor]);
 
   // '안 됨' — 상품(과 고르면 같은 거래처의 다른 요청 상품)을 보류·드랍으로, 이유는 거래처 기록으로
   const refuse = async ({ reasons, note, all, scope }) => {
@@ -2599,6 +2633,19 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
         </div>
       )}
 
+      {undoFor && (
+        <div key={undoFor.n} role="status" className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-stone-900 px-4 py-3 text-sm text-white shadow-lg sm:bottom-6">
+          <span className="min-w-0 flex-1 truncate">
+            <b className="font-semibold">{undoFor.name}</b> → {undoFor.to}
+          </span>
+          <button type="button" onClick={undo} className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 font-semibold hover:bg-white/25">
+            <Undo2 size={14} /> 되돌리기
+          </button>
+          <button type="button" onClick={() => setUndoFor(null)} aria-label="닫기" className="shrink-0 rounded-full p-1 text-white/60 hover:text-white">
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {edit && <ItemSheet key={edit.item.id || "new"} item={edit.item} startPay={edit.pay} d={d} online={online} vendors={vendors} onVendor={onVendor} today={today} onClose={() => setEdit(null)} star={stars.get(edit.item.id)} />}
       {guide && <ClipGuide onClose={() => setGuide(false)} />}
       {measureFor && (

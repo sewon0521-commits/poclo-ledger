@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Loader2, ImagePlus, Trash2, Pencil, Check, CalendarDays, FolderInput, Store, Crop, Search, Copy, Palette, Columns2 } from "lucide-react";
-import { DEFAULT_TAGS, FIELD, md, loadKey, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, colorList, codiAuto, codiName, codiFileName, codiItems } from "../lib/shoot";
+import { DEFAULT_TAGS, FIELD, md, loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, colorList, codiAuto, codiName, codiFileName, codiItems } from "../lib/shoot";
 import { CutFilter, CutPicker, CutEditor } from "./CutBits";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead, Chips, Photo, Viewer } from "./ShootBits";
@@ -98,25 +98,26 @@ function useData(online) {
       MEM.inflight = {
         online,
         m0: Object.fromEntries(["shoot_items", "shoot_codis", "shoot_refs", "sample_refusals"].map((k) => [k, saveMark(k)])),
+        // 목록 넷은 loadLatest — 방송·4초 확인이 부른 읽기와 합친다(1.6MB 를 두 번 받지 않게), 늦게 온 예전 답은 older (12/8)
         p: Promise.all([
-          loadKey("shoot_items", online),
-          loadKey("shoot_codis", online),
-          loadKey("shoot_refs", online),
+          loadLatest("shoot_items", online),
+          loadLatest("shoot_codis", online),
+          loadLatest("shoot_refs", online),
           loadKey("shoot_tags", online, DEFAULT_TAGS),
           loadKey("shoot_folders", online),
           loadKey("shoot_msg", online, DEFAULT_MSGS),
-          loadKey("sample_refusals", online),
+          loadLatest("sample_refusals", online),
         ]),
       };
     const job = MEM.inflight;
     const m0 = job.m0;
-    const fresh = (k) => saveMark(k) === m0[k];
+    const fresh = (k, x) => saveMark(k) === m0[k] && !x.older && !x.skip;
     try {
       const [a, b, c, t, f, m, r] = await job.p.finally(() => {
         if (MEM.inflight === job) MEM.inflight = null;
       });
       // 서버 값 위에 아직 저장 중인 변경을 얹는다 (lib/saveQueue — 저장 중에 새로 읽어도 예전 상태가 안 뜨게)
-      if (fresh("sample_refusals")) setRefusals(withPending("sample_refusals", r).items || []);
+      if (fresh("sample_refusals", r)) setRefusals(withPending("sample_refusals", r.value).items || []);
       setMsgs({ ...DEFAULT_MSGS, ...m });
       let fs = f.items || [];
       if (!fs.length) {
@@ -125,9 +126,9 @@ function useData(online) {
         await changeKey("shoot_folders", online, (v) => ((v.items || []).length ? v : { items: fs }));
       }
       setFolders(fs);
-      if (fresh("shoot_items")) setItems(withPending("shoot_items", a).items || []);
-      if (fresh("shoot_codis")) setCodis(withPending("shoot_codis", b).items || []);
-      if (fresh("shoot_refs")) setRefs(withPending("shoot_refs", c).items || []);
+      if (fresh("shoot_items", a)) setItems(withPending("shoot_items", a.value).items || []);
+      if (fresh("shoot_codis", b)) setCodis(withPending("shoot_codis", b.value).items || []);
+      if (fresh("shoot_refs", c)) setRefs(withPending("shoot_refs", c.value).items || []);
       setTags({ ...DEFAULT_TAGS, ...t });
       MEM.at = Date.now();
       try {
@@ -162,17 +163,18 @@ function useData(online) {
       shoot_folders: [{ items: [] }, (v) => (v?.items || []).length && setFolders(v.items)],
       shoot_msg: [DEFAULT_MSGS, (v) => setMsgs({ ...DEFAULT_MSGS, ...v })],
     };
-    const again = (key) => {
+    // 12/8: 같은 키 읽기는 하나로 합치고(loadLatest), 늦게 온 예전 답은 버린다 — '반납 완료로 옮긴 게 되돌아오던 것'
+    const again = (key, at) => {
       if (whole[key]) {
-        loadKey(key, online, whole[key][0])
-          .then(whole[key][1])
+        loadLatest(key, online, whole[key][0], at)
+          .then((r) => !r.skip && !r.older && whole[key][1](r.value))
           .catch(() => {});
         return;
       }
       if (!sets[key]) return;
       const m0 = saveMark(key);
-      loadKey(key, online)
-        .then((v) => saveMark(key) === m0 && sets[key](withPending(key, v).items || []))
+      loadLatest(key, online, { items: [] }, at)
+        .then((r) => !r.skip && !r.older && saveMark(key) === m0 && sets[key](withPending(key, r.value).items || []))
         .catch(() => {});
     };
     const off = onSettingsChange(again);

@@ -94,7 +94,7 @@ export function watchKeys(keys, cb, every = 4000) {
     for (const r of data || []) {
       if (seen[r.key] && r.updated_at && !same(r.updated_at, seen[r.key])) {
         seen[r.key] = r.updated_at;
-        cb(r.key);
+        cb(r.key, r.updated_at);
       } else if (!seen[r.key]) seen[r.key] = r.updated_at;
     }
   };
@@ -107,22 +107,72 @@ export function watchKeys(keys, cb, every = 4000) {
 const same = (a, b) => a && b && Date.parse(a) === Date.parse(b);
 
 export async function loadKey(key, online, fallback = { items: [] }) {
+  return (await loadKeyAt(key, online, fallback)).value;
+}
+
+// 화면에 이미 들어간 값의 updated_at (읽어서 넣었거나 내가 써서 넣은 것) — 방송으로 온 시각이 이보다 이르면 다시 안 읽는다
+const got = {};
+const later = (a, b) => !!a && (!b || Date.parse(a) > Date.parse(b));
+
+/** loadKey 와 같은데 { value, older, at } — older 면 이미 더 새 값을 갖고 있으니(늦게 온 답) 화면에 넣지 말 것 */
+async function loadKeyAt(key, online, fallback = { items: [] }) {
   if (!(isRemote && online)) {
     try {
-      return JSON.parse(localStorage.getItem(local(key)) || "null") || fallback;
+      return { value: JSON.parse(localStorage.getItem(local(key)) || "null") || fallback, older: false, at: null };
     } catch {
-      return fallback;
+      return { value: fallback, older: false, at: null };
     }
   }
   const { data, error } = await supabase.from("settings").select("value, updated_at").eq("key", key).maybeSingle();
   if (error) throw error;
   // 읽기를 보낸 사이에 내가 더 새로 썼으면(답이 늦게 옴) 마지막 시각·이 기기 사본을 예전 값으로 되돌리지 않는다 (10/27)
-  const older = data?.updated_at && seen[key] && Date.parse(data.updated_at) < Date.parse(seen[key]);
-  if (data?.updated_at && !older) seen[key] = data.updated_at;
+  const older = !!(data?.updated_at && seen[key] && Date.parse(data.updated_at) < Date.parse(seen[key]));
+  if (data?.updated_at && !older) {
+    seen[key] = data.updated_at;
+    if (later(data.updated_at, got[key])) got[key] = data.updated_at;
+  }
   const v = data?.value || fallback;
   // 이 기기 사본 — 가득 차면 안 남긴다(서버엔 있다). 날짜별 사본(tracker_2026-10-23 …)은 아예 안 남긴다 — 하나에 400K 넘게 쌓여 로그인 자리까지 막았다 (11/14, lib/localCache.js)
   if (!older && !DATED.test(key)) safeSet(local(key), JSON.stringify(v));
-  return v;
+  return { value: v, older, at: data?.updated_at || null };
+}
+
+// ---------------------------------------------------------------- 다시 읽기 한 줄로 (12/8)
+// 세원: "ERP 렉 심하고 샘플 반납 막 사라지고" — 상대가 저장하면 방송 + 4초 확인이 **둘 다** 같은 키(shoot_items 약 1.6MB)를 다시 받았고,
+// 빨리 여러 번 누르면 읽기가 여러 개 겹쳐 **늦게 온 예전 답이 화면을 되돌렸다**(방금 반납 완료로 옮긴 카드가 반납·결제 예정에 다시 뜨거나, 옮긴 게 안 보임).
+//   · 키마다 읽기는 하나만 — 읽는 중에 또 바뀌었다는 소식이 오면 끝난 뒤 한 번 더 읽는다(그 사이 소식은 한 번으로 합침)
+//   · 이미 화면에 든 값보다 이르거나 같은 소식이면 안 읽는다
+//   · 늦게 온 예전 답(older)은 화면에 넣지 않는다 — 부르는 쪽이 r.older 를 보고 건너뛴다
+const heard = {}; // key → 들은 가장 늦은 updated_at
+const reading = {}; // key → { p, rerun, knew }
+/** 서버 최신을 읽는다(같은 키 읽기는 합친다) → { value, older, skip } — skip·older 면 화면을 안 바꾼다 */
+export function loadLatest(key, online, fallback = { items: [] }, at = null) {
+  if (at && later(at, heard[key])) heard[key] = at;
+  const job = reading[key];
+  if (job) {
+    // 읽기를 보낸 뒤에 생긴 변경일 수 있으면 끝나고 한 번 더
+    if (!at || !job.knew || later(at, job.knew)) job.rerun = true;
+    return job.p;
+  }
+  if (at && got[key] && !later(at, got[key])) return Promise.resolve({ skip: true, older: false, value: null, at });
+  const j = { rerun: false, knew: null };
+  j.p = (async () => {
+    try {
+      let r;
+      for (let round = 0; round < 3; round++) {
+        j.rerun = false;
+        j.knew = heard[key] || null;
+        r = await loadKeyAt(key, online, fallback);
+        // 들은 것보다 이른 값이 왔으면(서버 복제가 늦음 등) 한 번 더
+        if (!j.rerun && !(heard[key] && r.at && Date.parse(r.at) < Date.parse(heard[key]))) break;
+      }
+      return r;
+    } finally {
+      if (reading[key] === j) delete reading[key];
+    }
+  })();
+  reading[key] = j;
+  return j.p;
 }
 
 /** 서버 최신을 읽어 change(value) 로 바꿔 쓴다 (둘이 동시에 고쳐도 서로 안 지워지게 — 위 '둘이 같이 쓰기') */
@@ -160,6 +210,7 @@ export async function changeKey(key, online, change, fallback = { items: [] }) {
     }
     if (ok) {
       seen[key] = at;
+      got[key] = at;
       keep(next);
       announce(key, at);
       return next;
