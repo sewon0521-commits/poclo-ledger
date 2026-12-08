@@ -11,6 +11,8 @@ import {
   DEFAULT_COSTS,
   MONTH_FIELDS,
   TARGET_AD_RATE,
+  SAMCHON_FIXED,
+  samchonFixedOfMonth,
 } from "../lib/sales";
 import { FEE_CHANNELS, NP_ITEMS, NP_RATES, NP_START, npTotal } from "../lib/costs";
 import { adTone, TONE_TEXT, useDays } from "../lib/view";
@@ -234,6 +236,7 @@ function AdEntry({ onAdd }) {
  * 삼촌비 — 달마다 한 줄 (11/18 세원: "삼촌비 넣기는 내가 달마다 계산해서 넣을꺼고").
  * conf.monthly[ym].samchon. 그 달에 월 금액이 있으면 그 달 예전 날짜별 값은 손익에 안 더한다(두 번 세지 않게).
  * 9월에 날짜별로 적은 것(samchonDaily)은 지우지 않고 아래에 그대로 보여 준다.
+ * 12/8부터는 월 정액(sales.SAMCHON_FIXED) — 손익에 저절로 들어가고, 여기엔 그 전 건당 청구나 정액 말고 따로 준 돈만 넣는다(12/8 세원).
  */
 function SamchonEntry({ monthly, daily, onMonth, onPut }) {
   const [ym, setYm] = useState(() => todayISO().slice(0, 7));
@@ -261,12 +264,43 @@ function SamchonEntry({ monthly, daily, onMonth, onPut }) {
   const oldByMonth = {};
   for (const [d, v] of old) oldByMonth[d.slice(0, 7)] = (oldByMonth[d.slice(0, 7)] || 0) + v;
 
+  // 정액 — 시작한 달부터 이번 달까지 달마다 얼마가 저절로 들어가나
+  const plan = SAMCHON_FIXED.at(-1);
+  const fixedMonths = [];
+  for (let m = SAMCHON_FIXED[0].from.slice(0, 7), now = todayISO().slice(0, 7); m <= now; ) {
+    const f = samchonFixedOfMonth(m);
+    if (f.days) fixedMonths.push([m, f]);
+    const [y, mo] = m.split("-").map(Number);
+    m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
+  }
+
   return (
     <div className="rounded-xl border border-stone-200 bg-white p-4">
-      <div className="text-sm font-semibold text-stone-800">삼촌비 — 달마다</div>
+      <div className="text-sm font-semibold text-stone-800">삼촌비</div>
       <p className="mt-0.5 mb-2.5 text-xs leading-relaxed text-stone-400">
-        그 달 삼촌에게 준 돈을 한 번에 넣어요. 같은 달을 다시 넣으면 그 값으로 바뀌어요. 손익에선 그 달 날수로 나눠 날마다 빠집니다.
+        건당으로 준 돈은 그 달 합계를 한 번에 넣어요. 같은 달을 다시 넣으면 그 값으로 바뀌어요. 손익에선 그 달 날수로 나눠 날마다 빠지고, 정액이 시작된 달은 정액 전 날들에만 나눠요.
       </p>
+      <div className="mb-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs leading-relaxed text-emerald-900">
+        <div className="font-semibold">
+          월 정액 {won(plan.monthly)}원 · {Number(plan.from.slice(5, 7))}/{Number(plan.from.slice(8, 10))}부터 · 부가세 포함
+        </div>
+        손익에 날마다 저절로 들어가요 — 달마다 안 넣어도 돼요. 그 전 날은 건당이라, 여기엔 정액 전 건당 청구나 정액 말고 따로 준 돈만 넣어요.
+        {fixedMonths.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+            {fixedMonths.map(([m, f]) => (
+              <span key={m}>
+                {ymLabel(m)} {won(f.amount)}
+                {f.days < f.dim && (
+                  <span className="text-emerald-700/70">
+                    {" "}
+                    ({Number(f.from.slice(5, 7))}/{Number(f.from.slice(8, 10))}~{Number(f.to.slice(8, 10))} · {f.days}일)
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
       <p className="mb-2.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs leading-relaxed text-amber-900">
         넥스트팩 사입비(곳당 400원)는 물류비에 이미 들어가요 — 삼촌비엔 우리 삼촌에게 준 돈만.
       </p>

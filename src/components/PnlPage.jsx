@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Info, AlertCircle, CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import { rangeLabel, dayLabel } from "../lib/calc";
-import { won, pct, totalPnl, pnlDays, TARGET_AD_RATE } from "../lib/sales";
+import { won, pct, totalPnl, pnlDays, TARGET_AD_RATE, SAMCHON_FIXED } from "../lib/sales";
 import { useDays } from "../lib/view";
 import { CH_NAME, FEE_CHANNELS, mixFee, NP_RATES, VAT } from "../lib/costs";
 import { Kpi, Empty } from "./ui";
@@ -143,13 +143,13 @@ function Waterfall({ t, months }) {
       "삼촌비",
       -t.samchonDay,
       "minus",
-      t.samchonMonthly > 0 && t.samchonDaily > 0
-        ? `달마다 넣은 값 ${won(t.samchonMonthly)} + 예전 날짜별 ${won(t.samchonDaily)}`
-        : t.samchonMonthly > 0
-          ? "달마다 넣은 값"
-          : t.samchonDaily > 0
-            ? "예전에 날짜별로 적은 것"
-            : "아직 안 넣었어요 — 매출 장부 › 삼촌비 넣기",
+      [
+        t.samchonFixed > 0 && `월 정액 ${won(SAMCHON_FIXED.at(-1).monthly)}(12/8~, 저절로) ${won(t.samchonFixed)}`,
+        t.samchonMonthly > 0 && `건당 넣은 값 ${won(t.samchonMonthly)}`,
+        t.samchonDaily > 0 && `예전 날짜별 ${won(t.samchonDaily)}`,
+      ]
+        .filter(Boolean)
+        .join(" + ") || "아직 안 넣었어요 — 매출 장부 › 삼촌비 넣기",
     ],
     ["고정비", -t.fixedDay, "minus", "구독 · 고정 지출 목록"],
   ];

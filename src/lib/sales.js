@@ -37,12 +37,42 @@ export const DEFAULT_COSTS = {
   samchon: 0, // 달마다 넣는 삼촌비의 기본값
 };
 
+// 삼촌 월 정액 (2026-12-08 세원: "우리 샘플 삼촌 부가세포함 88만원에 진행하기로 했어. 날짜는 오늘부터야")
+// from 날부터 그 달 날수로 나눠 날마다 손익에 얹는다 — 달마다 손으로 안 넣어도 된다. 첫 달은 일할(12월 = 880,000 × 24/31 = 681,290).
+// 그 전 날들은 예전처럼 건당(conf.monthly[ym].samchon = 카톡 청구 합). 정액이 시작된 달의 건당 금액은 정액 전 날들에만 나눈다
+// (12월 건당 180,000 = 12/1~7 일 — 12/8 아침 청구 78,000 도 12/7 밤 일이라 건당). 그 달 전부가 정액이면 건당 칸 값은 따로 더 준 돈으로 보고 날수 전체에 나눈다.
+// 금액이 바뀌면 줄을 더한다(앞 줄에 to = 새 줄 from 전날). 세금계산서를 받으면 부가세 8만은 공제 대상 — 손익은 다른 비용처럼 부가세 포함 그대로.
+export const SAMCHON_FIXED = [{ from: "2026-12-08", monthly: 880000, note: "샘플 삼촌 월 정액 · 부가세 포함" }];
+export const samchonFixedOn = (date, list = SAMCHON_FIXED) => list.find((p) => date >= p.from && (!p.to || date <= p.to)) || null;
+const FIXED_MONTH = new Map();
+/** 그 달 정액 합계와 정액인 날수 — { amount, days, dim, from, to } (정액이 없는 달은 amount 0) */
+export function samchonFixedOfMonth(ym) {
+  if (FIXED_MONTH.has(ym)) return FIXED_MONTH.get(ym);
+  const dim = daysInMonth(ym);
+  let amount = 0;
+  let days = 0;
+  let from = null;
+  let to = null;
+  for (let d = 1; d <= dim; d++) {
+    const date = `${ym}-${String(d).padStart(2, "0")}`;
+    const p = samchonFixedOn(date);
+    if (!p) continue;
+    amount += p.monthly / dim;
+    days++;
+    from ||= date;
+    to = date;
+  }
+  const r = { amount, days, dim, from, to };
+  FIXED_MONTH.set(ym, r);
+  return r;
+}
+
 // 달마다 손으로 넣는 값. conf.monthly['2026-10'] = { samchon, fixed, shipTotal, np:{ship, material, work, storage, wms, ret, buy, etc} }
-//   samchon   그 달 삼촌비 (세원이 달마다 계산해서 넣음)
+//   samchon   그 달 건당 삼촌비 (세원이 달마다 계산해서 넣음) — 12/8부터 정액은 위 SAMCHON_FIXED 가 저절로
 //   fixed     그 달 고정비를 손으로 덮을 때만 (비우면 구독 목록 합계)
 //   shipTotal 사무실 택배(CJ 등) 청구액, np 넥스트팩 정산서 항목 — 모두 부가세 포함. 하나라도 있으면 그 달 물류비는 '정산서'
 export const MONTH_FIELDS = [
-  ["samchon", "삼촌비", "그 달 삼촌에게 준 돈"],
+  ["samchon", "삼촌비 (건당)", "건당으로 준 돈만 · 12/8부터 정액 88만은 저절로"],
   ["fixed", "고정비 덮기", "비우면 구독 목록 합계"],
   ["shipTotal", "사무실 택배 청구액", "CJ 등 · 부가세 포함"],
 ];
@@ -325,11 +355,18 @@ export function dayPnl(row, costs, fixed, monthly, ctx) {
   const subsMonth = X.subs ? X.subs(ym).total : null;
   const fixedMonth = has(M.fixed) ? Number(M.fixed) : subsMonth ?? c.fixed;
   const fixedDay = fixedMonth / dim;
-  // 삼촌비 = 그 달 금액(세원이 달마다 넣음)을 날수로. 그 달 금액이 없을 때만 예전 날짜별 값
+  // 삼촌비 = 월 정액(12/8~, 저절로) + 그 달 건당 금액(세원이 달마다 넣음). 그 달 건당 금액이 없을 때만 예전 날짜별 값
+  // 건당 금액은 정액이 아닌 날들에만 나눈다 — 정액이 시작된 달(12월)도 한 달 합이 건당 + 정액 일할이 된다.
+  const fixedPlan = samchonFixedOn(row.date);
+  const samchonFixed = fixedPlan ? fixedPlan.monthly / dim : 0;
   const samMonth = has(M.samchon) ? Number(M.samchon) : c.samchon;
-  const samchonMonthly = samMonth > 0 ? samMonth / dim : 0;
+  let samchonMonthly = 0;
+  if (samMonth > 0) {
+    const open = dim - samchonFixedOfMonth(ym).days;
+    samchonMonthly = open > 0 ? (fixedPlan ? 0 : samMonth / open) : samMonth / dim;
+  }
   const samchonDaily = samMonth > 0 ? 0 : (X.samchonDaily?.[row.date] ?? row.samchonCost ?? 0);
-  const samchonDay = samchonMonthly + samchonDaily;
+  const samchonDay = samchonFixed + samchonMonthly + samchonDaily;
 
   // 광고비 = 장부 값. 장부가 0 인 날만 메타 하루 기록(광고 증액 판단·매일 보고와 같은 규칙)
   const metaAds = !(row.ads > 0) ? n0(X.meta?.[row.date]?.[0]) : 0;
@@ -359,6 +396,7 @@ export function dayPnl(row, costs, fixed, monthly, ctx) {
     samchonDay,
     samchonDaily,
     samchonMonthly,
+    samchonFixed,
     fixedDay,
     profit,
     adRate: revenue ? (ads / revenue) * 100 : 0, // 총매출 기준 — 광고가 만든 매출
@@ -387,6 +425,7 @@ const SUM = [
   "samchonDay",
   "samchonDaily",
   "samchonMonthly",
+  "samchonFixed",
   "fixedDay",
   "profit",
 ];

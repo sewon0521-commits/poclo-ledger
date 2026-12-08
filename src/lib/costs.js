@@ -4,6 +4,7 @@
 // 여기서 만드는 ctx 하나를 buildDays(sales.js) 가 받아 하루 손익에 쓴다. 손익·홈·판매가 계산기·광고 증액 판단·재무 비서가 다 같은 ctx 를 본다.
 //
 // ① 삼촌비   달마다 세원이 넣는다(conf.monthly[ym].samchon). 그 달에 월 금액이 있으면 그 달 날짜별 값(예전 samchonDaily)은 안 더한다.
+//            12/8부터는 월 정액 88만(sales.SAMCHON_FIXED)이 저절로 — 건당 금액은 정액 전 날들에만 나눈다.
 // ② 고정비   돈 › 구독 · 고정 지출 목록(settings subscriptions)의 그 달 합계. 연간 ÷ 12, 시작한 달부터, 해지는 해지한 날의 전 달까지.
 //            conf.monthly[ym].fixed 를 넣으면 그 달만 덮는다.
 // ③ 수수료   결제수단 5개 실제 요율(settle.js CHANNELS, 정산 달력에서 고친 값이 먼저) × 그날 결제수단별 결제액(− 그 결제의 환불).
