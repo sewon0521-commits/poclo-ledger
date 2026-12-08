@@ -486,15 +486,99 @@ export const DELAY_NAVER = [
   "실제로는 공장 입고되는 대로(예상일자) 훨씬 빠르게 발송해 드릴 예정이니 날짜는 신경 쓰지 않으셔도 됩니다!",
   "",
 ].join(String.fromCharCode(10));
-/** 틀에 () 칸 채우기 — naver 면 네이버 문단 넣고, 아니면 뺀다 */
+/**
+ * 틀에 () 칸 채우기 — naver 면 네이버 문단 넣고, 아니면 뺀다.
+ * ⛔ 12/8 사고: '12/8 입고 뒤 바로'를 그대로 넣어 '12/8 입고 뒤 바로에 출고될' · '입고되는 대로12/8 입고 뒤 바로 훨씬'이 손님에게 나갔다.
+ *    → 칸마다 틀 앞뒤 말과 맞게 다듬어 넣는다(slotWhen · slotExpect). 고정 문구(틀)는 안 바꾼다.
+ */
 export function fillDelay(tpl, { when = "", until = "", expect = "", naver = false } = {}) {
   const NL = String.fromCharCode(10);
+  const w = slotWhen(when);
+  const e = slotExpect(expect);
+  const u = String(until ?? "").trim();
   return String(tpl || DELAY_TEMPLATE)
-    .replace("@@NAVER@@" + NL, naver ? DELAY_NAVER : "")
+    .replace("@@NAVER@@" + NL, naver ? DELAY_NAVER + NL : "") // 네이버 문단 뒤 빈 줄(세원 11/11 틀·npay_delay.py DETAIL 과 같게)
     .replace("@@NAVER@@", naver ? DELAY_NAVER : "")
-    .split("(일정)").join(when || "(일정)")
-    .split("(2주뒤)").join(until || "(2주뒤)")
-    .split("(예상일자)").join(expect || "(예상일자)");
+    .split("(일정)").join(w || "(일정)")
+    .split("(2주뒤)").join(u || "(2주뒤)")
+    .split("(예상일자)").join(e || "(예상일자)");
+}
+/**
+ * (일정) 칸 — 틀이 '(일정)에 출고될 예정이에요!' 라서 끝 조사·'출고 예정'·'바로'를 떼고 넣는다.
+ * '12/8 입고 뒤 바로' → '12/8 입고 직후' · '11/23~27 출고 예정' → '11/23~27' · '(다음 주 월요일에)' → '다음 주 월요일'
+ */
+export function slotWhen(v) {
+  let s = String(v ?? "").replace(/\s+/g, " ").trim();
+  const wrap = s.match(/^\((.*)\)$/);
+  if (wrap) s = wrap[1].trim();
+  for (let i = 0; i < 3; i++) {
+    s = s
+      .replace(/\s*에$/, "")
+      .replace(/\s*출고(?:될)?(?:\s*예정(?:일)?)?$/, "")
+      .trim();
+  }
+  const m = s.match(/\s*입고\s*(뒤|후|되면|되는\s*대로|하면)?\s*(바로|즉시)?$/);
+  if (m && (m[2] || /되면|대로|하면/.test(m[1] || ""))) s = (s.slice(0, m.index) + " 입고 직후").trim();
+  else s = s.replace(/\s+(?:바로|즉시)$/, "").trim();
+  return s;
+}
+/**
+ * (예상일자) 칸 — 틀이 '공장 입고되는 대로(예상일자) 훨씬' 이라 괄호를 남기고 그 안에 날짜만(사람이 채우던 모양 '대로(다음 주 월요일) 훨씬').
+ * '입고' 말은 앞에 이미 있으니 뺀다. 남는 게 없으면 '' → 칸이 그대로 남아 처리 전에 막힌다.
+ */
+export function slotExpect(v) {
+  const s = slotWhen(v)
+    .replace(/\s*입고\s*(?:직후|뒤|후|되면|되는\s*대로|하면)?/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s ? `(${s})` : "";
+}
+/** 지금 한국 날짜 'YYYY-MM-DD' — 브라우저 시계가 다른 나라에 맞춰져 있어도 */
+export function kstToday(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+const dayShift = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+/** 글 속 날짜 → [{raw, day:'YYYY-MM-DD'}] — 12/8 · 12/08~10(끝 날) · 12월 8일 · 오늘·어제. 해는 오늘에서 반년 안쪽으로(12월에 본 '1/5' = 다음 해) */
+export function slotDays(text, today = kstToday()) {
+  const s = String(text || "");
+  const y0 = Number(String(today).slice(0, 4));
+  const out = [];
+  const put = (raw, mon, d) => {
+    const M = Number(mon);
+    const D = Number(d);
+    if (!(M >= 1 && M <= 12 && D >= 1 && D <= 31)) return;
+    const iso = (y) => `${y}-${String(M).padStart(2, "0")}-${String(D).padStart(2, "0")}`;
+    const gap = (Date.parse(iso(y0)) - Date.parse(today)) / 864e5;
+    out.push({ raw, day: iso(gap < -180 ? y0 + 1 : gap > 180 ? y0 - 1 : y0) });
+  };
+  for (const m of s.matchAll(/(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*~\s*(?:(\d{1,2})\s*\/\s*)?(\d{1,2}))?/g)) put(m[0], m[4] ? m[3] || m[1] : m[1], m[4] || m[2]);
+  for (const m of s.matchAll(/(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*~\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2})\s*일)?/g)) put(m[0], m[4] ? m[3] || m[1] : m[1], m[4] || m[2]);
+  for (const m of s.matchAll(/오늘|그저께|그제|어제/g)) out.push({ raw: m[0], day: m[0] === "오늘" ? today : dayShift(today, m[0] === "어제" ? -1 : -2) });
+  return out;
+}
+/**
+ * 손님에게 나갈 발송지연 글 점검 — 문제 한 줄씩(빈 배열 = 괜찮음). poclo-cafe24/npay_delay.py detail_problems 와 같은 규칙.
+ * ① 안 채운 칸 ② 출고 날짜가 오늘(한국 시각)이거나 지남 — '…로 설정해 두었어요' 줄(새 발송기한)은 빼고 본다 ③ '바로에 출고' ④ '대로' 뒤에 붙은 날짜 ⑤ '입고' 두 번
+ */
+export function delayTextProblems(text, today = kstToday()) {
+  const t = String(text || "");
+  const out = [];
+  const left = [...new Set(t.match(/\((?:일정|2주뒤|예상일자)\)/g) || [])];
+  if (left.length) out.push(`안 채운 칸이 남았어요: ${left.join(" ")}`);
+  const seen = new Set();
+  for (const line of t.split(/\r?\n/)) {
+    if (/설정해\s*두었/.test(line)) continue;
+    for (const d of slotDays(line, today)) {
+      if (/^(오늘|어제|그제|그저께)$/.test(d.raw) && !/출고|입고|대로/.test(line)) continue;
+      if (d.day > today || seen.has(d.day)) continue;
+      seen.add(d.day);
+      out.push(`출고 날짜(${d.raw})가 ${d.day === today ? "오늘" : "이미 지난 날"}이에요 — 손님이 볼 땐 틀린 날짜예요. 입고 예정 탭에서 입고일을 새로 적거나 '출고 예정' 칸을 고쳐 주세요`);
+    }
+  }
+  if (/(?:바로|즉시)\s*에\s*출고/.test(t)) out.push("'바로에 출고' — 말이 겹쳐요. '출고 예정' 칸을 고쳐 주세요");
+  if (/입고되는\s*대로(?=[^\s(])/.test(t)) out.push("'입고되는 대로' 뒤에 날짜가 붙어 있어요(괄호·띄어쓰기 빠짐)");
+  if (/대로\s*\(?[^)\n]*입고\s*(?:직후|뒤|후|되면|되는)/.test(t)) out.push("'입고'가 한 문장에 두 번 들어가요");
+  return out;
 }
 const MD = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : "");
 /** (일정)에 넣을 말 — 거래처 입고 예정에서. '밤 입고 → 11/13 출고' → '11/13' · '리오더 중 · 11/23~27 출고 예정' → '11/23~27' · '다음 주 주중 입고' → '다음 주 주중' */
@@ -508,6 +592,7 @@ export function scheduleText(inbound, code, option) {
   if (arrow) return arrow[1];
   const range = memo.match(/(\d+\/\d+(?:~\d+(?:\/\d+)?)?)\s*출고/);
   if (range) return range[1];
+  // ⚠ 이 말을 손님 글에 그대로 넣지 말 것 — fillDelay 가 slotWhen·slotExpect 로 다듬는다(12/8 '바로에 출고' 사고). late.js lastDayOf 가 앞의 M/D 를 읽는다
   if (hit.status === "date" && hit.date) return `${Number(hit.date.slice(5, 7))}/${Number(hit.date.slice(8, 10))} 입고 뒤 바로`;
   return memo.replace(/\s*입고.*$/, "").trim();
 }

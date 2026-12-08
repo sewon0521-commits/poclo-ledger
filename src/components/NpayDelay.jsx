@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Truck, RefreshCw, ChevronDown } from "lucide-react";
+import { Truck, RefreshCw, ChevronDown, AlertTriangle } from "lucide-react";
 import { changeKey, loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
-import { when, DELAY_TEMPLATE, fillDelay, scheduleText, codeOf, mdKo } from "../lib/cs";
+import { when, DELAY_TEMPLATE, fillDelay, scheduleText, codeOf, mdKo, kstToday, delayTextProblems } from "../lib/cs";
+import { Sheet, SheetHead } from "./ShootBits";
 
 /**
  * CS 관리 위 '네이버페이 발송지연' (11/10 세원: "네이버 페이센터에서 발송기한이 있거든? 발송지연 안내 자동화 — 매일 보고 답변해야 돼서 너무 귀찮아")
@@ -10,10 +11,8 @@ import { when, DELAY_TEMPLATE, fillDelay, scheduleText, codeOf, mdKo } from "../
  * ⚠ 한 주문에 한 번만 되고 상세사유는 손님에게 보인다 — 누를 때만 나간다.
  */
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+// 12/8 한국 시각으로(예전엔 브라우저 시계) — '오늘이거나 지난 날짜' 막기가 이 날을 쓴다
+const today = () => kstToday();
 const dday = (d) => (d ? Math.round((new Date(d + "T00:00:00") - new Date(today() + "T00:00:00")) / 864e5) : 99);
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 // 상품명 앞 [꼬리표] · 뒤 (4color) — 네이버 목록이 잘라 보낸 '… 퍼자켓 (' 같은 열린 괄호도 뗀다
@@ -80,6 +79,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
   }, [online]);
 
   const [runOn, setRunOn] = useState(""); // 12/4 처리 예약 날 — 비우면 줄마다 기한 전날
+  const [ask, setAsk] = useState(null); // 12/8 처리 전 확인 창 {mode: 'now'|'sched', ids}
   const items = useMemo(() => (v?.items || []).filter((x) => ["new", "queued", "error", "elsewhere", "scheduled"].includes(x.status)).sort((a, b) => (a.deadline || "").localeCompare(b.deadline || "")), [v]);
   const past = useMemo(
     () => (v?.items || []).filter((x) => x.status === "done" || x.status === "gone").sort((a, b) => (b.doneAt || b.deadline || "").localeCompare(a.doneAt || a.deadline || "")),
@@ -114,13 +114,36 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     else n.add(id);
     return n;
   });
-  const go = async () => {
+  // 12/8 사고(지난 날짜 · '바로에 출고' 글이 8줄 나감) 뒤: 줄마다 문제를 먼저 찾고, 하나라도 있으면 처리 단추를 끈다.
+  // mode 'sched' 면 처리할 날 기준으로 본다(그날 손님이 보는 글이니까).
+  const runOf = (x) => runOn || runDefault(x);
+  const probsOf = (x, mode = "now") => {
+    const on = mode === "sched" && runOf(x) > today() ? runOf(x) : today();
+    const pre = on !== today() ? `처리할 날(${md(on)}) 기준 — ` : "";
+    const out = [];
+    const w = String(whenOf(x) || "").trim();
+    const t = textOf(x);
+    if (!w) out.push({ at: "when", msg: "출고 예정(일정) 칸이 비었어요 — 입고 예정 탭에 입고일을 적거나, 이 줄의 '출고 예정' 칸에 직접 적어 주세요" });
+    for (const m of delayTextProblems(t, on)) {
+      if (!w && /^안 채운 칸/.test(m)) continue; // 위 줄과 같은 말
+      out.push({ at: /^안 채운 칸/.test(m) && !/\(일정\)|\(예상일자\)/.test(m) ? "text" : "when", msg: pre + m });
+    }
+    if (t.length > 500) out.push({ at: "text", msg: `상세사유가 ${t.length}자예요 — 500자까지라 아래 '손님에게 보이는 상세사유'를 줄여 주세요` });
+    const nd = dates[x.id] || x.newDeadline;
+    if (!nd) out.push({ at: "date", msg: "새 발송기한이 비었어요 — 이 줄의 '새 발송기한' 칸에 날짜를 넣어 주세요" });
+    else if (nd <= on) out.push({ at: "date", msg: `${pre}새 발송기한(${md(nd)})이 ${nd === on ? "그날" : "이미 지난 날"}이에요 — '새 발송기한' 칸을 뒤로 미뤄 주세요` });
+    return out;
+  };
+  const askRows = ask ? items.filter((x) => ask.ids.includes(x.id) && !busy(x)) : [];
+  const go = () => {
     if (!picked.length) return;
-    if (picked.some((x) => !whenOf(x))) return window.alert("출고 예정(일정) 칸이 빈 줄이 있어요 — 채운 뒤 눌러 주세요.");
-    if (picked.some((x) => textOf(x).length > 500)) return window.alert("상세사유가 500자를 넘는 줄이 있어요 — 틀을 줄여 주세요.");
-    const lines = picked.map((x) => `${clean(x.product)} ${x.option} → 기한 ${md(dates[x.id] || x.newDeadline)} · 출고 예정 '${whenOf(x)}'`).join("\n");
-    if (!window.confirm(`${picked.length}건 발송지연 처리할까요? (기한이 가까운 것만 골랐는지 봐 주세요)\n${lines}\n\n손님에게 아래 글이 보이고, 한 주문에 한 번만 돼요.\n\n${textOf(picked[0])}`)) return;
-    const ids = picked.map((x) => x.id);
+    setMsg("");
+    setAsk({ mode: "now", ids: picked.map((x) => x.id) });
+  };
+  const doGo = async (rows) => {
+    if (!rows.length || rows.some((x) => probsOf(x, "now").length)) return;
+    const ids = rows.map((x) => x.id);
+    setAsk(null);
     await changeKey("npay_delay", online, (w) => ({
       ...w,
       items: (w.items || []).map((x) => (ids.includes(x.id) ? { ...x, status: "queued", newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x), error: "", askedAt: new Date().toISOString() } : x)),
@@ -130,19 +153,16 @@ export default function NpayDelay({ online, always = false, replied = null }) {
     setMsg(`${ids.length}건을 사무실 PC에 맡겼어요 — 네이버페이센터에서 처리하고 다시 읽어 확인해요(몇 분).`);
     loadKey("npay_delay", online, { items: [] }).then(setV);
   };
-  const schedule = async () => {
+  const schedule = () => {
     if (!picked.length) return;
-    if (picked.some((x) => !whenOf(x))) return window.alert("출고 예정(일정) 칸이 빈 줄이 있어요 — 채운 뒤 눌러 주세요.");
-    if (picked.some((x) => /\(일정\)|\(예상일자\)|\(2주뒤\)/.test(textOf(x)))) return window.alert("글에 안 채운 칸이 있어요 — 채운 뒤 눌러 주세요.");
-    if (picked.some((x) => textOf(x).length > 500)) return window.alert("상세사유가 500자를 넘는 줄이 있어요 — 틀을 줄여 주세요.");
-    if (runOn && runOn < today()) return window.alert("처리할 날이 오늘보다 앞이에요.");
-    const runOf = (x) => runOn || runDefault(x);
-    const late = picked.filter((x) => x.deadline && runOf(x) > x.deadline);
-    if (late.length && !window.confirm(`처리할 날이 발송기한보다 뒤인 줄이 ${late.length}건 있어요(기한을 넘겨요). 그래도 예약할까요?`)) return;
-    const lines = picked.map((x) => `${clean(x.product)} ${x.option} · 기한 ${md(x.deadline)} → ${dayKo(runOf(x))} 10시 처리 · 새 기한 ${md(dates[x.id] || x.newDeadline)}`).join("\n");
-    if (!window.confirm(`${picked.length}건 발송지연 처리를 예약할까요?\n${lines}\n\n그날 10시에 사무실 PC가 다시 읽어 아직 배송준비인 것만 처리해요(나간 건 안 함). 손님에게는 아래 글이 그대로 보여요.\n\n${textOf(picked[0])}`)) return;
+    setMsg("");
+    setAsk({ mode: "sched", ids: picked.map((x) => x.id) });
+  };
+  const doSchedule = async (rows) => {
+    if (!rows.length || (runOn && runOn < today()) || rows.some((x) => probsOf(x, "sched").length)) return;
+    setAsk(null);
     const at = new Date().toISOString();
-    const pick = new Map(picked.map((x) => [x.id, { runOn: runOf(x), newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x) }]));
+    const pick = new Map(rows.map((x) => [x.id, { runOn: runOf(x), newDeadline: dates[x.id] || x.newDeadline, detail: textOf(x) }]));
     await changeKey("npay_delay", online, (w) => ({
       ...w,
       items: (w.items || []).map((x) => (pick.has(x.id) && ["new", "error"].includes(x.status) ? { ...x, status: "scheduled", ...pick.get(x.id), error: "", schedAt: at, schedBy: "ERP" } : x)),
@@ -173,6 +193,11 @@ export default function NpayDelay({ online, always = false, replied = null }) {
 
   const row = (x) => {
     const d = dday(x.deadline);
+    // 12/8 고칠 곳 — 처리 중이 아닌 줄만. '일정 칸 빔'만 있는 줄은 노란 칸으로 이미 보이니 고른 줄일 때만 글로
+    const pr = busy(x) ? [] : probsOf(x);
+    const prShow = pr.filter((p) => sel.has(x.id) || !/^출고 예정\(일정\) 칸이 비었어요/.test(p.msg));
+    const whenBad = pr.some((p) => p.at === "when" && !/^출고 예정\(일정\) 칸이 비었어요/.test(p.msg));
+    const dateBad = pr.some((p) => p.at === "date");
     return (
       <tr key={x.id} className={busy(x) ? "opacity-60" : ""}>
         <td className="py-1.5 pr-2 pl-2">
@@ -185,6 +210,15 @@ export default function NpayDelay({ online, always = false, replied = null }) {
             const r = replied?.({ buyer: x.buyer, products: [x.product] });
             return r ? <span className="ml-1 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800" title="같은 손님 같아요 — 이름 첫 글자·상품으로 맞춤">{r.label}</span> : null;
           })()}
+          {prShow.length > 0 && (
+            <span className="mt-0.5 flex items-start gap-1 text-[11px] leading-snug font-semibold text-rose-700" title={prShow.map((p) => p.msg).join(String.fromCharCode(10))}>
+              <AlertTriangle size={11} className="mt-px shrink-0" />
+              <span className="line-clamp-2">
+                고칠 곳: {prShow[0].msg}
+                {prShow.length > 1 ? ` 외 ${prShow.length - 1}` : ""}
+              </span>
+            </span>
+          )}
         </td>
         <td className="truncate py-1.5 pr-2 whitespace-nowrap text-stone-500">{x.buyer}</td>
         <td className="py-1.5 pr-2 text-xs text-stone-500 tabular-nums">{(x.paidAt || "").slice(5, 10).replace(".", "/")}</td>
@@ -192,10 +226,10 @@ export default function NpayDelay({ online, always = false, replied = null }) {
           {md(x.deadline)} {d < 0 ? `${-d}일 지남` : d === 0 ? "오늘" : d === 1 ? "내일" : `D-${d}`}
         </td>
         <td className="py-1.5 pr-2">
-          <input type="date" value={dates[x.id] || x.newDeadline || ""} disabled={busy(x)} onChange={(e) => setDates((s) => ({ ...s, [x.id]: e.target.value }))} className="rounded-lg border border-stone-200 bg-white px-1.5 py-0.5 text-xs" />
+          <input type="date" value={dates[x.id] || x.newDeadline || ""} disabled={busy(x)} onChange={(e) => setDates((s) => ({ ...s, [x.id]: e.target.value }))} className={"rounded-lg border px-1.5 py-0.5 text-xs " + (dateBad ? "border-rose-400 bg-rose-50 text-rose-800" : "border-stone-200 bg-white")} />
         </td>
         <td className="py-1.5 pr-2">
-          <input value={whenOf(x) || ""} disabled={busy(x)} onChange={(e) => setSched((s) => ({ ...s, [x.id]: e.target.value }))} placeholder="예: 다음 주 주중" className={"w-28 rounded-lg border px-1.5 py-0.5 text-xs " + (whenOf(x) ? "border-stone-200 bg-white" : "border-amber-300 bg-amber-50")} />
+          <input value={whenOf(x) || ""} disabled={busy(x)} onChange={(e) => setSched((s) => ({ ...s, [x.id]: e.target.value }))} placeholder="예: 다음 주 주중" className={"w-28 rounded-lg border px-1.5 py-0.5 text-xs " + (whenBad ? "border-rose-400 bg-rose-50 text-rose-800" : whenOf(x) ? "border-stone-200 bg-white" : "border-amber-300 bg-amber-50")} />
         </td>
         <td className="py-1.5 pr-2 text-xs">
           {x.status === "scheduled" ? (
@@ -212,6 +246,102 @@ export default function NpayDelay({ online, always = false, replied = null }) {
   };
   const waiting = items.length - byGroup.busy.length - byGroup.sched.length;
   const textOpen = showText || picked.length > 0;
+  const pickedBad = picked.filter((x) => probsOf(x).length).length;
+
+  // 12/8 처리 전 확인 창 — 주문마다 새 기한 · 사유 · 손님에게 갈 글 전체. 고칠 곳이 하나라도 있으면 '이대로' 단추가 꺼진다(예전엔 window.confirm 에 첫 주문 글만)
+  const confirmSheet = () => {
+    const sched = ask.mode === "sched";
+    const rows = askRows;
+    const probs = new Map(rows.map((x) => [x.id, probsOf(x, ask.mode)]));
+    const bad = rows.filter((x) => probs.get(x.id).length).length;
+    const runBad = sched && !!runOn && runOn < today();
+    const late = sched ? rows.filter((x) => x.deadline && runOf(x) > x.deadline) : [];
+    const ok = rows.length > 0 && !bad && !runBad;
+    const close = () => setAsk(null);
+    return (
+      <Sheet onClose={close} wide>
+        <SheetHead title={sched ? `발송지연 처리 예약 ${rows.length}건 — 손님에게 갈 글 확인` : `발송지연 ${rows.length}건 — 손님에게 갈 글 확인`} onClose={close} />
+        <div className="space-y-3 overflow-y-auto px-4 py-3">
+          <p className="rounded-xl bg-stone-50 px-3 py-2 text-xs leading-relaxed text-stone-700">
+            {sched ? "정한 날 10시에 사무실 PC가 다시 읽어 아직 배송준비인 것만 처리해요(나간 건 안 함). " : "누르면 사무실 PC가 네이버페이센터에서 바로 처리해요. "}
+            발송지연은 한 주문에 한 번만 되고, 처리 뒤엔 날짜·글을 못 고쳐요. 아래 글이 손님에게 그대로 보여요.
+            <span className="mt-0.5 block text-stone-500">오늘(한국 시각) {dayKo(today())}</span>
+          </p>
+          {bad > 0 && (
+            <p className="flex items-start gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+              <AlertTriangle size={14} className="mt-px shrink-0" />
+              {rows.length}건 중 {bad}건에 고칠 곳이 있어서 처리할 수 없어요 — 창을 닫고 줄의 빨간 칸을 고친 뒤 다시 눌러 주세요.
+            </p>
+          )}
+          {runBad && <p className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">처리할 날({md(runOn)})이 오늘보다 앞이에요 — 아래 '처리할 날'을 고쳐 주세요.</p>}
+          {late.length > 0 && (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              처리할 날이 발송기한보다 뒤인 줄이 {late.length}건 있어요 — 그날엔 이미 기한이 지나 있어요. 그래도 예약하려면 그대로 누르세요.
+            </p>
+          )}
+          {!rows.length && <p className="rounded-xl bg-stone-50 px-3 py-3 text-sm text-stone-500">고른 줄이 이미 처리 중이거나 목록에서 빠졌어요 — 창을 닫아 주세요.</p>}
+          <ol className="space-y-2.5">
+            {rows.map((x, i) => {
+              const pr = probs.get(x.id);
+              const nd = dates[x.id] || x.newDeadline;
+              const t = textOf(x);
+              return (
+                <li key={x.id} className={"rounded-xl border " + (pr.length ? "border-rose-300" : "border-stone-200")}>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-stone-100 px-3 py-2">
+                    <span className="text-xs font-semibold text-stone-400 tabular-nums">{i + 1}</span>
+                    <span className="text-sm font-semibold text-stone-900">{clean(x.product)}</span>
+                    <span className="text-xs text-stone-500">{x.option}</span>
+                    <span className="text-xs text-stone-400">{x.buyer}</span>
+                  </div>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 px-3 py-2 text-xs">
+                    <dt className="text-stone-500">새 발송기한</dt>
+                    <dd className={"font-semibold " + (pr.some((p) => p.at === "date") ? "text-rose-700" : "text-stone-900")}>
+                      {nd ? dayKo(nd) : "없음"} <span className="font-normal text-stone-400">(지금 기한 {md(x.deadline)})</span>
+                    </dd>
+                    <dt className="text-stone-500">사유</dt>
+                    <dd className="text-stone-900">상품준비중</dd>
+                    {sched && (
+                      <>
+                        <dt className="text-stone-500">처리할 날</dt>
+                        <dd className="text-stone-900">{dayKo(runOf(x))} 10시</dd>
+                      </>
+                    )}
+                  </dl>
+                  {pr.length > 0 && (
+                    <ul className="mx-3 mb-2 space-y-0.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] leading-snug font-semibold text-rose-800">
+                      {pr.map((p, k) => (
+                        <li key={k}>· {p.msg}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="mx-3 mb-3 rounded-lg bg-stone-50 px-3 py-2">
+                    <p className="mb-1 flex text-[11px] text-stone-500">
+                      손님에게 갈 글 <span className={"ml-auto tabular-nums " + (t.length > 500 ? "font-semibold text-rose-700" : "")}>{t.length}/500자</span>
+                    </p>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap text-stone-800">{t}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-stone-200 px-4 py-3">
+          <button type="button" onClick={close} className="rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">
+            닫고 고치기
+          </button>
+          {!ok && rows.length > 0 && <span className="text-[11px] font-semibold text-rose-700">고칠 곳을 고쳐야 켜져요</span>}
+          <button
+            type="button"
+            disabled={!ok}
+            onClick={() => (sched ? doSchedule(rows) : doGo(rows))}
+            className="ml-auto flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:bg-stone-300"
+          >
+            <Truck size={14} /> {sched ? `이대로 예약 (${rows.length}건)` : `이대로 처리 (${rows.length}건)`}
+          </button>
+        </div>
+      </Sheet>
+    );
+  };
 
   return (
     <section id="npay-delay" className="scroll-mt-4 rounded-2xl border border-green-200 bg-white">
@@ -342,6 +472,11 @@ export default function NpayDelay({ online, always = false, replied = null }) {
               <RefreshCw size={12} /> 지금 다시 읽기
             </button>
             <span className="text-[11px] text-stone-400">사유: 상품준비중 · 날짜는 결제일부터 90일 안</span>
+            {pickedBad > 0 && (
+              <span className="flex items-center gap-1 text-[11px] font-semibold text-rose-700">
+                <AlertTriangle size={12} /> 고른 {picked.length}건 중 {pickedBad}건에 고칠 곳이 있어요
+              </span>
+            )}
             <span className="ml-auto flex flex-wrap items-center gap-1.5">
               <label className="flex items-center gap-1 text-[11px] text-stone-500" title="비우면 줄마다 기한 전날(기한이 월요일이면 일요일) 10시">
                 처리할 날
@@ -358,6 +493,7 @@ export default function NpayDelay({ online, always = false, replied = null }) {
           </div>
         </div>
       )}
+      {ask && confirmSheet()}
     </section>
   );
 }
