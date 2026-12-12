@@ -196,9 +196,15 @@ const startJob = (extra) => (v) => {
 const patchJob = (id, fn) => (v) => (v.job?.id === id ? { ...v, job: { ...fn(v.job), at: now() } } : v);
 
 /** SO+ 발주 변환 맨 위 — 이지오토 자동발주부터 '밤 자동 발주 파일' 칸까지 */
-export function SoRunBar({ online }) {
+export function SoRunBar({ online, onJob }) {
   const { job, beat, change } = useJob(RUN, online);
   const [err, setErr] = useState("");
+  // 일이 한 단계 넘어갈 때마다 바깥에 알림 — '밤 자동 발주 파일' 칸이 so_inbox 를 다시 읽는다 (12/9 세원: "발주 시작 누르면 밤 자동 발주 파일 불러오기 바로 안 떠")
+  //   PC 는 so_inbox 를 고친 시각(updated_at) 없이 써서 그 칸 혼자서는 바뀐 걸 모른다 → so_run(시각이 바뀜)이 바뀔 때 같이 읽는다
+  const sig = job ? `${job.id}|${job.status}|${job.at || ""}|${(job.steps || []).length}` : "";
+  useEffect(() => {
+    if (sig) onJob?.(sig);
+  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   const pc = pcState(beat);
   const active = ACTIVE.includes(job?.status);
   const run = async () => {

@@ -170,6 +170,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
   const [copied, setCopied] = useState("");
   const [allMemo, setAllMemo] = useState("");
   const file = useRef(null);
+  const [runSig, setRunSig] = useState(""); // [발주 시작] 일이 넘어갈 때마다 바뀜 → '밤 자동 발주 파일' 칸 다시 읽기 (12/9)
   const [view, setViewState] = useState(() => {
     try {
       return localStorage.getItem(VIEW) || "make";
@@ -829,8 +830,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
 
       {/* 12/2 밤 자동 발주 파일 — 사무실 PC(ez_order.py)가 받아 둔 전표 엑셀. 불러오기 = 끌어다 놓은 것과 같음 */}
       {/* 12/2 세원 — 발주 버튼(사무실 PC 가 이지오토부터 이 칸까지) · components/SoRun.jsx */}
-      {view === "make" && <SoRunBar online={online} />}
-      {view === "make" && <SoInbox online={online} onFile={(f) => read([f])} confirmReplace={() => !draft || isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 이 파일을 넣을까요?")} />}
+      {view === "make" && <SoRunBar online={online} onJob={setRunSig} />}
+      {view === "make" && <SoInbox online={online} refresh={runSig} onFile={(f) => read([f])} confirmReplace={() => !draft || isSaved || window.confirm("지금 발주가 저장 안 됐어요. 비우고 이 파일을 넣을까요?")} />}
 
       {view === "saved" ? (
         <SoSaved items={saved} loaded={savedLoaded} online={online} onLoad={openSaved} onDelete={deleteSaved} copyText={copyText} />

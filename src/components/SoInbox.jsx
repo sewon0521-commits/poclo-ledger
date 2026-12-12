@@ -14,7 +14,7 @@ const fmt = (iso) => {
   return Number.isNaN(+d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-export default function SoInbox({ online, onFile, confirmReplace }) {
+export default function SoInbox({ online, onFile, confirmReplace, refresh }) {
   const [items, setItems] = useState([]);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -32,6 +32,14 @@ export default function SoInbox({ online, onFile, confirmReplace }) {
     document.addEventListener("visibilitychange", on);
     return () => document.removeEventListener("visibilitychange", on);
   }, [load]);
+  // 위 [발주 시작] 일이 한 단계씩 넘어갈 때마다(끝날 때 포함) 다시 읽는다 — 새로고침 안 해도 받은 파일이 바로 뜨게 (12/9)
+  // PC 가 끝나기 직전에 파일을 넣으므로 끝난 뒤 2초 뒤에 한 번 더
+  useEffect(() => {
+    if (!refresh) return;
+    Promise.resolve().then(load);
+    const t = setTimeout(load, 2000);
+    return () => clearTimeout(t);
+  }, [refresh, load]);
 
   const open = async (x) => {
     if (!confirmReplace()) return;

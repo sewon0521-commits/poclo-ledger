@@ -116,12 +116,60 @@ function CardInfo({ x, line, copyName = false }) {
         )}
       </span>
       {/* 입은 모델은 오른쪽 끝에 작게 — 위치·가격이 길어도 안 잘리게 (10/31) */}
+      {x.pocloName && (
+        <span title={`우리 상품명 — ${x.pocloName}${x.c24No ? ` · 카페24 #${x.c24No}` : ""}`} className="block truncate text-[11px] text-stone-600">
+          <span className="font-semibold text-rose-700">포클로</span> {x.pocloName}
+          {x.c24No ? <span className="text-stone-400"> · #{x.c24No}</span> : null}
+        </span>
+      )}
       <span className="flex items-center gap-1 text-[11px]">
         <span className="min-w-0 flex-1 truncate text-stone-400">{[x.place, won(x.price), x.kind].filter(Boolean).join(" · ") || "정보 없음"}</span>
         {modelsOf(x).length > 0 && <span className="shrink-0 font-medium text-rose-700">{modelsOf(x).join("·")}</span>}
       </span>
       <span className={"block truncate text-[11px] " + line.tone}>{line.text}</span>
     </span>
+  );
+}
+
+/**
+ * 우리 카페24 상품명 (12/10 세원: "우리가 상품명 지으면 erp에도 넣어줘. 매번 거래처 이름 물어보기 귀찮아서")
+ * pocloName · c24No 는 poclo-cafe24/erp_name.py 가 넣는다(상품등록 창이 이름 정할 때·등록 끝날 때, 밤 1시 카페24 이름 따라가기).
+ * 여기선 보기만 — 고치려면 카페24 상품명을 바꾸면 다음 날 따라온다.
+ */
+function PocloNameRow({ x }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <div className="space-y-1 sm:col-span-2">
+      <span className="text-xs font-semibold text-stone-500">우리 상품명 (카페24)</span>
+      <div className="flex items-center gap-2 rounded-xl bg-rose-50/60 px-3 py-2 text-sm ring-1 ring-rose-100">
+        <span className="min-w-0 flex-1 truncate font-medium text-stone-900" title={x.pocloName}>
+          {x.pocloName}
+          {x.c24No ? <span className="font-normal text-stone-400"> · #{x.c24No}</span> : <span className="font-normal text-stone-400"> · 등록 전</span>}
+        </span>
+        <button
+          type="button"
+          onClick={async () => {
+            if (await copy(x.pocloName)) {
+              setOk(true);
+              setTimeout(() => setOk(false), 1500);
+            }
+          }}
+          className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-stone-400 hover:text-stone-700"
+        >
+          {ok ? <Check size={12} /> : <Copy size={12} />} {ok ? "복사됨" : "복사"}
+        </button>
+        {x.c24No ? (
+          <a
+            href={`https://ppoclo.kr/product/detail.html?product_no=${x.c24No}`}
+            target="_blank"
+            rel="noreferrer"
+            className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-rose-700 hover:underline"
+          >
+            쇼핑몰 <ExternalLink size={12} />
+          </a>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -163,6 +211,14 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
     onPatch(patch);
   };
   const go = (stage, extra = {}) => act({ ...moveTo(x, stage, today), ...extra });
+  // 같은 단추를 0.7초 안에 또 누르면 안 받음 (거래처 반납 ↔ 반납함 — 렉 때 두 번 눌려 바로 되돌아가지 않게, 12/9)
+  const lastTap = useRef(0);
+  const once = (fn) => (e) => {
+    const t = performance.now();
+    if (t - lastTap.current < 700) return e.stopPropagation();
+    lastTap.current = t;
+    fn(e);
+  };
   const retryDue = x.stage === "request" && x.retryOn && x.retryOn <= today;
   // 카드 아래 한 줄 — 늘 한 줄을 차지해서 눌러도 카드 높이가 안 바뀐다
   const gone = x.stage === "drop" || x.stage === "trash";
@@ -321,7 +377,7 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
           {tab === "returns" && (
             <>
               {x.stage === "back" && (
-                <button type="button" onClick={go(backTo(x))} title={`반납 등록을 취소하고 ${backToName(x)}으로`} className="flex w-full items-center justify-center gap-1 rounded-lg py-0.5 text-[11px] text-stone-400 hover:text-stone-700">
+                <button type="button" disabled={!!x.returnedOn} onClick={go(backTo(x))} title={`반납 등록을 취소하고 ${backToName(x)}으로`} className="flex w-full items-center justify-center gap-1 rounded-lg py-0.5 text-[11px] text-stone-400 hover:text-stone-700 disabled:opacity-40 disabled:hover:text-stone-400">
                   <Undo2 size={11} /> 반납 등록 취소
                 </button>
               )}
@@ -361,9 +417,22 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
                 </button>
               )}
               <div className="flex gap-1">
-                <button type="button" onClick={act({ returnedOn: today, settle: null, ...(x.paid ? { paid: x.paid } : {}) })} className={MAIN}>
-                  거래처 반납
-                </button>
+                {/* 12/9 세원 "눌러도 그자리 그대로" — 누르면 카드는 그 자리에서 '✓ 반납함'으로 바뀌고, 다시 누르면 취소(반납 완료 탭 '예정으로 되돌리기'와 같은 값).
+                    렉 때 두 번 눌려 바로 취소되지 않게 0.7초 안의 두 번째 누름은 받지 않는다 */}
+                {x.returnedOn ? (
+                  <button
+                    type="button"
+                    onClick={once(act({ returnedOn: "", settle: null, ...(x.paid ? { paid: { ...x.paid, all: false } } : {}) }))}
+                    title={`${md(x.returnedOn)} 반납함 — 다시 누르면 반납 취소`}
+                    className={BTN + "flex items-center justify-center gap-0.5 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300 ring-inset"}
+                  >
+                    <Check size={12} /> 반납함
+                  </button>
+                ) : (
+                  <button type="button" onClick={once(act({ returnedOn: today, settle: null, ...(x.paid ? { paid: x.paid } : {}) }))} className={MAIN}>
+                    거래처 반납
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -378,14 +447,16 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
             </>
           )}
           {/* 반납 기한 연장 — 아직 반납·결제 안 끝난 샘플 (10/4) */}
-          {onExtend && sample && dueOf(x) && ["arrived", "pick", "shot", "returns"].includes(tab) && (
+          {/* 방금 반납해 자리에 남은 카드는 흐리게 자리만 (12/9 — 줄이 빠지며 카드 높이가 줄지 않게) */}
+          {onExtend && sample && (dueOf(x) || (tab === "returns" && x.returnedOn)) && ["arrived", "pick", "shot", "returns"].includes(tab) && (
             <button
               type="button"
+              disabled={!dueOf(x)}
               onClick={(e) => {
                 e.stopPropagation();
                 onExtend();
               }}
-              className="flex w-full items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-50"
+              className="flex w-full items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <CalendarPlus size={12} /> 반납 기한 연장{x.extendAskedOn && !extendDays(x) ? ` · ${md(x.extendAskedOn)} 요청함` : ""}
             </button>
@@ -869,6 +940,7 @@ export function ItemSheet({ item, d, online, vendors, onVendor, today, onClose, 
                   className={FIELD}
                 />
               </div>
+              {x.pocloName && <PocloNameRow x={x} />}
               {/* label 로 감싸면 제목을 누를 때 목록 단추가 같이 눌린다 — div 로 */}
               <div className="block space-y-1 text-sm">
                 <span className="text-xs font-semibold text-stone-500">거래처 (돈 › 거래처)</span>
@@ -2007,6 +2079,10 @@ function ClipGuide({ onClose }) {
 
 const TABS = [...STAGES.map(([k, label]) => [k, label]), ["drop", "보류·드랍"], ["returns", "반납·결제 예정"], ["returned", "반납 완료"], ["trash", "휴지통"]];
 
+// 신상 관리 목록 찾기 — 띄어쓰기 무시 · 여러 낱말이면 전부 (12/11, 코디 만들기 찾기와 같게)
+const bareQ = (t) => String(t || "").toLowerCase().replace(/\s+/g, "");
+const qHit = (x, words) => !words.length || words.every((w) => bareQ(`${x.name} ${x.vendor} ${x.place} ${x.memo || ""} ${x.pocloName || ""} ${x.c24No || ""}`).includes(w));
+
 // 카드는 한 번에 PAGE 개씩 (10/26 — 폰에서 탭 바꿀 때 1.3~1.6초 멈추던 것). 묶음을 차례로 채우다 limit 에서 자른다
 const PAGE = 30;
 const cut = (groups, limit) => {
@@ -2074,6 +2150,14 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
   const [msgFor, setMsgFor] = useState(null);
   const [refuseFor, setRefuseFor] = useState(null);
   const [undoFor, setUndoFor] = useState(null); // 방금 목록에서 빠진 카드 {id, name, to, back, n} — '되돌리기' (12/8)
+  // 거래처 반납을 눌러도 카드가 그 자리에 (12/9 세원: "폰으로 거래처 반납 버튼 누르면 밑으로 내려가지고 무슨 버튼 뜨는데 그거 없애줄 수 있어? 눌러도 그자리 그대로")
+  // — 이 탭을 보는 동안은 방금 반납한 카드를 원래 기한 묶음·달력·위 개수에 그대로 두고 '✓ 반납함'(다시 누르면 취소)으로만 바꾼다. 아래 검은 '되돌리기' 알림도 안 띄운다.
+  //   탭을 바꾸거나 화면을 다시 열면 반납 완료로 간다. {vk: 보던 탭, ids: {상품 id: 누르기 전 반납 기한}}
+  const vk = tab + (starOnly ? "*" : "");
+  const [stay, setStay] = useState({ vk, ids: {} });
+  if (stay.vk !== vk) setStay({ vk, ids: {} }); // 탭이 바뀌면 비움 (그리는 중 고치기 — React 가 바로 다시 그림)
+  const keep = (x) => stay.vk === vk && !!stay.ids[x.id] && !!x.returnedOn;
+  const dueKey = (x) => dueOf(x) || (keep(x) ? stay.ids[x.id] : "");
   const [extendFor, setExtendFor] = useState(null); // 반납 기한 연장 창 (10/4)
   const [measureFor, setMeasureFor] = useState(null); // 실측 재기 창 (10/6)
   const ext = extendOps(d.saveItems, today);
@@ -2107,7 +2191,7 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
   const inTab = (x, t) =>
     t === "returns" ? !!dueOf(x) : t === "returned" ? x.type !== "buy" && closed(x) : t === "drop" ? x.stage === "drop" || (x.stage === "back" && !dueOf(x) && !closed(x)) : x.stage === t;
   const count = (t) => items.filter((x) => inTab(x, t)).length;
-  const dues = items.filter((x) => dueOf(x)).map((x) => daysLeft(dueOf(x), today));
+  const dues = items.filter((x) => dueKey(x)).map((x) => daysLeft(dueKey(x), today)); // 방금 반납해 자리에 남긴 카드도 센다 — 위 단추가 사라지며 화면이 당겨지지 않게
   const overdue = dues.filter((n) => n < 0).length;
   const soon = dues.filter((n) => n >= 0 && n <= 3).length;
   const retry = items.filter((x) => x.stage === "request" && x.retryOn && x.retryOn <= today).length;
@@ -2169,28 +2253,38 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
   // 그 탭 카드 100여 개(보류·드랍 130 · 입고·픽 112)를 다 그려 1.3~1.6초 멈췄다 → 찾기는 입력을 먼저 받고(dq) 목록은 뒤에서,
   // 카드는 PAGE 개씩만 그리고 아래로 내리면 더(MoreCards). 묶음 제목의 개수는 전체 그대로.
   const dq = useDeferredValue(q);
+  // 찾기는 띄어쓰기를 무시하고, 여러 낱말이면 전부 들어간 것 — 코디 만들기 찾기와 같게 (12/11 '허니와플'로 붙여 치면 '허니 와플 롱슬리브'를 못 찾던 것)
+  const qWords = useMemo(() => dq.trim().split(/\s+/).filter(Boolean).map(bareQ), [dq]);
+  // t 탭에 보일 상품인가 — 지금 탭 목록(shown)과 '다른 탭에 N개 있어요'가 같은 조건을 쓴다(눌러서 간 탭에 정말 보이게)
+  const passOf = (t) => {
+    const detailT = ["returns", "arrived", "pick", "shot"].includes(t);
+    return (x) =>
+      (inTab(x, t) || (t === "returns" && keep(x))) &&
+      (!type || (x.type || "sample") === type) &&
+      (!kind || x.kind === kind) &&
+      (!weekOnly || t !== "pick" || (x.pickedOn || "") >= weekAgo) &&
+      (!reqOnly || t !== "request" || reqHit(x, reqOnly)) &&
+      (!day || t !== "request" || madeOn(x) === day) &&
+      (!sday || t !== "shot" || onShotDay(x)) &&
+      (!retryDay || reqOnly !== "retryOn" || x.retryOn === retryDay) &&
+      (!dueDay || t !== "returns" || dueKey(x) === dueDay) &&
+      (!backOnly || t !== "returns" || x.stage === "back") &&
+      (!noDetail || !detailT || !x.detailShot) &&
+      (!mateOf || t !== "returns" || mateKey(x) === mateOf) &&
+      qHit(x, qWords);
+  };
   const shown = useMemo(() => {
-    const n = dq.trim().toLowerCase();
-    const hit = (x) => !n || `${x.name} ${x.vendor} ${x.place} ${x.memo || ""}`.toLowerCase().includes(n);
     if (starOnly)
-      return items.filter((x) => stars.has(x.id) && !["done", "trash"].includes(x.stage) && !x.returnedOn && (!type || (x.type || "sample") === type) && (!kind || x.kind === kind) && hit(x));
-    return items.filter(
-      (x) =>
-        inTab(x, tab) &&
-        (!type || (x.type || "sample") === type) &&
-        (!kind || x.kind === kind) &&
-        (!weekOnly || tab !== "pick" || (x.pickedOn || "") >= weekAgo) &&
-        (!reqOnly || tab !== "request" || reqHit(x, reqOnly)) &&
-        (!day || tab !== "request" || madeOn(x) === day) &&
-        (!sday || tab !== "shot" || onShotDay(x)) &&
-        (!retryDay || reqOnly !== "retryOn" || x.retryOn === retryDay) &&
-        (!dueDay || tab !== "returns" || dueOf(x) === dueDay) &&
-        (!backOnly || tab !== "returns" || x.stage === "back") &&
-        (!noDetail || !detailTab || !x.detailShot) &&
-        (!mateOf || tab !== "returns" || mateKey(x) === mateOf) &&
-        hit(x),
-    );
-  }, [items, tab, type, kind, dq, weekOnly, weekAgo, reqOnly, retryDay, dueDay, backOnly, day, sday, codiDays, noDetail, mateOf, starOnly, stars]); // eslint-disable-line react-hooks/exhaustive-deps
+      return items.filter((x) => stars.has(x.id) && !["done", "trash"].includes(x.stage) && (!x.returnedOn || keep(x)) && (!type || (x.type || "sample") === type) && (!kind || x.kind === kind) && qHit(x, qWords));
+    return items.filter(passOf(tab));
+  }, [items, tab, type, kind, qWords, weekOnly, weekAgo, reqOnly, retryDay, dueDay, backOnly, day, sday, codiDays, noDetail, mateOf, starOnly, stars, stay]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 지금 탭엔 없는데 다른 탭에 있으면 (12/11 — 세원이 다른 탭에서 우리 상품명으로 찾다가 못 찾음) → 빈 칸에 '다른 탭에 N개 있어요 (등록 1)', 누르면 그 탭으로
+  const elsewhere = useMemo(() => {
+    if (starOnly || !qWords.length || shown.length) return [];
+    return TABS.filter(([k]) => k !== tab)
+      .map(([k, label]) => [k, label, items.filter(passOf(k)).length])
+      .filter(([, , n]) => n > 0);
+  }, [items, tab, type, kind, qWords, weekOnly, weekAgo, reqOnly, retryDay, dueDay, backOnly, day, sday, codiDays, noDetail, mateOf, starOnly, stars, stay, shown.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [limit, more] = useLimit(PAGE, [tab, type, kind, dq, weekOnly, reqOnly, retryDay, dueDay, backOnly, day, sday, noDetail, mateOf, starOnly].join("|"));
 
   // 같은 거래처에 같이 반납할 것 (10/15 세원: "니트홀릭 1번 제품을 포장하는데 니트홀릭 상품을 2개 더 포장해야 되는데, 거래처 찾기에서 또 쳐서 확인해야 돼 —
@@ -2198,17 +2292,17 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
   const returnMates = useMemo(() => {
     const m = new Map();
     for (const x of items) {
-      if (!inTab(x, "returns") || x.returnedOn) continue;
+      if ((!inTab(x, "returns") || x.returnedOn) && !keep(x)) continue; // 자리에 남긴 반납 카드도 — 옆 카드의 '○개 더' 줄이 갑자기 사라지지 않게
       const k = mateKey(x);
       if (k) m.set(k, [...(m.get(k) || []), x]);
     }
     return m;
-  }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items, stay]); // eslint-disable-line react-hooks/exhaustive-deps
   const matesFor = (x) => {
     if (tab !== "returns" || mateOf) return null;
     const others = (returnMates.get(mateKey(x)) || []).filter((y) => y.id !== x.id);
     if (!others.length) return null;
-    return { n: others.length, left: others.filter((y) => !y.packed).length, name: x.vendor, onShow: () => setMateOf(mateKey(x)) };
+    return { n: others.length, left: others.filter((y) => !y.packed && !y.returnedOn).length, name: x.vendor, onShow: () => setMateOf(mateKey(x)) };
   };
 
   // 묶음 — 요청은 거래처별(카톡을 거래처마다 보내니까), 반납·결제 예정은 기한 날짜별, 반납 완료는 반납한 날짜별
@@ -2244,7 +2338,7 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
         return { title: `${t} · ${l.length}`, sub: [c?.kakao && `카톡 ${c.kakao}`, c?.mobile || v?.phone || c?.tel].filter(Boolean).join(" · "), list: l, refusals: refusalsOf(d.refusals, vid, t), req: { vendorId: vid, vendor: t, place: l.find((x) => x.place)?.place || v?.address || "", phone: v?.phone || "", memo: v?.memo || "", kind: known ? "again" : "first" } };
       });
     if (tab === "returns")
-      return by(dueOf, (a, b) => a[0].localeCompare(b[0])).map(([due, l]) => {
+      return by(dueKey, (a, b) => a[0].localeCompare(b[0])).map(([due, l]) => {
         const n = daysLeft(due, today);
         return { title: `${dayTitle(due)} · ${dueLabel(n)} · ${l.length}개`, tone: n < 0 ? "text-rose-700" : n <= 3 ? "text-amber-700" : "text-stone-600", list: l };
       });
@@ -2260,7 +2354,7 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
     if (tab === "returned")
       return by((x) => x.returnedOn || x.paid?.on || "", (a, b) => b[0].localeCompare(a[0])).map(([day, l]) => ({ title: day ? `${dayTitle(day)} · ${l.length}개` : `날짜 없음 · ${l.length}개`, list: l }));
     return [{ title: "", list: shown }];
-  }, [shown, tab, today, vendors, dealt, items, d.refusals, reqOnly, starOnly]);
+  }, [shown, tab, today, vendors, dealt, items, d.refusals, reqOnly, starOnly, stay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = (x) => (p) => {
     // '요청으로 되돌리기' — 잘못 누른 것이니 그 거절 기록도 지운다
@@ -2270,6 +2364,11 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
     if (!Object.keys(ch).length) return Promise.resolve();
     // 이 탭에서 빠지는 카드면 아래에 '○○ → 반납 완료 · 되돌리기' (12/8 — 잘못 눌러도 어디로 갔는지 보이고 바로 되돌린다)
     const after = { ...x, ...p };
+    // 반납·결제 예정에서 '거래처 반납' — 카드는 그 자리에 '✓ 반납함'으로 남기고 알림은 안 띄운다 (12/9)
+    if (p.returnedOn && !x.returnedOn && dueOf(x) && (tab === "returns" || (starOnly && x.stage === "back"))) {
+      setStay((s) => ({ vk, ids: { ...(s.vk === vk ? s.ids : {}), [x.id]: dueOf(x) } }));
+      return d.saveItems(upsert({ id: x.id, ...ch }));
+    }
     if (!starOnly && inTab(x, tab) && !inTab(after, tab)) {
       markVanish();
       const to = (WHERE.map((t) => TABS.find(([k]) => k === t)).find((t) => t && t[0] !== tab && inTab(after, t[0])) || [null, "다른 곳"])[1];
@@ -2558,7 +2657,7 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && q && (e.stopPropagation(), setQ(""))}
-            placeholder="상품·거래처 찾기"
+            placeholder="상품·거래처·우리 상품명 찾기"
             className="w-full rounded-lg border border-stone-200 bg-white py-1.5 pr-7 pl-8 text-sm"
           />
           {q && (
@@ -2590,13 +2689,28 @@ export default function Pipeline({ d, online, vendors, onVendor, dealt }) {
         </div>
       )}
       {!starOnly && tab === "returns" && (
-        <RetryCalendar items={items.filter((x) => inTab(x, "returns") && dueOf(x))} today={today} day={dueDay} onDay={setDueDay} dateOf={dueOf} label="반납 기한" />
+        <RetryCalendar items={items.filter((x) => (inTab(x, "returns") && dueOf(x)) || keep(x))} today={today} day={dueDay} onDay={setDueDay} dateOf={dueKey} label="반납 기한" />
       )}
       {!starOnly && tab === "request" && reqOnly === "retryOn" && <RetryCalendar items={items.filter((x) => x.stage === "request" && x.retryOn)} today={today} day={retryDay} onDay={setRetryDay} />}
 
       {shown.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-12 text-center text-sm text-stone-400">
-          {items.length === 0 ? "'신마에서 담기'로 샘플 요청한 상품을 모아 보세요. 담으면 '요청'에 들어오고, 단추를 누를 때마다 다음 단계로 넘어가요." : "여기에는 상품이 없어요."}
+          {items.length === 0 ? "'신마에서 담기'로 샘플 요청한 상품을 모아 보세요. 담으면 '요청'에 들어오고, 단추를 누를 때마다 다음 단계로 넘어가요." : q.trim() ? `'${q.trim()}'에 맞는 상품이 이 탭에 없어요.` : "여기에는 상품이 없어요."}
+          {elsewhere.length > 0 && (
+            <span className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs text-amber-700">
+              다른 탭에 {elsewhere.reduce((s, [, , n]) => s + n, 0)}개 있어요
+              {elsewhere.map(([k, label, n]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setTab(k)}
+                  className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                >
+                  {label} {n}
+                </button>
+              ))}
+            </span>
+          )}
         </p>
       ) : (
         <div className="space-y-4">

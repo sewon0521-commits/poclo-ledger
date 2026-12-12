@@ -41,7 +41,8 @@ export const DEFAULT_COSTS = {
 // from 날부터 그 달 날수로 나눠 날마다 손익에 얹는다 — 달마다 손으로 안 넣어도 된다. 첫 달은 일할(12월 = 880,000 × 24/31 = 681,290).
 // 그 전 날들은 예전처럼 건당(conf.monthly[ym].samchon = 카톡 청구 합). 정액이 시작된 달의 건당 금액은 정액 전 날들에만 나눈다
 // (12월 건당 180,000 = 12/1~7 일 — 12/8 아침 청구 78,000 도 12/7 밤 일이라 건당). 그 달 전부가 정액이면 건당 칸 값은 따로 더 준 돈으로 보고 날수 전체에 나눈다.
-// 금액이 바뀌면 줄을 더한다(앞 줄에 to = 새 줄 from 전날). 세금계산서를 받으면 부가세 8만은 공제 대상 — 손익은 다른 비용처럼 부가세 포함 그대로.
+// 금액이 바뀌면 줄을 더한다(앞 줄에 to = 새 줄 from 전날). 세금계산서로 받지만 포클로는 간이과세라 부가세 8만을 돌려받지 못한다 —
+// 실제 부담도 88만, 손익은 다른 비용처럼 부가세 포함 그대로(12/9 더블체크로 '실제 80만' 고침).
 export const SAMCHON_FIXED = [{ from: "2026-12-08", monthly: 880000, note: "샘플 삼촌 월 정액 · 부가세 포함" }];
 export const samchonFixedOn = (date, list = SAMCHON_FIXED) => list.find((p) => date >= p.from && (!p.to || date <= p.to)) || null;
 const FIXED_MONTH = new Map();
@@ -488,16 +489,48 @@ export function buildDays(daily, costs, monthly, ctx) {
     const est = !hasActual(M) && ym >= NP_START ? npEstimate(agg[ym], ctx?.np?.[ym], ctx?.stock || 0) : null;
     withCount[ym] = { ...M, monthOrders: agg[ym].orders, agg: agg[ym], est };
   }
-  // 손익에 넣는 날 = 원가를 아는 날 + 결제가 한 건도 없던 날(광고비·고정비는 나간다). 원가를 모르는데 매출만 있는 날은 뺀다(이익이 부푼다).
+  // 손익에 넣는 날 = 원가를 아는 날 + 결제가 한 건도 없던 날(광고비·고정비는 나간다).
+  // 원가를 모르는데 매출만 있는 날(costOnly — 결제일과 주문일이 하루 어긋난 날 등)은 매출·환불·원가·수수료만 빼고
+  // 광고비·물류·삼촌비·고정비는 넣는다(12/9 더블체크: 10/2 처럼 그날 비용까지 통째로 빠져 이익이 부풀었다).
   // 처음 원가를 안 날(2026-02-21 — 12/8 2~7월 원가를 채움, 그 전엔 2026-08-01) 전은 다 뺀다.
   const out = daily.map((d) => dayPnl(d, costs, null, withCount, ctx));
   const first = out.find((d) => d.hasOrders)?.date;
-  for (const d of out) d.inPnl = !!first && d.date >= first && (d.hasOrders || !(d.revenue > 0 || d.refund > 0));
+  for (const d of out) {
+    const counted = !!first && d.date >= first;
+    d.inPnl = counted && (d.hasOrders || !(d.revenue > 0 || d.refund > 0));
+    d.costOnly = counted && !d.inPnl;
+  }
   return out;
 }
 
-/** 손익에 넣는 날만 (buildDays 의 inPnl) */
-export const pnlDays = (days) => days.filter((d) => d.inPnl);
+/** 원가 모르는 날의 손익 줄 — 매출 쪽(매출·환불·원가·수수료)은 0, 비용(광고·물류·삼촌·고정)만. 원래 날 객체는 안 바꾼다(홈 매출은 그대로 씀). */
+export function costOnlyOf(d) {
+  const variable = d.logistics || 0;
+  return {
+    ...d,
+    revenue: 0,
+    refund: 0,
+    net: 0,
+    goods: 0,
+    shipIncome: 0,
+    cogs: 0,
+    qty: 0,
+    orders: 0,
+    fee: 0,
+    feeFrom: "skip", // 결제 수수료 칸(FeeCard)이 그날 결제수단 비중을 다시 세지 않게
+    variable,
+    profit: -(variable + (d.ads || 0) + (d.samchonDay || 0) + (d.fixedDay || 0)),
+    adRate: 0,
+    roas: 0,
+    cogsRate: 0,
+    refundRate: 0,
+    revenueSkipped: d.revenue || 0,
+    refundSkipped: d.refund || 0,
+  };
+}
+
+/** 손익에 넣는 날 (buildDays 의 inPnl) + 원가 모르는 날은 비용만(costOnlyOf) */
+export const pnlDays = (days) => days.filter((d) => d.inPnl || d.costOnly).map((d) => (d.inPnl ? d : costOnlyOf(d)));
 
 export const monthsOf = (rows) => [...new Set(rows.map((r) => r.date.slice(0, 7)))].sort();
 

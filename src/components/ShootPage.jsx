@@ -1149,7 +1149,7 @@ function CodiEdit({ codi, d, onClose }) {
   const all = d.items.map(normalize);
   const stageOf = (x) => (x.stage === "request" ? (x.pickup ? "pickup" : "") : x.stage);
   const pool = all.filter((x) => stages.includes(stageOf(x)));
-  const hit = (x) => !words.length || words.every((w) => bare([x.name, x.fullName, x.vendor, x.place, x.kind, x.colors, x.sizes, x.fabric, x.memo].join(" ")).includes(w));
+  const hit = (x) => !words.length || words.every((w) => bare([x.name, x.fullName, x.pocloName, x.vendor, x.place, x.kind, x.colors, x.sizes, x.fabric, x.memo].join(" ")).includes(w));
   const kindCount = (k) => pool.filter((x) => (!k || x.kind === k) && (!dayF || sourcedOf(x) === dayF)).length;
   const poolDays = [...new Set(pool.map(sourcedOf).filter(Boolean))].sort((a, b) => b.localeCompare(a));
   const chosen = c.itemIds.map((id) => all.find((x) => x.id === id)).filter(Boolean);

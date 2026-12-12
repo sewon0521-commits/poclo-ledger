@@ -460,11 +460,13 @@ function monthsOf(days, monthly) {
 
 export default function PnlPage({ rows, conf, range, preset, custom, onRange, onPage, missingCost }) {
   const days = useDays(rows, range, conf);
-  // 손익에 넣는 날 = 원가를 아는 날 + 결제가 한 건도 없던 날(그날도 광고비·고정비는 나간다). 원가를 모르는데 매출만 있는 날은 뺀다.
+  // 손익에 넣는 날 = 원가를 아는 날 + 결제가 한 건도 없던 날(그날도 광고비·고정비는 나간다)
+  // + 원가를 모르는데 매출만 있는 날은 비용만(매출·원가는 빼고 광고비·물류·삼촌비·고정비는 넣음 — 12/9).
   const withOrders = useMemo(() => pnlDays(days), [days]);
   const total = useMemo(() => totalPnl(withOrders), [withOrders]);
   const months = useMemo(() => monthsOf(withOrders, conf.monthly), [withOrders, conf.monthly]);
-  const skipped = days.filter((d) => d.revenue > 0 && !d.inPnl).length;
+  const costOnlyN = withOrders.filter((d) => d.costOnly).length;
+  const skipped = days.filter((d) => d.revenue > 0 && !d.inPnl && !d.costOnly).length; // 처음 원가를 안 날 전
   // 아래 표: 날마다 / 달마다. 고른 기간이 두 달 이상이면 기본은 달마다, 기간을 바꾸면 다시 기본으로.
   const monthRows = useMemo(() => {
     const by = new Map();
@@ -491,7 +493,8 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
       <div className="mb-4">
         <DateRange preset={preset} custom={custom} onChange={onRange} />
         <p className="mt-1.5 text-xs text-stone-400">
-          {rangeLabel(range)} · 손익에 넣은 날 {total.days}일 (주문 0건인 날 {withOrders.filter((d) => !d.hasOrders).length}일 포함)
+          {rangeLabel(range)} · 손익에 넣은 날 {total.days}일 (주문 0건인 날 {withOrders.filter((d) => !d.hasOrders && !d.costOnly).length}일
+          {costOnlyN > 0 && ` · 원가 몰라 비용만 넣은 날 ${costOnlyN}일`} 포함)
         </p>
       </div>
 
@@ -503,11 +506,16 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
         </Empty>
       ) : (
         <>
-          {skipped > 0 && (
+          {(costOnlyN > 0 || skipped > 0) && (
             <p className="mb-4 flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">
               <AlertCircle size={13} className="mt-0.5 shrink-0" />
               <span>
-                이 기간 {skipped}일은 매출은 있는데 <b className="font-semibold">원가를 몰라서</b> 손익에서 뺐어요. 주문 데이터는 2026-02-21부터 있어요 — 그 뒤로 빠진 날은 대개 결제일과 주문일이 하루 어긋난 날이에요.
+                {costOnlyN > 0 && (
+                  <>
+                    이 기간 {costOnlyN}일은 매출은 있는데 <b className="font-semibold">원가를 몰라서</b> 매출·원가는 빼고 그날 나간 광고비·물류·삼촌비·고정비만 넣었어요(대개 결제일과 주문일이 하루 어긋난 날).{" "}
+                  </>
+                )}
+                {skipped > 0 && <>{skipped}일은 주문 데이터가 있기 전(2026-02-21 전)이라 손익에서 뺐어요.</>}
               </span>
             </p>
           )}
@@ -590,7 +598,13 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                   <tr key={d.date} className={"hover:bg-stone-50 " + (d.hasOrders ? "" : "text-stone-400")}>
                     <td className="px-3 py-2 text-left whitespace-nowrap text-stone-600">
                       {dayLabel(d.date)}
-                      {!d.hasOrders && <span className="ml-1 text-[11px] text-stone-400">주문 없음</span>}
+                      {d.costOnly ? (
+                        <span className="ml-1 text-[11px] text-amber-600" title={`매출 ${won(d.revenueSkipped)}은 원가를 몰라 뺐어요`}>
+                          원가 모름 · 비용만
+                        </span>
+                      ) : (
+                        !d.hasOrders && <span className="ml-1 text-[11px] text-stone-400">주문 없음</span>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right text-stone-500">{won(d.revenue)}</td>
                     <td className="px-3 py-2 text-right text-stone-400">{d.refund ? "−" + won(d.refund) : "—"}</td>
