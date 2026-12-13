@@ -26,6 +26,8 @@ import { runOrder, codiLabel } from "../lib/shootOrder";
 import PosesTab from "./PosesTab";
 import { ShootRun, CodiPoseSheet } from "./PoseRun";
 import VideoRefsBox from "./VideoRefsBox";
+// 12/14 세원 "모델 레퍼런스 … 하나로 합쳐줘" → 촬영 관리 세 번째 탭(ModelRefsPage 도 이 파일의 CopyBtn·Models 를 쓴다 — 그리는 때만 써서 서로 불러도 괜찮다)
+import ModelRefsPage from "./ModelRefsPage";
 
 /**
  * 촬영 › 촬영 관리 (10/25) — 세원: "소싱 관리랑 촬영 관리랑 따로 나눠야 할 것 같기도 하고. 모델분들도 다른 건 다 못 보게 하고 촬영 관리만 볼 수 있게"
@@ -1339,7 +1341,8 @@ export default function ShootDays({ d, online }) {
   // 11/17 위 탭 — 촬영 · 포즈 (세원: "촬영 관리 안에 소싱관리처럼 '포즈' 버튼") — 기기마다 기억
   const [tab, setTabRaw] = useState(() => {
     try {
-      return localStorage.getItem("poclo_shoot_days_view") === "poses" ? "poses" : "days";
+      const v = localStorage.getItem("poclo_shoot_days_view");
+      return v === "poses" || v === "refs" ? v : "days";
     } catch {
       return "days";
     }
@@ -1495,20 +1498,23 @@ export default function ShootDays({ d, online }) {
         {[
           ["days", "촬영", <CalendarDays key="i" size={15} />],
           ["poses", "포즈", <Footprints key="i" size={15} />],
+          ["refs", "모델 레퍼런스", <FolderHeart key="i" size={15} />],
         ].map(([k, label, icon]) => (
           <button
             key={k}
             type="button"
             aria-pressed={tab === k}
             onClick={() => setTab(k)}
-            className={"flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-medium " + (tab === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}
+            className={"flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 font-medium whitespace-nowrap sm:px-3 " + (tab === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}
           >
             {icon} {label}
             {k === "poses" && (poses.lib.items || []).length > 0 && <span className={tab === k ? "text-rose-700" : "text-stone-400"}>{(poses.lib.items || []).length}</span>}
           </button>
         ))}
       </div>
-      {tab === "poses" ? (
+      {tab === "refs" ? (
+        <ModelRefsPage d={d} online={online} embedded />
+      ) : tab === "poses" ? (
         <PosesTab poses={poses} d={d} online={online} />
       ) : (
       <>

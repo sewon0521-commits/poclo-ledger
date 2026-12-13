@@ -533,7 +533,15 @@ pg === "home" ? (
                   />
                 </PricingCtx.Provider>
               ) : pg === "invoiceReq" ? (
-                <InvoiceRequestPage tx={tx} vendors={vendors} online={L.mode === "remote" && !!L.session} onPatchTxs={L.patchTxs} onBreakdown={openBreakdown} />
+                <InvoiceRequestPage
+                  tx={tx}
+                  vendors={vendors}
+                  online={L.mode === "remote" && !!L.session}
+                  onPatchTxs={L.patchTxs}
+                  onBreakdown={openBreakdown}
+                  // 12/14 세원 "세금계산서 대조는 하나로 합쳐줘" → 세 번째 탭
+                  compare={<InvoicePage embedded vendors={vendors} rows={tx} onRequestMessage={(vendor, text) => setRequest({ vendor, text, _k: Date.now() })} onBreakdown={openBreakdown} />}
+                />
               ) : pg === "tracker" ? (
                 <TrackerPage online={L.mode === "remote" && !!L.session} />
               ) : pg === "mallEvents" ? (

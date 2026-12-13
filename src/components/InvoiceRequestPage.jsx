@@ -486,7 +486,8 @@ function VatTab({ rows, month, sends, biz, onDone, onUndo }) {
 
 // ---------------------------------------------------------------- 화면
 
-export default function InvoiceRequestPage({ tx, vendors, online, onPatchTxs, onBreakdown }) {
+// 12/14 세원 "세금계산서 대조는 하나로 합쳐줘 — 계산서 발행 요청, 확인만 쓰고 있기는해" → compare(= <InvoicePage embedded />)를 세 번째 탭으로 받는다
+export default function InvoiceRequestPage({ tx, vendors, online, onPatchTxs, onBreakdown, compare = null }) {
   const months = useMemo(() => [...new Set(tx.map((t) => String(t.date || "").slice(0, 7)).filter(Boolean))].sort().reverse(), [tx]);
   const last = shiftMonth(dayKey().slice(0, 7), -1);
   const [month, setMonth] = useState(() => (months.includes(last) ? last : months[0] || last));
@@ -647,6 +648,7 @@ export default function InvoiceRequestPage({ tx, vendors, online, onPatchTxs, on
       )}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        {tab !== "compare" && (
         <select value={month} onChange={(e) => setMonth(e.target.value)} className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold">
           {[...new Set([month, ...months])].sort().reverse().map((m) => (
             <option key={m} value={m}>
@@ -654,21 +656,25 @@ export default function InvoiceRequestPage({ tx, vendors, online, onPatchTxs, on
             </option>
           ))}
         </select>
-        <div className="flex gap-1 rounded-xl bg-stone-100 p-1 text-sm">
+        )}
+        <div className="flex gap-1 overflow-x-auto rounded-xl bg-stone-100 p-1 text-sm [scrollbar-width:none]">
           {[
             ["inv", "계산서 챙기기"],
             ["vat", `거래처 부가세 송금${vatDue.length ? ` ${vatDue.length}` : ""}`],
+            ...(compare ? [["compare", "세금계산서 대조"]] : []),
           ].map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={"rounded-lg px-3 py-1.5 font-medium " + (tab === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500")}>
+            <button key={k} type="button" onClick={() => setTab(k)} className={"shrink-0 rounded-lg px-3 py-1.5 font-medium whitespace-nowrap " + (tab === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500")}>
               {label}
             </button>
           ))}
         </div>
       </div>
 
-      <BizCard key={JSON.stringify(biz)} biz={biz} onSave={saveBiz} online={online} />
+      {tab !== "compare" && <BizCard key={JSON.stringify(biz)} biz={biz} onSave={saveBiz} online={online} />}
 
-      {tab === "vat" ? (
+      {tab === "compare" && compare ? (
+        compare
+      ) : tab === "vat" ? (
         <VatTab key={month} rows={board} month={month} sends={sends} biz={biz} onDone={vatDoneAll} onUndo={vatUndo} />
       ) : (
         <>

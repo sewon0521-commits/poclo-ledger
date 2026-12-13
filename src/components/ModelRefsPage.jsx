@@ -505,7 +505,8 @@ function RefSetSheet({ init, isNew, d, online, sets, onClose }) {
   );
 }
 
-export default function ModelRefsPage({ d, online }) {
+// 12/14 촬영 관리 안 탭으로 들어가면 embedded — 큰 제목은 빼고 설명·새 모음 단추만
+export default function ModelRefsPage({ d, online, embedded = false }) {
   const sets = useRefSets(online);
   const [open, setOpen] = useState(null); // {x, isNew}
   const [thumbs, setThumbs] = useState({});
@@ -530,8 +531,8 @@ export default function ModelRefsPage({ d, online }) {
     <div>
       <div className="mb-4 flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-xl font-bold text-stone-900">모델 레퍼런스</h2>
-          <p className="mt-0.5 text-sm text-stone-500">포즈 사진 · 영상 레퍼런스를 의류 카테고리로 나눠 모아 링크로 보내요. 모델은 로그인 없이 봐요.</p>
+          {!embedded && <h2 className="text-xl font-bold text-stone-900">모델 레퍼런스</h2>}
+          <p className={(embedded ? "" : "mt-0.5 ") + "text-sm text-stone-500"}>포즈 사진 · 영상 레퍼런스를 의류 카테고리로 나눠 모아 링크로 보내요. 모델은 로그인 없이 봐요.</p>
         </div>
         <button type="button" onClick={make} className="flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-700 px-3.5 py-2.5 text-sm font-semibold text-white">
           <Plus size={16} /> 새 모음

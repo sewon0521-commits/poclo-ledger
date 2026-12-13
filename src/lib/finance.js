@@ -40,7 +40,41 @@ export const CATS = [
   { k: "대출 원금", type: "skip" },
   { k: "대표·개인", type: "skip" },
 ];
-const TYPE_OF = Object.fromEntries(CATS.map((c) => [c.k, c.type]));
+const BASE_TYPE = Object.fromEntries(CATS.map((c) => [c.k, c.type]));
+let TYPE_OF = BASE_TYPE;
+
+// 12/14 세원 "자동 분류에 기타 내가 직접 적을 수 있는 칸을 만들어줘" — 계정과목 고르기 맨 아래 '기타 — 직접 적기'.
+// 직접 만든 계정과목은 finance_rules.cats [{k, type:"income"|"expense"|"skip", at}] 에 남는다(규칙과 같은 키 — 다른 기기에도 같이).
+// catType 이 모듈 안 표를 보므로 화면이 그리기 전에 setCustomCats(rules.cats) 를 불러 둔다(FinancePage useFinance). AI 분류(api/finance.js)는 고정 20개만 고른다.
+export const CAT_TYPES = [
+  ["income", "수입"],
+  ["expense", "지출"],
+  ["skip", "손익에서 빼기"],
+];
+const TYPE_KEYS = CAT_TYPES.map((t) => t[0]);
+export const CUSTOM_MAX = 20; // 이름 글자 수
+let CUSTOM = [];
+let CUSTOM_SIG = "[]";
+/** 직접 만든 계정과목 목록을 넣는다 — 바뀌었으면 true */
+export function setCustomCats(list) {
+  const seen = new Set();
+  const next = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    const k = String(c?.k || "").trim().slice(0, CUSTOM_MAX);
+    if (!k || k === "미분류" || BASE_TYPE[k] || seen.has(k) || !TYPE_KEYS.includes(c.type)) continue;
+    seen.add(k);
+    next.push({ k, type: c.type, custom: true });
+  }
+  const sig = JSON.stringify(next);
+  if (sig === CUSTOM_SIG) return false;
+  CUSTOM = next;
+  CUSTOM_SIG = sig;
+  TYPE_OF = { ...BASE_TYPE, ...Object.fromEntries(next.map((c) => [c.k, c.type])) };
+  return true;
+}
+export const customCats = () => CUSTOM;
+export const allCats = () => (CUSTOM.length ? [...CATS, ...CUSTOM] : CATS);
+export const isBaseCat = (k) => !!BASE_TYPE[k];
 export const catType = (k) => TYPE_OF[k] || "";
 
 export const INDEX_KEY = "finance_index";

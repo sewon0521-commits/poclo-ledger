@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Target, Rocket, Power, Trophy, Camera, ExternalLink, Crown } from "lucide-react";
-import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { changeKey, loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { won } from "../lib/sales";
-import { readStats, weekly, weekOf, RULES, STATUS, GUN } from "../lib/creatives";
+import { readStats, weekly, weekOf, RULES, STATUS, GUN, MODEL_FIX_KEY } from "../lib/creatives";
 import { codeOfName } from "../lib/reportPeriod";
 
 /**
@@ -154,7 +154,36 @@ function Thumb({ o, img, className }) {
   return <span className={"shrink-0 overflow-hidden rounded bg-stone-100 " + className}>{src && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} className="h-full w-full object-cover" />}</span>;
 }
 
-function Row({ o, img }) {
+// 12/14 모델 고르기 — 자동(상품 폴더 메모 '모델:' + 첫 촬영일)이 틀렸거나 두 명이면 여기서 정한다(settings creative_models)
+const PIN_MODELS = ["주현", "태은", "연서", "소휘", "지원"];
+
+function ModelPick({ o, onModel }) {
+  const pinned = o.modelHow === "fix";
+  const autoText = o.modelAuto.length ? o.modelAuto.join("·") : "없음";
+  const label = o.modelAmb ? `모델 확인 필요 (${o.models.join("·")})` : o.models.length ? `모델 ${o.models.join("·")}` : "모델 모름";
+  return (
+    <>
+      {" · "}
+      <select
+        value={pinned ? o.models[0] : ""}
+        onChange={(e) => onModel(o.id, e.target.value)}
+        aria-label="모델 고르기"
+        title={`자동 = 광고 상품 폴더 메모 '모델:' (${autoText})${o.modelHow === "date" ? " · 그 모델 첫 촬영일 전 광고라 뺐어요" : ""}`}
+        className={"rounded border px-0.5 py-0 text-[11px] outline-none focus:border-rose-500 " + (o.modelAmb ? "border-amber-300 bg-amber-50 font-semibold text-amber-800" : pinned ? "border-rose-200 bg-rose-50 text-rose-800" : "border-transparent bg-transparent text-stone-500 hover:border-stone-200")}
+      >
+        <option value="">{pinned ? `자동으로 (메모 ${autoText})` : label + (o.modelHow === "date" ? " · 날짜로 고침" : "")}</option>
+        {PIN_MODELS.map((m) => (
+          <option key={m} value={m}>
+            모델 {m}
+          </option>
+        ))}
+      </select>
+      {pinned && <span className="ml-0.5 text-[10px] text-rose-600">직접</span>}
+    </>
+  );
+}
+
+function Row({ o, img, onModel }) {
   const [label, tone] = STATUS[o.status];
   const gun = o.gun && GUN[o.gun];
   return (
@@ -175,7 +204,7 @@ function Row({ o, img }) {
             <span className="block text-[11px] text-stone-400">
               {md(o.created)} 만듦{o.kind && ` · ${o.kind}`}
               {o.maker && ` · ${o.maker}`}
-              {o.models.length > 0 && <span className="text-stone-500"> · 모델 {o.models.join("·")}</span>}
+              <ModelPick o={o} onModel={onModel} />
               {o.active ? <b className="ml-1 text-emerald-600">● 켜짐</b> : ""}
             </span>
           </span>
@@ -208,14 +237,17 @@ function Row({ o, img }) {
 }
 
 // 11/10 세원 "모델별로 묶어도 될듯" — 광고 상품 → 상품 폴더 메모 '모델:' (ads_live.py mdl). 광고 이름 끝 기연·병만·관호는 쇼만마 담당자라 모델이 아니다
+// 12/14 두 명이 붙은 소재(색마다 모델이 다른 상품)는 어느 모델에도 안 세고 '확인 필요'로 — 줄에서 모델을 고르면 그 모델로
 const MODELS = [
   ["주현", "이주현"],
   ["태은", "김태은"],
   ["연서", "남연서"],
+  ["소휘", "소휘"],
   ["지원", "예전(지원)"],
+  ["amb", "확인 필요"],
   ["none", "모름"],
 ];
-const hasModel = (o, m) => (m === "none" ? !o.models.length : o.models.includes(m));
+const hasModel = (o, m) => (m === "none" ? !o.models.length : m === "amb" ? o.modelAmb : !o.modelAmb && o.models[0] === m);
 
 /** 모델별 1군 구도 — 모델마다 👑 1군 · 구도 합격 수와 첫 장면. 구도를 말로 정리한 건 위키 1군-원칙.md '모델별 1군 구도' 표 */
 function ModelBoard({ stats, info, onPick }) {
@@ -234,7 +266,7 @@ function ModelBoard({ stats, info, onPick }) {
         <h3 className="flex items-center gap-1 text-sm font-bold text-stone-900">
           <Crown size={14} className="text-amber-600" /> 모델별 1군 구도
         </h3>
-        <span className="text-[11px] text-stone-400">광고 상품의 메모 '모델:' 기준 · 전체 기간 · 👑 먼저, 링크 CPC 낮은 순 · 누르면 그 모델 소재만 아래 표에</span>
+        <span className="text-[11px] text-stone-400">광고 상품 폴더 메모 '모델:' 기준(그 모델 첫 촬영일 전 광고는 뺌 · 두 명이면 '확인 필요') · 전체 기간 · 👑 먼저, 링크 CPC 낮은 순 · 누르면 그 모델 소재만 아래 표에</span>
       </div>
       <div className="divide-y divide-stone-100">
         {rows.map((r) => (
@@ -365,6 +397,8 @@ export default function CreativesPage({ online, fileUrls }) {
   const [q, setQ] = useState("");
   const [n, setN] = useState(50);
   const [model, setModel] = useState("");
+  const [fix, setFix] = useState({});
+  const [msg, setMsg] = useState("");
   const [span, setSpanState] = useState(readSpan);
   const setSpan = (v) => {
     setSpanState(v);
@@ -399,16 +433,40 @@ export default function CreativesPage({ online, fileUrls }) {
         setInfo(m);
       })
       .catch(() => {});
+    const loadFix = () =>
+      loadKey(MODEL_FIX_KEY, online, { map: {} })
+        .then((v) => alive && setFix(v?.map || {}))
+        .catch(() => {});
+    loadFix();
+    const off3 = onSettingsChange((k) => k === MODEL_FIX_KEY && loadFix());
     const off1 = onSettingsChange((k) => k === "meta_ad_stats" && load());
     const off2 = watchKeys(["meta_ad_stats"], load, 60000);
     return () => {
       alive = false;
       off1();
       off2();
+      off3();
     };
   }, [online]);
 
-  const stats = useMemo(() => readStats(raw), [raw]);
+  const stats = useMemo(() => readStats(raw, fix), [raw, fix]);
+  // 줄의 모델 고르기 — 화면 먼저, 저장은 뒤에서(둘이 같이 고쳐도 안 지워지게 changeKey)
+  const setPin = async (id, m) => {
+    const apply = (map) => {
+      const next = { ...(map || {}) };
+      if (m) next[id] = m;
+      else delete next[id];
+      return next;
+    };
+    setFix((cur) => apply(cur));
+    try {
+      const v = await changeKey(MODEL_FIX_KEY, online, (v) => ({ ...v, map: apply(v?.map) }), { map: {} });
+      setFix(v?.map || {});
+      setMsg("");
+    } catch (e) {
+      setMsg(e.message || "모델을 저장하지 못했어요.");
+    }
+  };
   const weeks = useMemo(() => weekly(stats, ads, 12), [stats, ads]);
   const thisWeek = weeks[weeks.length - 1];
   const last4 = weeks.slice(-5, -1);
@@ -477,6 +535,7 @@ export default function CreativesPage({ online, fileUrls }) {
           <Rules />
           <ModelBoard stats={stats} info={info} onPick={pickModel} />
 
+          {msg && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{msg}</p>}
           <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white">
             <div className="flex flex-wrap items-center gap-1.5 border-b border-stone-100 px-3 pt-2.5">
               <span className="text-[11px] font-semibold text-stone-500">모델</span>
@@ -533,7 +592,7 @@ export default function CreativesPage({ online, fileUrls }) {
                 </thead>
                 <tbody className="divide-y divide-stone-100">
                   {list.slice(0, n).map((o) => (
-                    <Row key={o.id} o={o} img={info[o.code]} />
+                    <Row key={o.id} o={o} img={info[o.code]} onModel={setPin} />
                   ))}
                   {!list.length && (
                     <tr>

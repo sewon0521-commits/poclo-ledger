@@ -13,7 +13,6 @@ import {
   Scale,
   TrendingUp,
   Clock,
-  Calculator,
   Clapperboard,
   GalleryHorizontal,
   Radar,
@@ -26,7 +25,6 @@ import {
   FileSpreadsheet,
   Music,
   CalendarDays,
-  BookMarked,
   Newspaper,
   ScanSearch,
   Trophy,
@@ -40,8 +38,6 @@ import {
   ChartColumn,
   HandCoins,
   SlidersHorizontal,
-  FolderHeart,
-  Gauge,
   Headset,
 } from "lucide-react";
 
@@ -96,12 +92,14 @@ export const SECTIONS = [
           // 10/6 세원: "넥스트팩 발주 변환기를 ERP 에 넣고 단가 칸에 단가를 넣어 줘" → 이지어드민 발주 → SO+ 붙여넣기. "일 카테고리로"
           { key: "soOrder", label: "SO+ 발주 변환", icon: FileSpreadsheet },
           // 11/17 밤 세원 "미송 + 리드타임 계산기 … 팔리는 거 보고 다시 잡으면 되지" (components/OrderCalcPage.jsx, lib/orderCalc.js)
-          { key: "orderCalc", label: "발주 계산기", icon: Calculator },
+          // 12/14 세원 "발주 계산기도 뭐 안봐서 그냥 숨겨주고 … 이건 지금 별로 확 안와닿아서 걍 싹다 갈아엎는게 나을듯?" → 숨김(화면은 남김, 미송 계산기로 다시 짤 때까지)
+          // { key: "orderCalc", label: "발주 계산기", icon: Calculator }, (되살릴 땐 lucide Calculator 가져오기)
           // 10/17 세원: "재구매 쿠폰·이벤트를 배너로 알리는 계획을 짜는 틀 — 이벤트 캘린더"
           // 11/25 세원 "마케팅 캘린더 — 이벤트 캘린더랑 합치는 게 맞아 보여" → 이름만 바꾸고 화면 키(events)는 그대로 (lib/mktCalendar.js)
           { key: "events", label: "마케팅 캘린더", icon: CalendarDays },
           // 11/8 세원: "포클로 물류 업무 메뉴얼 노션 참고해서 erp에 하나 만들어 줘 나중에 쓰게. 노션 구독 해지하려고" (components/ManualPage.jsx)
-          { key: "manual", label: "매뉴얼", icon: BookMarked },
+          // 12/14 세원 "메뉴얼은 진짜 나중에 진행할거고 그때 맞출까? 숨겨줘." → 숨김(화면·자료는 남김)
+          // { key: "manual", label: "매뉴얼", icon: BookMarked }, (되살릴 땐 lucide BookMarked 가져오기)
           // 10/13 세원: CS 자동화 영상·PDF — "포클로 일 칸에 CS 관리를 할 수 있는 칸"
           // 10/16 세원: "카톡·톡톡 같은 걸 못 읽으면 그냥 안 하는 게 낫다" → 메뉴에서 숨김(화면·코드는 남김, 다시 쓰려면 이 줄 주석만 풀면 됨)
           // 11/10 세원 "cs는 그냥 일단 진행해줘 — 너가 답변 만들어 놓고 내가 확인·수정, 버튼 하나 누르면 쫙 보내게" → 다시 켬(반자동 CS 초안함)
@@ -132,8 +130,9 @@ export const SECTIONS = [
           { key: "sales", label: "포클로 매출 장부", icon: TrendingUp },
           { key: "pnl", label: "손익", icon: Scale },
           // 11/9 세원: 쇼필공 강의 "터질 때 광고비를 많이 써야 — ROAS 는 떨어져도 남는 순수익은 커진다" 맞는지 확인 + ERP 로 (components/AdScalePage.jsx)
-          { key: "adScale", label: "광고 증액 판단", icon: Gauge },
-          { key: "pricing", label: "판매가 계산기", icon: Calculator },
+          // 12/14 세원 "광고 증액 판단 이거 잘 안보고 있긴해 … 걍 숨겨도 될듯. 판매가 계산기도 마찬가지 — 상품 등록할 때 거기서 적어서" → 둘 다 숨김(화면은 남김, 판매가는 신상 관리 상품 창에서)
+          // { key: "adScale", label: "광고 증액 판단", icon: Gauge },
+          // { key: "pricing", label: "판매가 계산기", icon: Calculator }, (되살릴 땐 lucide Gauge·Calculator 가져오기)
         ],
       },
       {
@@ -151,7 +150,8 @@ export const SECTIONS = [
           // 11/8 세원: "카페24 페이먼츠, 네이버페이(주문형·결제형), 카카오 정산주기 계산 — 돈이 언제 들어오고 언제 도는지 정확하게" (components/SettlePage.jsx)
           { key: "settle", label: "정산 달력", icon: CalendarDays },
           { key: "invoiceReq", label: "계산서 발행 요청·확인", icon: FileCheck },
-          { key: "invoice", label: "세금계산서 대조", icon: Scale },
+          // 12/14 세원 "세금계산서 대조는 하나로 합쳐줘. 계산서 발행 요청, 확인만 쓰고 있기는해" → 계산서 발행 요청·확인 안 세 번째 탭으로(화면 키 invoice 는 남김)
+          // { key: "invoice", label: "세금계산서 대조", icon: Scale },
         ],
       },
       // 10/1 세원: "어떤 사이트를 구독하고 있고 어디서 금액이 나가는지 한 번에"
@@ -190,7 +190,8 @@ export const SECTIONS = [
           // 10/25 세원: "소싱 관리랑 촬영 관리랑 따로 · 모델은 촬영 관리만" → 촬영일마다 코디·스타일링·시간·장소, 모델에게는 촬영 시트 링크(components/ShootDays.jsx)
           { key: "shootDays", label: "촬영 관리", icon: CalendarCheck },
           // 11/1 세원: "모델들한테 보낼 사진 레퍼런스랑 영상 레퍼런스 모아서 보내 주고 싶어, 모델 기본 가이드 외에" (components/ModelRefsPage.jsx)
-          { key: "shootModelRefs", label: "모델 레퍼런스", icon: FolderHeart },
+          // 12/14 세원 "모델 레퍼런스 … 하나로 합쳐줘" → 촬영 관리 안 세 번째 탭 '모델 레퍼런스'로(모델에게 보내는 시트·링크끼리, 화면 키는 남김)
+          // { key: "shootModelRefs", label: "모델 레퍼런스", icon: FolderHeart },
         ],
       },
     ],

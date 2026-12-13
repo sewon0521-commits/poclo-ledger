@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { todayISO } from "../lib/calc";
+import { createPortal } from "react-dom";
 import {
   ArrowLeftRight,
   Banknote,
@@ -18,6 +20,7 @@ import {
   Megaphone,
   MoreHorizontal,
   Paperclip,
+  PencilLine,
   Percent,
   Printer,
   Receipt,
@@ -47,11 +50,14 @@ import { daysUntil, monthly, nextPay } from "../lib/subs";
 import { Sheet, SheetHead } from "./ShootBits";
 import {
   CATS,
+  CAT_TYPES,
   COST_KINDS,
+  CUSTOM_MAX,
   FEE_NAME,
   INDEX_KEY,
   RULES_KEY,
   addRows,
+  allCats,
   askContext,
   askEstimate,
   asksOf,
@@ -59,9 +65,11 @@ import {
   catType,
   channelsOf,
   costSplit,
+  customCats,
   dailyReport,
   dailyText,
   groupByMonth,
+  isBaseCat,
   makeCtx,
   maskText,
   monthKey,
@@ -77,6 +85,7 @@ import {
   ruleKey,
   salesBoard,
   salesByMonth,
+  setCustomCats,
   shiftDay,
   shiftMonth,
   suggestsOf,
@@ -182,6 +191,18 @@ function useFinance(online) {
   const [loaded, setLoaded] = useState(!!MEM.index);
   const [msg, setMsg] = useState("");
   const haveMonths = useRef(new Set());
+  // 12/14 직접 만든 계정과목(rules.cats) — 화면이 catType 을 부르기 전에 넣어 둔다.
+  // 바뀌면 달 줄 배열을 새로 만들어 합계 memo 들이 다시 세게 한다(줄 자체는 그대로라 TxRow 는 안 다시 그림)
+  setCustomCats(rules.cats);
+  const cats = customCats();
+  const catsSig = JSON.stringify(cats);
+  const catsSeen = useRef(catsSig);
+  useEffect(() => {
+    if (catsSeen.current === catsSig) return;
+    catsSeen.current = catsSig;
+    // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
+    setData((cur) => Object.fromEntries(Object.entries(cur).map(([m, rows]) => [m, [...rows]])));
+  }, [catsSig]);
   useEffect(() => {
     MEM.index = index;
     MEM.rules = rules;
@@ -286,7 +307,7 @@ function useFinance(online) {
     },
     [online],
   );
-  return { index, rules, data, loaded, msg, setMsg, changeMonth, changeIndex, changeRules };
+  return { index, rules, cats, data, loaded, msg, setMsg, changeMonth, changeIndex, changeRules };
 }
 
 // ---------------------------------------------------------------- 파일 넣기
@@ -363,30 +384,163 @@ function EmptyDrop({ busy, drag, onPick }) {
 
 // ---------------------------------------------------------------- 계정과목 · 거래 줄
 
-function CatSelect({ value, onChange }) {
-  const Icon = CAT_ICON[value] || CircleHelp;
+// 12/14 세원 "자동 분류에 기타 내가 직접 적을 수 있는 칸을 만들어줘" — 고르기 맨 아래 '기타 — 직접 적기…'.
+// 거래 줄(TxRow)이 contentVisibility 라 그 안에 fixed 창을 두면 잘린다 → 창은 body 에 portal.
+const CatCtx = createContext({ custom: [], add: null, drop: null, use: {} });
+const CUSTOM_PICK = "__custom";
+
+function CatSelect({ value, onChange, amt }) {
+  const { custom, add } = useContext(CatCtx);
+  const [making, setMaking] = useState(false);
+  const mine = !!value && !isBaseCat(value);
+  const known = !value || !mine || custom.some((c) => c.k === value);
+  const Icon = CAT_ICON[value] || (mine ? PencilLine : CircleHelp);
   return (
     <span className="relative block min-w-0">
       <Icon size={14} className={"pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 " + (value ? "text-stone-500" : "text-amber-700")} />
-      <select value={value || ""} onChange={(e) => onChange(e.target.value)} aria-label="계정과목" className={"w-full min-w-0 rounded-lg border py-1.5 pr-1 pl-7 text-sm outline-none focus:border-rose-600 " + (value ? "border-stone-200 bg-white text-stone-800" : "border-amber-300 bg-amber-50 text-amber-800")}>
+      <select
+        value={value || ""}
+        onChange={(e) => (e.target.value === CUSTOM_PICK ? setMaking(true) : onChange(e.target.value))}
+        aria-label="계정과목"
+        className={"w-full min-w-0 rounded-lg border py-1.5 pr-1 pl-7 text-sm outline-none focus:border-rose-600 " + (value ? "border-stone-200 bg-white text-stone-800" : "border-amber-300 bg-amber-50 text-amber-800")}
+      >
         <option value="">미분류</option>
-        <optgroup label="수입">
-          {CATS.filter((c) => c.type === "income").map((c) => (
-            <option key={c.k}>{c.k}</option>
-          ))}
-        </optgroup>
-        <optgroup label="지출">
-          {CATS.filter((c) => c.type === "expense").map((c) => (
-            <option key={c.k}>{c.k}</option>
-          ))}
-        </optgroup>
-        <optgroup label="손익에서 빼기">
-          {CATS.filter((c) => c.type === "skip").map((c) => (
-            <option key={c.k}>{c.k}</option>
-          ))}
-        </optgroup>
+        {!known && <option value={value}>{value}</option>}
+        {CAT_TYPES.map(([t, label]) => (
+          <optgroup key={t} label={label}>
+            {CATS.filter((c) => c.type === t).map((c) => (
+              <option key={c.k}>{c.k}</option>
+            ))}
+            {custom
+              .filter((c) => c.type === t)
+              .map((c) => (
+                <option key={c.k} value={c.k}>
+                  {c.k} ✎
+                </option>
+              ))}
+          </optgroup>
+        ))}
+        {add && <option value={CUSTOM_PICK}>✎ 기타 — 직접 적기…</option>}
       </select>
+      {making &&
+        createPortal(
+          <CustomCat
+            amt={amt}
+            onClose={() => setMaking(false)}
+            onPick={(k) => {
+              setMaking(false);
+              onChange(k);
+            }}
+          />,
+          document.body,
+        )}
     </span>
+  );
+}
+
+/** 계정과목 직접 적기 창 — 이름 + 수입/지출/손익에서 빼기. 쓰는 거래가 없는 것만 지울 수 있다 */
+function CustomCat({ amt, onClose, onPick }) {
+  const { custom, add, drop, use } = useContext(CatCtx);
+  const [name, setName] = useState("");
+  const [type, setType] = useState(amt > 0 ? "income" : "expense");
+  const k = name.trim().slice(0, CUSTOM_MAX);
+  const base = k && isBaseCat(k);
+  const same = custom.find((c) => c.k === k);
+  const bad = !k || k === "미분류" || k === CUSTOM_PICK;
+  useEffect(() => {
+    // 부모 창(거래 자세히)까지 Esc 로 닫히지 않게 — window 캡처에서 먼저 받고 멈춘다
+    const key = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  const save = () => {
+    if (bad) return;
+    if (!base && !same) add?.(k, type);
+    onPick(k);
+  };
+  return (
+    <div className="backdrop-in fixed inset-0 z-[60] flex items-end justify-center bg-stone-900/50 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="계정과목 직접 적기">
+      <button type="button" aria-label="닫기" onClick={onClose} className="absolute inset-0 cursor-default" />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+        className="sheet relative z-10 w-full max-w-sm rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-4"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="font-semibold text-stone-900">계정과목 직접 적기</h3>
+          <button type="button" onClick={onClose} aria-label="닫기" className="-m-1 p-1 text-stone-400 hover:text-stone-700">
+            <X size={18} />
+          </button>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-stone-500">이름</span>
+          <input autoFocus value={name} maxLength={CUSTOM_MAX} onChange={(e) => setName(e.target.value)} placeholder="예: 촬영 소품, 샘플비, 교육비" className={FIELD + " w-full"} />
+        </label>
+        <div className="mt-3">
+          <span className="mb-1 block text-xs font-semibold text-stone-500">어디에 넣을까요?</span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {CAT_TYPES.map(([t, label]) => (
+              <button
+                key={t}
+                type="button"
+                disabled={base || !!same}
+                onClick={() => setType(t)}
+                aria-pressed={type === t}
+                className={"rounded-lg border px-2 py-2 text-xs font-semibold transition disabled:opacity-40 " + (type === t ? "border-rose-700 bg-rose-700 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-stone-400">
+            {base
+              ? "이미 있는 계정과목이에요 — 그걸로 골라요."
+              : same
+                ? `이미 직접 만든 계정과목이에요(${CAT_TYPES.find((x) => x[0] === same.type)?.[1]}) — 그걸로 골라요.`
+                : type === "skip"
+                  ? "카드값·내 계좌 이동처럼 손익에 안 들어가요."
+                  : type === "income"
+                    ? "수입 합계·손익에 들어가요."
+                    : "지출 합계·손익에 들어가요. 고정비·변동비는 분석 화면에서 옮길 수 있어요."}
+          </p>
+        </div>
+        <button type="submit" disabled={bad} className="mt-4 w-full rounded-xl bg-rose-700 py-2.5 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-40">
+          {bad ? "이름을 적어 주세요" : base || same ? `'${k}'(으)로 고르기` : `'${k}' 만들고 고르기`}
+        </button>
+        {custom.length > 0 && (
+          <div className="mt-4 border-t border-stone-100 pt-3">
+            <div className="mb-1.5 text-xs font-semibold text-stone-500">직접 만든 계정과목</div>
+            <ul className="space-y-1">
+              {custom.map((c) => {
+                const n = use?.[c.k] || 0;
+                return (
+                  <li key={c.k} className="flex items-center gap-2 text-sm">
+                    <button type="button" onClick={() => onPick(c.k)} className="min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-left text-stone-800 hover:bg-stone-100">
+                      {c.k}
+                      <span className="ml-1.5 text-[11px] text-stone-400">
+                        {CAT_TYPES.find((x) => x[0] === c.type)?.[1]} · {n ? `${n}건` : "아직 안 씀"}
+                      </span>
+                    </button>
+                    {!n && drop && (
+                      <button type="button" onClick={() => drop(c.k)} aria-label={`${c.k} 지우기`} title="쓰는 거래·규칙이 없어서 지울 수 있어요" className="shrink-0 rounded-lg p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-700">
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </form>
+    </div>
   );
 }
 
@@ -394,6 +548,7 @@ const BY_LABEL = { rule: "내 규칙", erp: "거래처", ai: "AI" };
 const GRID = "@3xl:grid-cols-[3.25rem_minmax(0,1fr)_7.5rem_10.5rem_4.75rem]";
 
 const TxRow = memo(function TxRow({ r, onCat, onOk, onOpen }) {
+  useContext(CatCtx); // 직접 만든 계정과목이 바뀌면 다시 그림(skip 색)
   const skip = catType(r.cat) === "skip";
   return (
     <li style={{ contentVisibility: "auto", containIntrinsicSize: "auto 60px" }} className={"grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2.5 @3xl:py-2 " + GRID + " " + (r.ok ? "bg-stone-50/70" : "")}>
@@ -426,7 +581,7 @@ const TxRow = memo(function TxRow({ r, onCat, onOk, onOpen }) {
         )}
       </div>
       <div className="min-w-0">
-        <CatSelect value={r.cat} onChange={(cat) => onCat(r, cat)} />
+        <CatSelect value={r.cat} amt={r.amt} onChange={(cat) => onCat(r, cat)} />
         {(BY_LABEL[r.by] || r.sure === "low") && <div className={"mt-0.5 truncate text-[10px] " + (r.sure === "low" ? "font-medium text-amber-700" : "text-stone-400")}>{r.sure === "low" ? "AI 추정 — 확인해 주세요" : BY_LABEL[r.by]}</div>}
       </div>
       <div className="flex justify-end gap-0.5">
@@ -479,7 +634,7 @@ function TxDetail({ r, allRows, allTags, onCat, onPatch, onClose }) {
         </div>
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-stone-500">계정과목</span>
-          <CatSelect value={r.cat} onChange={(cat) => onCat(r, cat)} />
+          <CatSelect value={r.cat} amt={r.amt} onChange={(cat) => onCat(r, cat)} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-stone-500">메모 · 사유</span>
@@ -1092,7 +1247,7 @@ function TxView({ F }) {
         </select>
         <select value={cat} onChange={(e) => set({ cat: e.target.value })} aria-label="계정과목 거르기" className={FIELD}>
           <option value="">계정과목 전부</option>
-          {CATS.map((c) => (
+          {allCats().map((c) => (
             <option key={c.k}>{c.k}</option>
           ))}
         </select>
@@ -1605,7 +1760,7 @@ function RulesView({ F }) {
 const NOTE_MS = 8000;
 
 export default function FinancePage({ view = "finance", online, vendors, tx, pricing, salesRows, salesConf, onPage }) {
-  const { index, rules, data, loaded, msg, setMsg, changeMonth, changeIndex, changeRules } = useFinance(online);
+  const { index, rules, cats, data, loaded, msg, setMsg, changeMonth, changeIndex, changeRules } = useFinance(online);
   const [picked, setPicked] = useState(() => remember(MONTH_KEY, ""));
   const [filter, setFilter] = useState(() => {
     const f = nextFilter || { view: "todo", src: "", cat: "", q: "" };
@@ -1662,6 +1817,24 @@ export default function FinancePage({ view = "finance", online, vendors, tx, pri
   const lastBankDay = useMemo(() => allRows.reduce((a, r) => (r.s === "bank" && r.d > a ? r.d : a), ""), [allRows]);
   const day = dayPicked || lastBankDay || new Date().toISOString().slice(0, 10);
   const allTags = useMemo(() => [...new Set(allRows.flatMap((r) => r.tags || []))], [allRows]);
+  // 12/14 직접 만든 계정과목 — 쓰는 거래·규칙 수(0 이면 지울 수 있음)
+  const catUse = useMemo(() => {
+    const m = {};
+    const hit = (c) => c && !isBaseCat(c) && (m[c] = (m[c] || 0) + 1);
+    for (const r of allRows) hit(r.cat);
+    for (const v of Object.values(rules.rules || {})) hit(v?.cat);
+    for (const w of rules.words || []) hit(w.cat);
+    return m;
+  }, [allRows, rules]);
+  const addCat = useCallback(
+    (k, type) => {
+      const at = todayISO(); // 이 기기 날짜 — toISOString 은 새벽 9시 전엔 어제가 된다
+      changeRules((v) => ({ ...v, cats: [...(v.cats || []).filter((c) => c.k !== k), { k, type, at }] }));
+    },
+    [changeRules],
+  );
+  const dropCat = useCallback((k) => changeRules((v) => ({ ...v, cats: (v.cats || []).filter((c) => c.k !== k) })), [changeRules]);
+  const catCtx = useMemo(() => ({ custom: cats, add: addCat, drop: dropCat, use: catUse }), [cats, addCat, dropCat, catUse]);
 
   // 여러 달에 걸친 고침 — 달 키마다 한 번씩
   const patchAll = useCallback(
@@ -1870,6 +2043,7 @@ export default function FinancePage({ view = "finance", online, vendors, tx, pri
   };
   const hasData = months.length > 0;
   return (
+    <CatCtx.Provider value={catCtx}>
     <div
       className="@container"
       onDragOver={(e) => {
@@ -1969,5 +2143,6 @@ export default function FinancePage({ view = "finance", online, vendors, tx, pri
       )}
       {detail && <TxDetail key={detail.id} r={detail} allRows={allRows} allTags={allTags} onCat={onCat} onPatch={onPatch} onClose={() => setDetailId(null)} />}
     </div>
+    </CatCtx.Provider>
   );
 }

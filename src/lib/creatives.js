@@ -49,8 +49,32 @@ export const STATUS = {
   off: ["꺼짐", "bg-stone-100 text-stone-400"],
 };
 
+// 12/14 세원 "소재 성적표에 이주현, 김태은 이걸 잘 못나누는 것 같은데? 김태은에 이주현이 있고 그러네?? 이거 뭘로 판단하는거야? 고쳐야"
+// 모델은 광고 이름이 아니라 광고 상품의 상품 폴더 메모 '모델:' 줄에서 온다(사무실 PC ads_live.py → mdl).
+// 메모는 '지금' 상품 폴더 기준이라 ① 예전 광고(그 모델이 오기 전)에 새 모델이 붙고 ② 색마다 모델이 다르면 '주현,태은' 두 명이 붙었다.
+// → ① 그 모델 첫 촬영일보다 먼저 만든 광고에서는 그 모델을 뺀다(10/28 전 광고가 비면 예전 모델 지원)
+//   ② 두 명 이상 남으면 '확인 필요' — 어느 모델 칸에도 안 세고, 줄의 모델 고르기로 정하면 그 값(settings creative_models)
+export const MODEL_START = { 주현: "2026-10-28", 다현: "2026-10-28", 연서: "2026-10-30", 소휘: "2026-11-03", 태은: "2026-11-07" };
+const NEW_MODELS_FROM = "2026-10-28"; // 이날 전 광고는 예전 모델(지원)
+export const MODEL_FIX_KEY = "creative_models"; // {map: {광고 id: "태은"}}
+
+/** 소재 하나의 모델 — {models, auto, how: "fix" | "date" | "memo" | "", amb} */
+export function modelOf(o, fix) {
+  const auto = String(o.mdl || "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const pin = fix?.[o.id];
+  if (pin) return { models: [pin], auto, how: "fix", amb: false };
+  const day = String(o.created || "").slice(0, 10);
+  let models = day ? auto.filter((m) => !MODEL_START[m] || day >= MODEL_START[m]) : auto;
+  const how = models.length < auto.length ? "date" : auto.length ? "memo" : "";
+  if (!models.length && auto.length && day && day < NEW_MODELS_FROM) models = ["지원"];
+  return { models, auto, how, amb: models.length > 1 };
+}
+
 /** 줄 배열 → 소재 객체 + 판정 */
-export function readStats(v) {
+export function readStats(v, fix) {
   const f = v?.fields || [];
   return (v?.rows || []).map((r) => {
     const o = Object.fromEntries(f.map((k, i) => [k, r[i]]));
@@ -69,7 +93,11 @@ export function readStats(v) {
     o.lcpc = o.lc ? o.spend / o.lc : null; // 링크 CPC (11/10)
     o.roas1 = o.spend ? (o.pv1 || 0) / o.spend : 0; // 클릭 후 1일 ROAS
     o.gun = gunOf(o);
-    o.models = String(o.mdl || "").split(",").filter(Boolean); // 상품 폴더 메모 '모델:' (ads_live.py)
+    const m = modelOf(o, fix); // 상품 폴더 메모 '모델:' (ads_live.py) + 첫 촬영일 + 직접 고른 값
+    o.models = m.models;
+    o.modelAuto = m.auto;
+    o.modelHow = m.how;
+    o.modelAmb = m.amb;
     return o;
   });
 }

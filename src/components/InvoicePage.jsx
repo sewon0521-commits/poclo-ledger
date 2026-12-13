@@ -68,7 +68,8 @@ function VendorRow({ v, checked, onToggle, onRequest, onOpen }) {
  * 홈택스에서 실제 발행 내역을 자동으로 가져오는 것은 아직 안 한다(TODO.md 참고).
  * 지금은 앱에 기록한 '계산서 받음' 체크가 기준이다.
  */
-export default function InvoicePage({ vendors, rows, onRequestMessage, onBreakdown }) {
+// 12/14 세원 "세금계산서 대조는 하나로 합쳐줘" → 계산서 발행 요청·확인의 세 번째 탭 안에 들어간다(embedded = 머리 제목 없이)
+export default function InvoicePage({ vendors, rows, onRequestMessage, onBreakdown, embedded = false }) {
   const [preset, setPreset] = useState("month");
   const [custom, setCustom] = useState(rangeOf("month"));
   const [picked, setPicked] = useState(() => new Set());
@@ -115,12 +116,16 @@ export default function InvoicePage({ vendors, rows, onRequestMessage, onBreakdo
 
   return (
     <div>
-      <div className="mb-4">
-        <h2 className="text-xl font-bold text-stone-900">세금계산서 대조</h2>
-        <p className="mt-0.5 text-sm text-stone-500">
-          부가세를 아직 안 낸 거래처를 모아서 보여줘요. 체크한 곳만 위에서 합산됩니다.
-        </p>
-      </div>
+      {embedded ? (
+        <p className="mb-3 text-sm text-stone-500">부가세를 아직 안 낸 거래처를 모아서 보여줘요. 체크한 곳만 위에서 합산됩니다.</p>
+      ) : (
+        <div className="mb-4">
+          <h2 className="text-xl font-bold text-stone-900">세금계산서 대조</h2>
+          <p className="mt-0.5 text-sm text-stone-500">
+            부가세를 아직 안 낸 거래처를 모아서 보여줘요. 체크한 곳만 위에서 합산됩니다.
+          </p>
+        </div>
+      )}
 
       {/* 10/2 세원: "계산서 받을 곳 위에 있는 전부를 고정 — 하나씩 체크하면서 위 숫자를 보는데 스크롤해서 체크하고 올라가서 보는 게 불편" */}
       <div className="sticky top-0 z-20 -mx-4 border-b border-stone-200 bg-stone-50 px-4 pt-2 pb-2 sm:-mx-6 sm:px-6">
