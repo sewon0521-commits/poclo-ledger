@@ -24,6 +24,7 @@
 //    returning, hold, packed, packedOn, paid, returnedOn, returnDays,
 //    buyQty,                               // 사입 수량 (대납금 = 도매가 × 수량)
 //    trashedOn,                            // 휴지통에 버린 날 (stage "trash") — 다시 담으면 막는다
+//    rounds:[{on, sourcedOn, askedOn, arrivedOn, doneOn, returnedOn, paid…}], resampledOn,  // 업데이트 완료 뒤 다시 요청한 지난 샘플 (resample)
 //    notes:[{by, text, at}], createdAt}
 
 import { dayKey, shiftDay } from "./journal";
@@ -170,7 +171,45 @@ export const changedOf = (next, prev) =>
       .map((k) => [k, next[k]]),
   );
 
+/**
+ * 샘플 다시 요청 (12/14 세원: "샘플을 재요청하는 경우가 있거든? 근데 해당 상품이 이미 업데이트 완료로 가 있으면
+ *   정보를 저장한 채로 다시 요청으로 보낼 수 있는 걸 만들어 줄 수 있을까?")
+ * 업데이트 완료 → 요청으로 옮길 때 moveTo 가 이걸 쓴다(카드 '샘플 재요청' · 상품 창 단계 고르기 둘 다).
+ * 상품 정보(이름·거래처·사진·색상·사이즈·실측·착용정보·판매가·우리 상품명·촬영 차수·디테일컷·댓글)는 그대로 두고,
+ * 지난 샘플 한 바퀴(소싱~반납·결제)의 날짜만 rounds 에 남긴 뒤 비운다 — 안 비우면 '입고 완료'가 옛 입고일을 다시 쓰고
+ * (moveTo 는 x.arrivedOn || today) 옛 반납일 때문에 새 샘플이 반납·결제 예정에 안 뜬다(closed).
+ * 소싱한 날은 오늘 — 요청 탭 오늘 소싱 묶음에 뜬다. ⚠ retryOn(거래처가 '나중에 다시 요청해 달라'고 한 날)과는 다른 것.
+ */
+const ROUND_KEYS = ["asked", "askedOn", "pickup", "retryOn", "refused", "refusedOn", "refusedWhy", "arrivedOn", "arrivedOpts", "pickedOn", "shotOn", "doneOn",
+  "returning", "hold", "packed", "packedOn", "paid", "returnedOn", "extensions", "extendAskedOn", "backOn", "backFrom", "settle", "settledOn"];
+const emptyOf = (v) => (typeof v === "boolean" ? false : Array.isArray(v) ? [] : v && typeof v === "object" ? null : "");
+const filledV = (v) => !(v == null || v === "" || v === false || (Array.isArray(v) && !v.length));
+export function resample(x, today = dayKey()) {
+  const round = { on: today, sourcedOn: sourcedOf(x) };
+  const p = { stage: "request", sourcedOn: today, resampledOn: today };
+  for (const k of ROUND_KEYS) {
+    if (!filledV(x[k])) continue;
+    round[k] = x[k];
+    p[k] = emptyOf(x[k]);
+  }
+  p.rounds = [...(x.rounds || []), Object.fromEntries(Object.entries(round).filter(([, v]) => filledV(v)))];
+  return { ...x, ...p };
+}
+/** 지난 샘플 한 줄 — '1차 소싱 10/1 · 입고 10/3 · 완료 10/20 · 반납 10/14' */
+export function roundLine(r, i) {
+  const m = (k) => (k ? `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}` : "");
+  const bits = [
+    r.sourcedOn && `소싱 ${m(r.sourcedOn)}`,
+    r.arrivedOn && `입고 ${m(r.arrivedOn)}`,
+    r.doneOn && `완료 ${m(r.doneOn)}`,
+    r.returnedOn && `반납 ${m(r.returnedOn)}`,
+    r.paid && `결제${r.paid.on ? ` ${m(r.paid.on)}` : ""}`,
+  ].filter(Boolean);
+  return `${i + 1}차 ${bits.join(" · ") || "기록 없음"} → ${m(r.on)} 다시 요청`;
+}
+
 export function moveTo(x, stage, today = dayKey()) {
+  if (stage === "request" && x.stage === "done") return resample(x, today);
   const p = { stage };
   // backFrom: 어디서 반납 등록했나 — 취소하면 그 단계로 (10/20 촬영 탭에서도 반납 등록)
   if (stage === "back") Object.assign(p, { returning: true, backOn: x.backOn || today, backFrom: x.stage === "back" ? x.backFrom || "" : x.stage });

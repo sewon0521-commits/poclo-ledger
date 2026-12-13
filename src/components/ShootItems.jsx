@@ -5,7 +5,7 @@ import { FIELD, md, won, upsert, remove, putPhoto, loadKey, onSettingsChange, wa
 import { starsOf, starLabel } from "../lib/lookStars";
 import { MeasureBox, MeasureSheet, WearBox } from "./MeasureBox";
 import { filled, wearSummary } from "../lib/measure";
-import { MODELS, modelsOf, sortModels, suggestModel, sourcedOf, STAGES, CHANNELS, RETURN_DAYS, shootsOf, withShoots, extendDays, extendText, fabricAsk, fabricText, stageName, normalize, closed, dueOf, daysLeft, dueLabel, paidLabel, moveTo, bookmarklet, cleanName, vendorName, findVendor, vendorFill, contactLines, contactOf, MSG_SLOT, requestText, askName, friendName, REFUSE_REASONS, refusalText, refusalsOf, buyAmount, changedOf, backTo, backToName, photosOf } from "../lib/sinsang";
+import { MODELS, modelsOf, sortModels, suggestModel, sourcedOf, STAGES, CHANNELS, RETURN_DAYS, shootsOf, withShoots, extendDays, extendText, fabricAsk, fabricText, stageName, normalize, closed, dueOf, daysLeft, dueLabel, paidLabel, moveTo, bookmarklet, cleanName, vendorName, findVendor, vendorFill, contactLines, contactOf, MSG_SLOT, requestText, askName, friendName, REFUSE_REASONS, refusalText, refusalsOf, buyAmount, changedOf, backTo, backToName, photosOf, roundLine } from "../lib/sinsang";
 import { descOf } from "../lib/shootDesc";
 import { dayKey, shiftDay, dayTitle } from "../lib/journal";
 import { newId } from "../lib/id";
@@ -134,31 +134,38 @@ function CardInfo({ x, line, copyName = false }) {
 /**
  * 우리 카페24 상품명 (12/10 세원: "우리가 상품명 지으면 erp에도 넣어줘. 매번 거래처 이름 물어보기 귀찮아서")
  * pocloName · c24No 는 poclo-cafe24/erp_name.py 가 넣는다(상품등록 창이 이름 정할 때·등록 끝날 때, 밤 1시 카페24 이름 따라가기).
- * 여기선 보기만 — 고치려면 카페24 상품명을 바꾸면 다음 날 따라온다.
+ * 12/12 세원: "우리 상품명을 넣는 칸이 없으면 안 찾아지잖아" → 등록 전 상품은 이 칸에 직접 적는다(창의 '저장'으로 저장 — 바뀐 칸만 씀).
+ * 등록된 상품(c24No)은 카페24 이름이 기준이라 보기만 — 카페24에서 바꾸면 다음 날 새벽 따라온다(erp_name.sync).
+ * 등록 전에 적어 둔 이름도 등록되면 밤 sync 가 카페24 이름으로 바꿔 잇는다(공급사 상품명·거래처로 확실히 맞을 때).
  */
-function PocloNameRow({ x }) {
+function PocloNameRow({ x, set }) {
   const [ok, setOk] = useState(false);
+  const reg = !!x.c24No && !!x.pocloName;
   return (
     <div className="space-y-1 sm:col-span-2">
-      <span className="text-xs font-semibold text-stone-500">우리 상품명 (카페24)</span>
-      <div className="flex items-center gap-2 rounded-xl bg-rose-50/60 px-3 py-2 text-sm ring-1 ring-rose-100">
-        <span className="min-w-0 flex-1 truncate font-medium text-stone-900" title={x.pocloName}>
-          {x.pocloName}
-          {x.c24No ? <span className="font-normal text-stone-400"> · #{x.c24No}</span> : <span className="font-normal text-stone-400"> · 등록 전</span>}
-        </span>
-        <button
-          type="button"
-          onClick={async () => {
-            if (await copy(x.pocloName)) {
-              setOk(true);
-              setTimeout(() => setOk(false), 1500);
-            }
-          }}
-          className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-stone-400 hover:text-stone-700"
-        >
-          {ok ? <Check size={12} /> : <Copy size={12} />} {ok ? "복사됨" : "복사"}
-        </button>
-        {x.c24No ? (
+      <span className="flex h-5 items-center justify-between gap-2 text-xs font-semibold text-stone-500">
+        {reg ? "우리 상품명 (카페24)" : "우리 상품명 — 정했으면 적어 두기"}
+        {x.pocloName ? (
+          <button
+            type="button"
+            onClick={async () => {
+              if (await copy(x.pocloName)) {
+                setOk(true);
+                setTimeout(() => setOk(false), 1500);
+              }
+            }}
+            className="flex items-center gap-0.5 font-medium text-stone-400 hover:text-stone-700"
+          >
+            {ok ? <Check size={11} /> : <Copy size={11} />} {ok ? "복사됨" : "복사"}
+          </button>
+        ) : null}
+      </span>
+      {reg ? (
+        <div className="flex items-center gap-2 rounded-xl bg-rose-50/60 px-3 py-2 text-sm ring-1 ring-rose-100">
+          <span className="min-w-0 flex-1 truncate font-medium text-stone-900" title={x.pocloName}>
+            {x.pocloName}
+            <span className="font-normal text-stone-400"> · #{x.c24No}</span>
+          </span>
           <a
             href={`https://ppoclo.kr/product/detail.html?product_no=${x.c24No}`}
             target="_blank"
@@ -167,8 +174,22 @@ function PocloNameRow({ x }) {
           >
             쇼핑몰 <ExternalLink size={12} />
           </a>
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <input
+          value={x.pocloName || ""}
+          onChange={(e) => set({ pocloName: e.target.value })}
+          onBlur={(e) => e.target.value !== e.target.value.trim() && set({ pocloName: e.target.value.trim() })}
+          title={x.pocloName || ""}
+          placeholder="예: 샤인 크링클 숄더백 (4color)"
+          className={FIELD}
+        />
+      )}
+      <p className="text-[11px] leading-snug text-stone-400">
+        {reg
+          ? "카페24 상품명을 따라가요 — 카페24에서 이름을 바꾸면 다음 날 새벽 여기도 바뀌어요."
+          : "적어 두면 찾기 칸에서 이 이름으로도 찾아요. 카페24에 등록되면 다음 날 새벽 카페24 이름으로 저절로 맞춰져요."}
+      </p>
     </div>
   );
 }
@@ -276,6 +297,12 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
             {x.packed && !x.returnedOn && <span className="rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white">포장 완료</span>}
             {x.paid && <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-medium text-white">결제함</span>}
             {x.returnedOn && <span className="rounded-full bg-stone-800/85 px-2 py-0.5 text-[10px] font-medium text-white">반납함</span>}
+            {/* 업데이트 완료 뒤 다시 요청한 상품 (12/14) — 몇 번째 샘플인지 */}
+            {x.rounds?.length > 0 && x.stage !== "done" && (
+              <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white" title={x.rounds.map(roundLine).join("\n")}>
+                {x.rounds.length + 1}차 샘플
+              </span>
+            )}
           </span>
           {x.memo && <span className="line-clamp-3 text-[11px] leading-snug font-medium whitespace-pre-line text-white [text-shadow:0_1px_2px_rgba(0,0,0,.6)]">{x.memo}</span>}
           </span>
@@ -373,6 +400,12 @@ export function ItemCard({ x, url, today, tab, onOpen, onPatch, onRefuse, onExte
                 )}
               </div>
             </>
+          )}
+          {/* 12/14 세원: "샘플을 재요청하는 경우 — 업데이트 완료로 가 있으면 정보를 저장한 채로 다시 요청으로" (lib/sinsang resample) */}
+          {tab === "done" && x.stage === "done" && (
+            <button type="button" onClick={go("request")} title="상품 정보는 그대로 두고 '요청'으로 보내요 — 지난 샘플 날짜(입고·반납 등)는 기록으로 남아요" className={SUB + " flex w-full items-center justify-center gap-1"}>
+              <Undo2 size={12} /> 샘플 재요청
+            </button>
           )}
           {tab === "returns" && (
             <>
@@ -940,7 +973,7 @@ export function ItemSheet({ item, d, online, vendors, onVendor, today, onClose, 
                   className={FIELD}
                 />
               </div>
-              {x.pocloName && <PocloNameRow x={x} />}
+              <PocloNameRow x={x} set={set} />
               {/* label 로 감싸면 제목을 누를 때 목록 단추가 같이 눌린다 — div 로 */}
               <div className="block space-y-1 text-sm">
                 <span className="text-xs font-semibold text-stone-500">거래처 (돈 › 거래처)</span>
@@ -1068,7 +1101,21 @@ export function ItemSheet({ item, d, online, vendors, onVendor, today, onClose, 
                   <option value="drop">보류·드랍</option>
                   <option value="trash">휴지통</option>
                 </select>
+                {x.stage === "done" && (
+                  <button type="button" onClick={() => set(moveTo(x, "request", today))} title="상품 정보는 그대로 두고 '요청'으로 — 지난 샘플 날짜(입고·반납 등)는 기록으로 남아요" className="flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50">
+                    <Undo2 size={12} /> 샘플 재요청
+                  </button>
+                )}
               </div>
+              {/* 업데이트 완료 뒤 다시 요청한 지난 샘플 (12/14, lib/sinsang resample) */}
+              {x.rounds?.length > 0 && (
+                <div className="rounded-lg bg-violet-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-violet-900">
+                  <b>지난 샘플</b>
+                  {x.rounds.map((r, i) => (
+                    <div key={i}>{roundLine(r, i)}</div>
+                  ))}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 <Toggle on={x.asked} onClick={() => set({ asked: !x.asked })}>
                   거래처 샘플 요청
