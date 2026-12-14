@@ -5,6 +5,7 @@ import { won } from "../lib/sales";
 import { dayTitle } from "../lib/journal";
 import { baseDay, compareSnaps, catBoard, topBand, daysBetween, detailWords, BANDS } from "../lib/tracker";
 import { Sheet, SheetHead } from "./ShootBits";
+import TrackerPick from "./TrackerPick";
 
 /**
  * 보고 › 사입 트래커 (2026-10-19, 위키 topics/보고-체계-설계.md).
@@ -841,6 +842,8 @@ export default function TrackerPage({ online }) {
           <Settings2 size={14} /> 경쟁몰 {conf.filter((m) => !m.off).length || allMalls.length}곳 관리
         </button>
       </div>
+
+      <TrackerPick online={online} day={day} />
 
       <Guide />
 
