@@ -2,9 +2,9 @@ import { useMemo, useRef, useState } from "react";
 import {
   X, Check, Plus, Trash2, ChevronDown, ChevronUp, Camera, ImageOff, Clock, Wallet, AlertTriangle,
 } from "lucide-react";
-import { won, VAT_RATE, itemsTotal, isPrepaid, MODES, KIND_TONE, kindOf, nextKind } from "../lib/calc";
+import { won, VAT_RATE, itemsTotal, isPrepaid, MODES, KIND_TONE, kindOf, nextKind, todayISO } from "../lib/calc";
 import { makeAccount, makeItem } from "../lib/store";
-import { pendingOf, defectOf, balanceBefore, balanceBasis, balanceText } from "../lib/pending";
+import { pendingOf, defectOf, balanceBefore, balanceBasis, balanceText, creditBoard } from "../lib/pending";
 import VendorPicker from "./VendorPicker";
 import HangulInput from "./HangulInput";
 
@@ -207,6 +207,26 @@ export default function TxForm({ seed, vendors, allTx = [], onSubmit, onCancel }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allTx, vendorId, vendors],
   );
+  // 이 거래처에 남은 매입금 — 미송·불량처럼 거래처만 고르면 매입금 칸에 바로 보인다 (12/17 세원).
+  // 고치고 있는 장끼 자신은 빼고 센다 → '지금 남은 돈' + 이 장끼에 적는 값 = 저장한 뒤 남는 돈.
+  const credit = useMemo(
+    () =>
+      vendorId
+        ? creditBoard(allTx.filter((t) => t.id !== seed.id), vendorNameOf, todayISO()).list.find(
+            (v) => v.vendorId === vendorId,
+          ) || null
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allTx, vendorId, vendors],
+  );
+  const creditLeft = credit?.balance || 0;
+  const creditAfter = creditLeft + numOf(creditAdd) - numOf(creditUse);
+  const creditTyped = numOf(creditAdd) > 0 || numOf(creditUse) > 0;
+  // 기한은 이 장끼에 새로 적은 게 있으면 그것, 없으면 원장에 마지막으로 적힌 것
+  const creditExpiryNow = creditExpiry || credit?.expiry || "";
+  const creditDays = creditExpiryNow
+    ? Math.round((new Date(creditExpiryNow + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000)
+    : null;
 
   // 전잔 → 당잔. 장끼와 같은 방향: 당잔 = 전잔 + 당일합계 − 현금입금 (양수 = 덜 냄, 음수 = 더 냄)
   // 셋 다 손으로 고칠 수 있다. 장끼에 찍힌 숫자가 기준이고, 앱은 어긋나면 알려준다.
@@ -861,11 +881,11 @@ export default function TxForm({ seed, vendors, allTx = [], onSubmit, onCancel }
         <button
           type="button"
           onClick={() => setOpenCredit(!openCredit)}
-          className="flex w-full items-center justify-between px-3 py-2.5 text-sm text-stone-600"
+          className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-stone-600"
         >
-          <span className="flex items-center gap-1.5">
+          <span className="flex flex-wrap items-center gap-1.5">
             <Wallet size={14} /> 매입금 (잡은 돈 · 깎아 쓴 돈)
-            {(numOf(creditAdd) > 0 || numOf(creditUse) > 0) && (
+            {creditTyped && (
               <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-600 tabular-nums">
                 {numOf(creditAdd) > 0 && "+" + won(numOf(creditAdd))}
                 {numOf(creditAdd) > 0 && numOf(creditUse) > 0 && " / "}
@@ -873,10 +893,25 @@ export default function TxForm({ seed, vendors, allTx = [], onSubmit, onCancel }
               </span>
             )}
           </span>
-          <ChevronDown size={16} className={"transition " + (openCredit ? "rotate-180" : "")} />
+          <span className="flex shrink-0 items-center gap-1.5">
+            {vendorId && <CreditChip left={creditLeft} after={creditAfter} typed={creditTyped} days={creditDays} />}
+            <ChevronDown size={16} className={"transition " + (openCredit ? "rotate-180" : "")} />
+          </span>
         </button>
         {openCredit && (
           <div className="border-t border-stone-200 p-3">
+            {vendorId && (
+              <CreditNow
+                credit={credit}
+                left={creditLeft}
+                after={creditAfter}
+                typed={creditTyped}
+                use={numOf(creditUse)}
+                add={numOf(creditAdd)}
+                expiry={creditExpiryNow}
+                days={creditDays}
+              />
+            )}
             <p className="mb-2.5 text-xs leading-relaxed text-stone-500">
               샘플을 반납했거나, 불량을 매입으로 잡았거나, 안 하기로 한 상품 값이 남았을 때{" "}
               <b className="font-semibold">잡은 돈</b>에 적어요. 다음 거래에서 그만큼 덜 냈으면{" "}
@@ -1040,6 +1075,92 @@ export default function TxForm({ seed, vendors, allTx = [], onSubmit, onCancel }
           저장
         </button>
       </footer>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 매입금 잔액 (12/17)
+
+/** 기한 한 마디 — 지남 / 오늘까지 / N일 남음 */
+const daysWord = (days) => (days === null ? "" : days < 0 ? "기한 지남" : days === 0 ? "오늘까지" : `${days}일 남음`);
+
+/** 매입금 칸 단추 줄 오른쪽 — 접혀 있어도 남은 돈이 보이게 */
+function CreditChip({ left, after, typed, days }) {
+  const changed = typed && after !== left;
+  if (left === 0 && !changed) return <span className="text-[11px] text-stone-400">남은 매입금 없음</span>;
+  const shown = changed ? after : left;
+  const tone =
+    shown < 0
+      ? "bg-amber-50 text-amber-800 ring-amber-200"
+      : shown > 0 && days !== null && days < 0
+        ? "bg-rose-50 text-rose-800 ring-rose-200"
+        : "bg-emerald-50 text-emerald-800 ring-emerald-200";
+  return (
+    <span className={"rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ring-1 " + tone}>
+      {changed ? (
+        <>
+          남은 {won(left)} → {won(after)}
+        </>
+      ) : (
+        <>남은 매입금 {won(left)}</>
+      )}
+      {shown > 0 && days !== null && days <= 30 && <span className="ml-1 font-medium">· {daysWord(days)}</span>}
+    </span>
+  );
+}
+
+/** 펼친 매입금 칸 맨 위 — 지금 남은 돈 · 기한 · 저장하면 얼마 · 최근 기록 */
+function CreditNow({ credit, left, after, typed, use, add, expiry, days }) {
+  const over = typed && use > left + add;
+  const recent = (credit?.entries || []).slice(0, 3);
+  return (
+    <div className="mb-3 rounded-lg bg-stone-50 px-3 py-2.5 text-xs text-stone-600">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span>이 거래처에 지금 남은 매입금</span>
+        <b
+          className={
+            "text-sm font-semibold tabular-nums " +
+            (left < 0 ? "text-amber-700" : left > 0 ? "text-emerald-700" : "text-stone-500")
+          }
+        >
+          {left === 0 ? "없음" : won(left)}
+        </b>
+        {expiry && (left > 0 || after > 0) && (
+          <span className={days !== null && days < 0 ? "text-rose-700" : days !== null && days <= 30 ? "text-amber-700" : ""}>
+            · {expiry}까지 · {daysWord(days)}
+          </span>
+        )}
+      </div>
+      {typed && (
+        <div className="mt-1">
+          이 장끼를 저장하면{" "}
+          <b className={"font-semibold tabular-nums " + (after < 0 ? "text-amber-700" : "text-stone-800")}>{won(after)}</b>
+          {" "}남아요
+        </div>
+      )}
+      {over && (
+        <div className="mt-1 text-amber-700">
+          남은 매입금보다 {won(use - left - add)} 더 깎았어요. 금액을 한 번 확인해 주세요.
+        </div>
+      )}
+      {left < 0 && !typed && (
+        <div className="mt-1 text-amber-700">잡은 돈보다 깎아 쓴 돈이 많아요. 지난 장끼 금액을 확인해 주세요.</div>
+      )}
+      {recent.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t border-stone-200 pt-2 text-[11px] text-stone-500">
+          {recent.map((e) => (
+            <li key={e.txId} className="flex gap-2 tabular-nums">
+              <span className="shrink-0 text-stone-400">{e.date.slice(5).replace("-", "/")}</span>
+              {e.add > 0 && <span className="shrink-0 text-emerald-700">+{won(e.add)}</span>}
+              {e.use > 0 && <span className="shrink-0 text-stone-700">−{won(e.use)}</span>}
+              {e.note && <span className="min-w-0 truncate">{e.note}</span>}
+            </li>
+          ))}
+          {credit.entries.length > 3 && (
+            <li className="text-stone-400">외 {credit.entries.length - 3}건 · 돈 › 미송·매입금에서 전부</li>
+          )}
+        </ul>
+      )}
     </div>
   );
 }

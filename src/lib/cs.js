@@ -28,7 +28,7 @@ import { codeOf, colorsOf, sizeOf, stockOf, pickRow } from "./eta.js";
 export const CHANNELS = [
   { k: "cafe24_qna", label: "카페24 상품 Q&A", short: "Q&A", auto: true, via: "cafe24", pc: "cafe24", tone: "bg-sky-50 text-sky-800 ring-sky-200" },
   { k: "cafe24_consult", label: "카페24 1:1 상담", short: "1:1 상담", auto: true, via: "cafe24", pc: "cafe24", tone: "bg-indigo-50 text-indigo-800 ring-indigo-200" },
-  // 11/17 세원 "게시판 리뷰 달리는 거 답변해 주는 것도 — 앞으로 리뷰도 중요하게" — 카페24 REVIEW 게시판(문의와 따로). 답글은 Q&A 와 같은 답변글(비밀글이면 비밀)
+  // 11/17 세원 "게시판 리뷰 달리는 거 답변해 주는 것도 — 앞으로 리뷰도 중요하게" — 카페24 REVIEW 게시판(문의와 따로). 답은 Q&A 와 같이 손님 글에 댓글로(12/17~, 예전 답변글은 비밀글이면 손님이 못 열었음)
   { k: "cafe24_review", label: "카페24 리뷰", short: "리뷰", auto: true, via: "cafe24", pc: "cafe24", tone: "bg-amber-50 text-amber-900 ring-amber-200" },
   { k: "npay", label: "네이버페이 주문형 문의", short: "N페이", via: "aside", pc: "npay", tone: "bg-green-50 text-green-800 ring-green-200" },
   // 11/10 세원 "카카오만 버튼 안 눌리게"(복사만) → 11/17 세원 "카톡도 보내주되 내가 답장 보내기를 누르면 30분 단위로 모아서" —

@@ -11,6 +11,7 @@ import { OpsBanner } from "./OpsAlerts";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
+import { NP_REASONS } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -297,7 +298,7 @@ function useCs(online) {
     },
     [online],
   );
-  return { inbox, tpl, worker, stock, learn, voice, answers, inbound, npay, sms, loaded, loadInbox, saveItem, dropItem, saveTpl, enqueue, bulkSend, learnFrom, rememberAnswer, countCloser, quickSend, skipMany };
+  return { online, inbox, tpl, worker, stock, learn, voice, answers, inbound, npay, sms, loaded, loadInbox, saveItem, dropItem, saveTpl, enqueue, bulkSend, learnFrom, rememberAnswer, countCloser, quickSend, skipMany };
 }
 
 function ChannelBadge({ k, className = "" }) {
@@ -986,6 +987,228 @@ function CancelBox({ v, D, pcOn }) {
   );
 }
 
+/**
+ * 12/15 세원 "우리 CS관리에 반품 관련 내용오면 반품 or 교환 버튼 생기게 해줘. 주문 취소 건 처럼"
+ * [반품 접수]·[교환 접수] → 사무실 PC 가 주문을 읽어(return_info — 품목·출고 여부·바꿀 옵션) → 품목·수량·사유(교환은 바꿀 옵션) 고르고 확인 창 →
+ * PC 가 그 순간 한 번 더 읽고 막을 건 막은 뒤 카페24 반품접수(return_create) / 교환접수(exchange_create). poclo-cafe24 cs_worker.py 머리말.
+ * ⛔ 접수만 — 돈은 안 움직인다. 수거는 [넥스트팩 수거 접수](반품 접수 뒤 여기서도), 환불은 반품·교환 칸 [환불 처리]. 카페24 교환 API 엔 사유 칸이 없다.
+ * 네이버페이 주문형·톡체크아웃·아직 출고 전(→ 주문 취소)은 PC 가 막는다.
+ */
+const RET_TYPES = ["반품·환불", "교환", "교환·반품 배송비", "불량·오배송"];
+const RET_REASONS = [
+  ["change", "변심·사이즈"],
+  ["unhappy", "상품 불만족"],
+  ["info", "상품정보와 다름"],
+  ["defect", "불량"],
+  ["wrong", "오배송"],
+];
+const retLabel = (k) => (RET_REASONS.find((r) => r[0] === k) || RET_REASONS[0])[1];
+/** CS 사유 → 넥스트팩 수거 사유(lib/returns NP_REASONS) */
+const npReasonOf = (k) => (k === "defect" ? NP_REASONS[2] : k === "wrong" ? NP_REASONS[3] : k === "info" ? NP_REASONS[4] : NP_REASONS[0]);
+const tms = (s) => (s ? new Date(s).getTime() || 0 : 0);
+const nowMs = () => Date.now();
+
+function ReturnBox({ v, D, pcOn }) {
+  const [mountAt] = useState(() => Date.now());
+  const [wait, setWait] = useState(null); // {kind: "info"|"create", at}
+  const [npMsg, setNpMsg] = useState("");
+  const info = v.returnInfo && v.returnInfo.orderNo === v.orderNo ? v.returnInfo : null;
+  const readAt = info ? tms(info.at) : 0;
+  const answered = !wait ? false : wait.kind === "info" ? readAt >= wait.at - 60000 : Math.max(tms(info?.doneAt), tms(info?.errorAt)) >= wait.at - 60000;
+  const waiting = !!wait && !answered;
+  const fresh = info && (readAt > mountAt - 15 * 60000 || (wait && answered)); // 15분 넘은 확인은 다시 읽고 보여 준다
+  const caps = D.worker?.caps || [];
+  const oldPc = !caps.includes("csReturn");
+  const read = async (want) => {
+    setWait({ kind: "info", at: nowMs() });
+    await D.enqueue({ id: v.id, kind: "return_info", orderNo: v.orderNo, want });
+  };
+  const create = async (job) => {
+    setWait({ kind: "create", at: nowMs() });
+    await D.enqueue({ id: v.id, orderNo: v.orderNo, ...job });
+  };
+  const npDone = v.npPickup && v.npPickup.claim === info?.claim ? v.npPickup : null;
+  const pickup = async () => {
+    const np = await loadKey("np_pickup", D.online, { items: [] });
+    const live = np?.mode === "live";
+    const items = (info.doneItems || []).map((i) => ({ n: cleanName(i.name), o: i.option || "", q: i.qty || 1 }));
+    if (live && !window.confirm(`넥스트팩에 수거 접수할까요? (2,500원)\n\n${v.customer || "손님"} · 주문 ${v.orderNo}\n${items.map((i) => `${i.n} ${i.o} ×${i.q}`).join("\n")}\n사유: ${npReasonOf(info.doneReasonKey)}`)) return;
+    const at = new Date().toISOString();
+    const id = newId("np");
+    const item = { id, rid: `${v.orderNo}:R:${info.claim}`, order: v.orderNo, name: v.customer || "", kind: "return", items, reason: npReasonOf(info.doneReasonKey), memo: `CS 반품 접수 ${info.claim}`, at, status: "queued" };
+    await changeKey("np_pickup", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []).slice(-80), item] }), { items: [] });
+    await changeKey("cs_queue", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []), { id, kind: "np_pickup", at }] }), { items: [] });
+    await D.saveItem({ id: v.id, npPickup: { id, claim: info.claim, at, live } });
+    setNpMsg(live ? "넥스트팩 수거 접수를 사무실 PC에 맡겼어요 — 1~2분 뒤 CS 관리 › 반품·교환에 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(반품·교환 칸에서 실제 신청을 켜야 돼요).");
+  };
+  const busy = waiting || oldPc;
+  return (
+    <section className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-amber-900">반품·교환 요청이 있는 문의예요</span>
+        <div className="ml-auto flex gap-1.5">
+          {[
+            ["return", "반품 접수"],
+            ["exchange", "교환 접수"],
+          ].map(([w, label]) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => read(w)}
+              disabled={busy}
+              className={"rounded-lg px-3 py-1.5 font-semibold disabled:bg-stone-300 disabled:text-white " + (fresh && info.want === w && !waiting ? "bg-amber-700 text-white" : "border border-amber-300 bg-white text-amber-900 hover:bg-amber-50")}
+            >
+              {waiting && wait.kind === "info" ? "주문 확인 중…" : label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {oldPc && <p className="mt-1 text-amber-800">사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 반품·교환 접수가 돼요.</p>}
+      {waiting && (
+        <p className="mt-1 text-stone-500">
+          {!pcOn ? "사무실 PC가 꺼져 있어요 — 켜지면 해요." : wait.kind === "create" ? "사무실 PC가 한 번 더 확인하고 카페24에 접수하는 중이에요(1분 안)." : "사무실 PC가 주문을 읽고 있어요(1분 안)."}
+        </p>
+      )}
+      {info?.done && (
+        <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-emerald-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <b>카페24 {info.doneKind === "exchange" ? "교환" : "반품"} 접수 완료</b>
+            <span className="font-mono text-[11px]">{info.claim}</span>
+            <span className="text-emerald-700">{when(info.doneAt)}</span>
+            {info.doneReason && <span className="text-emerald-700">· {info.doneReason}</span>}
+          </div>
+          <ul className="mt-1 list-disc pl-4">
+            {(info.doneItems || []).map((i, k) => (
+              <li key={k}>
+                {cleanName(i.name)} · {i.option} · {i.qty}개{i.to ? ` → ${i.to}` : ""}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-emerald-800">돈은 안 움직였어요 — 환불은 CS 관리 › 반품·교환의 [환불 처리]에서 해요.</p>
+          {info.doneKind === "return" && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              {npDone ? (
+                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">넥스트팩 수거 {npDone.live ? "맡김" : "미리보기 맡김"} {when(npDone.at)}</span>
+              ) : (
+                <button type="button" onClick={pickup} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
+                  넥스트팩 수거 접수
+                </button>
+              )}
+              {npMsg && <span className="text-emerald-800">{npMsg}</span>}
+            </div>
+          )}
+        </div>
+      )}
+      {fresh && !(waiting && wait.kind === "info") && (
+        <div className="mt-2 space-y-1.5 text-stone-700">
+          <div>
+            <OrderLink no={info.orderNo} /> · {info.place} · 결제 {(info.pays || []).join("+")}
+          </div>
+          {!info.ok && info.why && <p className="font-semibold text-rose-700">⚠ {info.why}</p>}
+          {info.warn && <p className="text-amber-800">⚠ {info.warn}</p>}
+          {info.error && <p className="font-semibold text-rose-700">접수 못 함: {info.error}</p>}
+          {info.ok && (info.items || []).some((i) => i.can) && <ReturnForm key={info.at + info.want} info={info} v={v} busy={busy} onSubmit={create} onReread={() => read(info.want)} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReturnForm({ info, v, busy, onSubmit, onReread }) {
+  const ex = info.want === "exchange";
+  const [pick, setPick] = useState(() => Object.fromEntries((info.items || []).filter((i) => i.can).map((i) => [i.code, { on: true, qty: i.qty, to: "" }])));
+  const [reason, setReason] = useState(info.reasonKey || "change");
+  const [note, setNote] = useState("");
+  const set = (code, p) => setPick((m) => ({ ...m, [code]: { ...m[code], ...p } }));
+  const chosen = (info.items || []).filter((i) => i.can && pick[i.code]?.on);
+  const missTo = ex && chosen.some((i) => !pick[i.code].to);
+  const optsOf = (i) => info.variants?.[String(i.pno)] || [];
+  const toLabel = (i) => {
+    const to = pick[i.code]?.to;
+    if (!to || to === i.variant) return "같은 옵션";
+    return optsOf(i).find((o) => o.code === to)?.label || to;
+  };
+  const submit = () => {
+    const lines = chosen.map((i) => `${cleanName(i.name)} ${i.option || ""} ×${pick[i.code].qty}${ex ? ` → ${toLabel(i)}` : ""}`).join("\n");
+    const head = ex ? "카페24에 교환 접수할까요?" : "카페24에 반품 접수할까요?";
+    const tail = ex
+      ? "※ 접수만 해요. 카페24 교환엔 사유 칸이 없어서 사유는 ERP 반품·교환 칸 분류로만 남아요."
+      : "※ 접수만 해요 — 돈은 안 움직여요. 수거는 [넥스트팩 수거 접수], 환불은 반품·교환 칸 [환불 처리]에서 따로 해요.";
+    if (!window.confirm(`${head}\n\n주문 ${info.orderNo} · ${v.customer || "손님"}\n${lines}\n사유: ${retLabel(reason)}\n\n${tail}`)) return;
+    onSubmit({ kind: ex ? "exchange_create" : "return_create", items: chosen.map((i) => ({ code: i.code, qty: pick[i.code].qty, to: ex && pick[i.code].to !== "same" ? pick[i.code].to : "" })), reasonKey: reason, note: note.trim() });
+  };
+  return (
+    <div className="space-y-2 rounded-lg border border-stone-200 bg-white p-2.5">
+      <div className="font-semibold text-stone-800">{ex ? "교환할 상품 · 바꿀 옵션" : "반품할 상품"}</div>
+      <ul className="space-y-1.5">
+        {(info.items || []).map((i) => {
+          const p = pick[i.code];
+          return (
+            <li key={i.code} className={"flex flex-wrap items-center gap-2 " + (i.can ? "" : "text-stone-400")}>
+              <label className="flex min-w-0 items-center gap-1.5">
+                <input type="checkbox" disabled={!i.can} checked={!!p?.on} onChange={(e) => set(i.code, { on: e.target.checked })} className="accent-amber-700" />
+                <span className="truncate">
+                  {cleanName(i.name)} · {i.option || "옵션 없음"}
+                </span>
+              </label>
+              {i.can ? (
+                <>
+                  <select value={p.qty} disabled={!p.on} onChange={(e) => set(i.code, { qty: Number(e.target.value) })} className="rounded-md border border-stone-300 px-1 py-0.5">
+                    {Array.from({ length: i.qty }, (_, k) => k + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}개
+                      </option>
+                    ))}
+                  </select>
+                  {ex && (
+                    <select value={p.to} disabled={!p.on} onChange={(e) => set(i.code, { to: e.target.value })} className={"rounded-md border px-1 py-0.5 " + (p.on && !p.to ? "border-amber-400 bg-amber-50" : "border-stone-300")}>
+                      <option value="">바꿀 옵션 고르기</option>
+                      <option value={i.variant || "same"}>같은 옵션(불량 교환)</option>
+                      {optsOf(i)
+                        .filter((o) => o.code !== i.variant)
+                        .map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.label}
+                            {o.selling ? "" : " (판매 안 함)"}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                  <span className="text-stone-400">{i.status}</span>
+                </>
+              ) : (
+                <span>— {i.why}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div>
+        <div className="mb-1 text-stone-500">사유{ex ? " (ERP 분류만 — 카페24 교환엔 사유 칸이 없어요)" : ""}</div>
+        <div className="flex flex-wrap gap-1">
+          {RET_REASONS.map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setReason(k)} className={"rounded-full px-2.5 py-1 " + (reason === k ? "bg-amber-700 font-semibold text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200")}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!ex && (
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="카페24 반품 메모에 남길 말(선택 — 비우면 손님 말 앞부분)" className="w-full rounded-md border border-stone-300 px-2 py-1" />
+      )}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <button type="button" onClick={onReread} disabled={busy} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-stone-600 disabled:opacity-50">
+          다시 확인
+        </button>
+        <button type="button" onClick={submit} disabled={busy || !chosen.length || missTo} className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white disabled:bg-stone-300">
+          {ex ? "이대로 교환 접수" : "이대로 반품 접수"}
+        </button>
+        {missTo && <span className="text-amber-800">바꿀 옵션을 골라 주세요</span>}
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ 마무리 말 카드 (11/17)
 
 /** 카톡은 사무실 PC 가 카톡 읽기 차례(30분마다)에 한꺼번에 보낸다(세원 11/17) — 11/24 세원 "카톡 24시간, 보내는 것도 24시간" → 시간 제한 없음(예전 10~19시) */
@@ -1283,6 +1506,8 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
 
       {/* 11/11 세원 "강다인님은 취소 요청 없는 사람인데 왜 취소 요청이 있다고 뜨냐" — '주문 취소' 유형에만 */}
       {v.orderNo && fixType(v.type, threadOf(v).filter((m) => m.from === "them").map((m) => m.text).join(" ")) === "주문 취소" && <CancelBox v={v} D={D} pcOn={pcOn} />}
+      {/* 12/15 세원 "CS관리에 반품 관련 내용오면 반품 or 교환 버튼 생기게 해줘. 주문 취소 건 처럼" */}
+      {v.orderNo && (RET_TYPES.includes(fixType(v.type)) || v.returnInfo?.orderNo === v.orderNo) && <ReturnBox v={v} D={D} pcOn={pcOn} />}
 
       {(() => {
         // 11/10 세원 "어떤 고객님인지 파악" — 같은 고객의 다른 문의(지금 목록 안)

@@ -42,6 +42,7 @@ import {
 import { Empty } from "./ui";
 import { FolderBar, CategoryEditor, FolderPicker } from "./FolderBits";
 import ProductReelTab from "./ProductReel";
+import OurReels, { OUR_COUNT_KEY } from "./OurReels";
 import TrimVideo from "./TrimVideo";
 import ReelMusic from "./ReelMusic";
 import { instaAudioUrl, queueInstaAudio } from "../lib/music";
@@ -1566,9 +1567,18 @@ export default function ReelsPage({
   // 다른 화면에 갔다 와도 보던 탭 그대로 (9/29 세원: "섞어서 만들래 하다가 딴 곳 갔더니 없어져서")
   const [mode, setModeState] = useState(() => {
     try {
-      return localStorage.getItem("poclo_reels_mode") === "product" ? "product" : "library";
+      const v = localStorage.getItem("poclo_reels_mode");
+      return v === "product" || v === "ours" ? v : "library";
     } catch {
       return "library";
+    }
+  });
+  // 우리 레퍼런스 개수 — 탭 이름에만 쓰니 이 기기에 기억한 값으로 (12/16)
+  const [oursN, setOursN] = useState(() => {
+    try {
+      return Number(localStorage.getItem(OUR_COUNT_KEY)) || 0;
+    } catch {
+      return 0;
     }
   });
   const setMode = (m) => {
@@ -1877,6 +1887,7 @@ export default function ReelsPage({
         {[
           ["library", `레퍼런스 라이브러리 ${items.length}`],
           ["product", `우리 릴스 기획 ${plans.length}`],
+          ["ours", `우리 레퍼런스${oursN ? " " + oursN : ""}`],
         ].map(([k, label]) => (
           <button
             key={k}
@@ -1889,7 +1900,9 @@ export default function ReelsPage({
         ))}
       </div>
 
-      {mode === "product" ? (
+      {mode === "ours" ? (
+        <OurReels online={online} putFile={putFile} fileUrl={fileUrl} fileUrls={fileUrls} library={items} onOpenRef={openItem} onCount={setOursN} />
+      ) : mode === "product" ? (
         <ProductReelTab
           stats={stats}
           library={items}
