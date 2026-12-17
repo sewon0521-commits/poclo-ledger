@@ -417,7 +417,7 @@ export default function StylingSheet({ codi, d, online, onClose, dayCodis }) {
 
         {/* 10/29 릴스 기획에서 장면 가져오기 — 볼 부분만 잘라(구간만 저장) 누르면 그 장면만 반복. 아래는 예전처럼 인스타 주소로 넣기.
             11/18 '찍을 영상' 칸을 빼서 코디별 영상은 여기 '이 코디만'에서 넣는다(폰 촬영 화면 마지막 '찍을 영상'에 그대로 뜬다) */}
-        <Section title="참고 영상" hint="릴스 기획에서 가져와 볼 부분만 자르기 · 누르면 그 장면만 반복 · 촬영 날 폰 '찍을 영상'에 떠요">
+        <Section title="참고 영상" hint="릴스 기획 · 우리 영상에서 가져와 볼 부분만 자르기 · 누르면 그 장면만 반복 · 촬영 날 폰 '찍을 영상'에 떠요">
           {/* 11/7 룩북 영상 — 그날 촬영 코디 전부 필수(lib/lookbook, settings shoot_lookbook). 어느 코디에서 넣어도 같은 칸 */}
           <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/40 p-3">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

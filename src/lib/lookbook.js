@@ -8,7 +8,7 @@
 //   쓰기는 changeKey(조건부 쓰기) — 둘이 같이 고쳐도 서로 안 지운다. 바뀌면 방송·4초 확인으로 다른 화면도 다시 읽는다.
 import { useCallback, useEffect, useState } from "react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "./shoot";
-import { reelTitle } from "./refClips";
+import { clipTitle } from "./refClips";
 
 export const LOOK_KEY = "shoot_lookbook";
 const FALLBACK = { days: {} };
@@ -22,8 +22,7 @@ export function lookItems(look, reels = []) {
   const clips = look?.clips || [];
   return [
     ...clips.map((c, i) => {
-      const reel = reels.find((r) => r.id === c.reelId);
-      return { id: c.id, kind: "clip", text: c.note || (reel ? reelTitle(reel) : `룩북 영상 ${i + 1}`) };
+      return { id: c.id, kind: "clip", text: c.note || clipTitle(c, reels) || `룩북 영상 ${i + 1}` };
     }),
     ...(look?.videos || []).map((v, i) => ({ id: v.id, kind: "video", text: v.name || `룩북 영상 ${clips.length + i + 1}` })),
   ];
@@ -62,8 +61,7 @@ export function shootVideoRows(st, look, reels = []) {
   const byId = new Map([...(look?.clips || []).map((c) => [c.id, { clip: c }]), ...(look?.videos || []).map((v) => [v.id, { url: v.url }])]);
   const rows = lookItems(look, reels).map((x) => ({ id: x.id, kind: "look", text: x.text, tag: "룩북 · 필수", ...byId.get(x.id), done: lookDone.has(x.id) }));
   for (const [i, c] of (st?.clips || []).entries()) {
-    const reel = reels.find((r) => r.id === c.reelId);
-    rows.push({ id: c.id, kind: "clip", text: c.note || (reel ? reelTitle(reel) : `참고 영상 ${i + 1}`), tag: "이 코디", clip: c, done: clipDone.has(c.id) });
+    rows.push({ id: c.id, kind: "clip", text: c.note || clipTitle(c, reels) || `참고 영상 ${i + 1}`, tag: "이 코디", clip: c, done: clipDone.has(c.id) });
   }
   for (const v of st?.videos || []) rows.push({ id: v.id, kind: "text", text: v.text || "찍을 영상", tag: "이 코디", done: !!v.done });
   return rows;

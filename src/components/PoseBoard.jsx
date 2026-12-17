@@ -10,6 +10,7 @@ import { withChildren, childrenOf, pathName } from "../lib/reelFolders";
 import { Photo } from "./ShootBits";
 import { BigSlides } from "./ContentBits";
 import { SectionEdit } from "./ModelGuideEditor";
+import { GunguBox } from "./GunguBits";
 
 /**
  * 촬영 창 › 포즈 판 (11/16, lib/poses.js 머리말) — PC 에서 미리 고르는 격자. 줄 = 이 촬영 코디(찍는 순서), 칸 = 포즈 카드 + '이 코디만'.
@@ -329,7 +330,7 @@ function PoseTile({ k, mode, mine, url, onTap, onDrop, why, short, face }) {
   );
 }
 
-export default function PoseBoard({ s, set, codis, d, poses, online, onRun, onCodi }) {
+export default function PoseBoard({ s, set, codis, d, poses, online, onRun, onCodi, dates = [] }) {
   const [err, setErr] = useState("");
   const [open, setOpen] = useState(null); // 포즈 카드 id
   const [pick, setPick] = useState(null); // '+ 포즈' 창 — 코디 id
@@ -387,6 +388,9 @@ export default function PoseBoard({ s, set, codis, d, poses, online, onRun, onCo
           <Footprints size={15} className="text-rose-700" /> 포즈 판
         </div>
         포즈 카드가 아직 없어요 — 촬영 관리 위 '포즈' 탭에서 만들어요.
+        <div className="mt-2">
+          <GunguBox s={s} d={d} codis={codis} online={online} dates={dates} />
+        </div>
       </div>
     );
 
@@ -472,6 +476,8 @@ export default function PoseBoard({ s, set, codis, d, poses, online, onRun, onCo
           </button>
         )}
       </div>
+      {/* 12/18 1군 구도 · 이날 고정 — 룩북처럼 그날 촬영 코디 전부에(GunguBits · lib/gungu). 저장은 shoot_gungu 만 */}
+      <GunguBox s={s} d={d} codis={codis} online={online} dates={dates} />
       {/* 11/20 추천 장수 — 묶음(TOP·BTM·FULL·OUTER …)마다 몇 장. 겹·옷이 많은 코디일수록 많아진다. 촬영 줄(recoQ)에 저장 → 폰·PC 같은 추천. 세원이 고른 코디는 안 바뀐다 */}
       {codis.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-rose-50/60 px-3 py-2">

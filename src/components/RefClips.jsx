@@ -3,7 +3,27 @@ import { AlertTriangle, ChevronLeft, Clapperboard, Loader2, Pause, Play, Plus, R
 import { FIELD } from "../lib/shoot";
 import { newId } from "../lib/id";
 import { folderIdOf, withChildren, seedFolders } from "../lib/reelFolders";
-import { ReelKitCtx, signedUrls, videoKey, thumbKey, reelTitle, reelSeconds, reelVer, fmtT, rangeText, clipLen, sceneRange, r1 } from "../lib/refClips";
+import {
+  ReelKitCtx,
+  signedUrls,
+  videoKey,
+  thumbKey,
+  reelTitle,
+  reelSeconds,
+  reelVer,
+  fmtT,
+  rangeText,
+  clipLen,
+  sceneRange,
+  r1,
+  isOurs,
+  ourIdOf,
+  ourTitle,
+  ourAsReel,
+  useOurReels,
+  OUR_STATES,
+  OUR_ORDER,
+} from "../lib/refClips";
 import { FolderBar } from "./FolderBits";
 import LoopClip, { ClipBig } from "./LoopClip";
 import { useSegmentLoop } from "../lib/useSegmentLoop";
@@ -11,8 +31,9 @@ import { useSegmentLoop } from "../lib/useSegmentLoop";
 /**
  * 참고 영상 장면 (10/29) — 스타일링 창 '참고 영상'. 콘텐츠 › 릴스 기획 라이브러리에서 영상을 고르고(폴더 · BEST · 찾기),
  * 볼 부분만 잘라(구간만 저장 — 파일은 그대로) 코디에 담는다. 담은 장면을 누르면 그 구간만 계속 반복. 촬영 때 우리가 보는 것(모델 시트엔 안 감 — 10/29 저녁 v4).
- * 자세한 규칙은 lib/refClips.js 머리말.
+ * 12/18 고르기 창 위 탭 '릴스 기획 / 우리 영상' — 우리 영상 = 콘텐츠 › 우리 레퍼런스(우리가 만든 완성 영상). 자세한 규칙은 lib/refClips.js 머리말.
  */
+const SRC_MEMO = "poclo_refpick_src";
 
 const MIN = 0.3; // 가장 짧은 장면(초)
 
@@ -254,6 +275,24 @@ function ClipEditor({ reel, online, init, onSave, onBack, backLabel }) {
 
 /** 릴스 기획 라이브러리에서 고르기 → 자르기. edit = {clip, reel} 이면 바로 자르기(다시 자르기) */
 export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
+  const ours = useOurReels(online);
+  const [src, setSrc] = useState(() => {
+    try {
+      return localStorage.getItem(SRC_MEMO) === "ours" ? "ours" : "reels";
+    } catch {
+      return "reels";
+    }
+  });
+  const pickSrc = (v) => {
+    setSrc(v);
+    setMore(false);
+    try {
+      localStorage.setItem(SRC_MEMO, v);
+    } catch {
+      /* 기억 못 해도 그만 */
+    }
+  };
+  const [ourSt, setOurSt] = useState("all");
   const [sel, setSel] = useState("all");
   const [q, setQ] = useState("");
   const [bestOnly, setBestOnly] = useState(false);
@@ -283,8 +322,33 @@ export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
       return JSON.stringify([it.title, r.title, r.hook, r.script, it.shop?.name, it.meta?.name, it.meta?.user]).replace(/\s+/g, "").toLowerCase().includes(n);
     });
   }, [list, q, sel, bestOnly, folders]);
+  // 우리 영상 — 보관된 것만, 기준 → 후보 → 참고 → 하지 말 것, 같은 상태는 최근 것부터
+  const ourList = useMemo(
+    () =>
+      ours
+        .filter((x) => x.video)
+        .map((x, i) => [x, i])
+        .sort((a, b) => OUR_ORDER.indexOf(a[0].state || "cand") - OUR_ORDER.indexOf(b[0].state || "cand") || b[1] - a[1])
+        .map(([x]) => x),
+    [ours],
+  );
+  const ourCounts = useMemo(() => {
+    const m = {};
+    for (const x of ourList) m[x.state || "cand"] = (m[x.state || "cand"] || 0) + 1;
+    return m;
+  }, [ourList]);
+  const ourShown = useMemo(() => {
+    const n = q.replace(/\s+/g, "").toLowerCase();
+    return ourList.filter((x) => {
+      if (ourSt !== "all" && (x.state || "cand") !== ourSt) return false;
+      if (!n) return true;
+      return JSON.stringify([x.title, x.capcut, x.frame, x.model, x.product, x.hook, x.note]).replace(/\s+/g, "").toLowerCase().includes(n);
+    });
+  }, [ourList, q, ourSt]);
   const page = shown.slice(0, more ? 300 : 60);
-  const pageIds = page.map((it) => it.id).join(",");
+  const ourPage = ourShown.slice(0, more ? 300 : 60);
+  // 썸네일 주소는 thumbKey 로 받는다 — 릴스 기획은 id, 우리 영상은 보관 키(ours/<id>.mp4)
+  const pageIds = (src === "ours" ? ourPage.map((x) => x.video) : page.map((it) => it.id)).join(",");
   useEffect(() => {
     const want = pageIds.split(",").filter((id) => id && !asked.current.has(id));
     if (!want.length) return;
@@ -299,10 +363,7 @@ export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
       <button type="button" aria-label="닫기" onClick={onClose} className="absolute inset-0 cursor-default" />
       <div className="sheet relative z-10 flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-200 px-4 py-3">
-          <span className="min-w-0 truncate font-semibold text-stone-900">
-            {open ? "볼 부분 자르기" : "릴스 기획에서 참고 영상 고르기"}
-            {!open && <span className="ml-1.5 text-sm font-normal text-stone-400">영상 {list.length}개</span>}
-          </span>
+          <span className="min-w-0 truncate font-semibold text-stone-900">{open ? "볼 부분 자르기" : "참고 영상 고르기"}</span>
           <button type="button" onClick={onClose} aria-label="닫기" className="hit relative -m-1 p-1 text-stone-400 hover:text-stone-700">
             <X size={20} />
           </button>
@@ -315,10 +376,44 @@ export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
             init={edit?.reel?.id === open.id ? edit.clip : null}
             backLabel={edit ? "그만두기" : "다른 영상"}
             onBack={() => (edit ? onClose() : setOpen(null))}
-            onSave={(c) => onPick({ ...(edit?.clip || { id: newId("cl"), at: new Date().toISOString() }), reelId: open.id, ...c })}
+            onSave={(c) => onPick({ ...(edit?.clip || { id: newId("cl"), at: new Date().toISOString() }), reelId: open.id, ...c, ...(isOurs(open.id) ? { title: reelTitle(open) } : {}) })}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {/* 12/18 어디서 고를지 — 릴스 기획(남의 레퍼런스) / 우리 영상(우리 레퍼런스 — 우리가 만든 완성 영상) */}
+            <div className="mb-3 inline-flex rounded-xl bg-stone-100 p-1" role="tablist" aria-label="어디서 고를까요">
+              {[
+                ["reels", "릴스 기획", list.length],
+                ["ours", "우리 영상", ourList.length],
+              ].map(([k, label, n]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={src === k}
+                  onClick={() => pickSrc(k)}
+                  className={"rounded-lg px-3.5 py-1.5 text-sm font-medium " + (src === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}
+                >
+                  {label} <span className="text-xs text-stone-400 tabular-nums">{n}</span>
+                </button>
+              ))}
+            </div>
+            {src === "ours" ? (
+              <OursGrid
+                list={ourList}
+                page={ourPage}
+                total={ourShown.length}
+                counts={ourCounts}
+                st={ourSt}
+                setSt={(v) => (setOurSt(v), setMore(false))}
+                q={q}
+                setQ={setQ}
+                thumbs={thumbs}
+                onMore={() => setMore(true)}
+                onOpen={(x) => setOpen(ourAsReel(x))}
+              />
+            ) : (
+            <>
             <FolderBar
               items={list}
               folders={folders}
@@ -362,6 +457,8 @@ export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
             ) : (
               <p className="py-10 text-center text-sm text-stone-400">{list.length ? "이 폴더·찾는 말에 맞는 영상이 없어요." : "콘텐츠 › 릴스 기획에 영상을 보관하면 여기서 골라요."}</p>
             )}
+            </>
+            )}
           </div>
         )}
       </div>
@@ -369,13 +466,65 @@ export function ReelPick({ reels, folders, online, edit, onPick, onClose }) {
   );
 }
 
-/** 스타일링 창 '참고 영상' — 담은 장면들 + '릴스 기획에서 가져오기' */
+/** 고르기 창 '우리 영상' 탭 — 상태 칩 · 찾기 · 썸네일 격자 */
+function OursGrid({ list, page, total, counts, st, setSt, q, setQ, thumbs, onMore, onOpen }) {
+  const chip = (on) => "shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold " + (on ? "bg-stone-900 text-white" : "bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50");
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => setSt("all")} className={chip(st === "all")}>
+          전체 {list.length}
+        </button>
+        {OUR_ORDER.filter((k) => counts[k]).map((k) => (
+          <button key={k} type="button" onClick={() => setSt(k)} className={chip(st === k)}>
+            {OUR_STATES[k].label} {counts[k]}
+          </button>
+        ))}
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="제목·틀·모델·상품 찾기" aria-label="우리 영상 찾기" className={FIELD + " ml-auto w-full py-1.5 text-xs sm:w-56"} />
+      </div>
+      {page.length ? (
+        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
+          {page.map((x) => {
+            const s = OUR_STATES[x.state || "cand"] || OUR_STATES.cand;
+            return (
+              <button key={x.id} type="button" onClick={() => onOpen(x)} className="group min-w-0 text-left">
+                <span className={"relative block aspect-[9/16] overflow-hidden rounded-xl bg-stone-100 ring-1 " + (x.state === "base" ? "ring-amber-400" : "ring-stone-200") + " group-hover:ring-2 group-hover:ring-rose-400"}>
+                  {thumbs[x.video] ? (
+                    <img src={thumbs[x.video]} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full items-center justify-center text-stone-300">
+                      <Clapperboard size={18} />
+                    </span>
+                  )}
+                  <span className={"absolute top-1.5 left-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold " + s.cls}>{s.label}</span>
+                  {Number(x.seconds) > 0 && <span className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">{Math.round(x.seconds)}초</span>}
+                </span>
+                <span className="mt-1 line-clamp-2 text-xs leading-snug text-stone-700">{ourTitle(x)}</span>
+                {(x.frame || x.model) && <span className="block truncate text-[10px] text-stone-400">{[x.frame, x.model].filter(Boolean).join(" · ")}</span>}
+              </button>
+            );
+          })}
+          {total > page.length && (
+            <button type="button" onClick={onMore} className="flex aspect-[9/16] items-center justify-center rounded-xl border border-dashed border-stone-300 text-xs text-stone-500">
+              {total - page.length}개 더 보기
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="py-10 text-center text-sm text-stone-400">{list.length ? "이 상태·찾는 말에 맞는 영상이 없어요." : "콘텐츠 › 릴스 기획 › 우리 레퍼런스에 영상을 넣으면 여기서 골라요."}</p>
+      )}
+    </>
+  );
+}
+
+/** 스타일링 창 '참고 영상' — 담은 장면들 + '릴스 기획 · 우리 영상에서 가져오기' */
 export function RefClipsBox({ list = [], onChange, online }) {
   const kit = useContext(ReelKitCtx);
   const reels = useMemo(() => kit?.reels || [], [kit?.reels]);
   // 릴스 폴더를 한 번도 저장한 적 없으면 릴스 기획 화면처럼 기본 갈래로 (ReelsPage 와 같게)
   const seeded = useMemo(() => seedFolders(reels), [reels]);
   const folders = kit?.folders?.length ? kit.folders : seeded;
+  const ours = useOurReels(online);
   const [pick, setPick] = useState(false);
   const [edit, setEdit] = useState(null); // {clip, reel}
   const [big, setBig] = useState(null);
@@ -392,8 +541,16 @@ export function RefClipsBox({ list = [], onChange, online }) {
       alive = false;
     };
   }, [ids, online]);
-  const reelOf = (c) => reels.find((r) => r.id === c.reelId);
-  const full = list.map((c) => ({ ...c, src: urls[videoKey(c.reelId)] || "", poster: urls[thumbKey(c.reelId)] || "", title: reelTitle(reelOf(c)) }));
+  // 우리 영상 장면은 우리 레퍼런스에서 찾고(지금 이름), 못 찾으면 고를 때 적어 둔 이름
+  const reelOf = (c) => {
+    if (!isOurs(c.reelId)) return reels.find((r) => r.id === c.reelId);
+    const x = ours.find((o) => o.id === ourIdOf(c.reelId));
+    return x ? ourAsReel(x) : null;
+  };
+  const full = list.map((c) => {
+    const reel = reelOf(c);
+    return { ...c, src: urls[videoKey(c.reelId)] || "", poster: urls[thumbKey(c.reelId)] || "", title: reel ? reelTitle(reel) : c.title || reelTitle(null) };
+  });
   const move = (i, d) => {
     const n = [...list];
     const [x] = n.splice(i, 1);
@@ -405,14 +562,16 @@ export function RefClipsBox({ list = [], onChange, online }) {
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {full.map((c, i) => {
           const reel = reelOf(c);
-          const moved = reel && (c.ver || "") !== reelVer(reel);
+          const mine = isOurs(c.reelId);
+          const moved = reel && !mine && (c.ver || "") !== reelVer(reel);
           return (
             <div key={c.id} className="min-w-0">
               <LoopClip src={c.src} poster={c.poster} start={c.start} end={c.end} onBig={() => setBig(i)} label={c.note || c.title} className="aspect-[9/16] w-full rounded-xl" />
               <div className="mt-1 space-y-0.5">
                 {c.note && <div className="line-clamp-2 text-xs font-semibold text-stone-900">{c.note}</div>}
-                <div className="truncate text-[11px] text-stone-500" title={c.title}>
-                  {reel ? c.title : "릴스 기획에서 지워진 영상"}
+                <div className="flex min-w-0 items-center gap-1 text-[11px] text-stone-500" title={c.title}>
+                  {mine && <span className="shrink-0 rounded bg-rose-100 px-1 py-px text-[10px] font-semibold text-rose-800">우리 영상</span>}
+                  <span className="truncate">{reel ? c.title : mine ? `${c.title ? c.title + " · " : ""}우리 레퍼런스에서 지워진 영상` : "릴스 기획에서 지워진 영상"}</span>
                 </div>
                 <div className="text-[11px] text-stone-400 tabular-nums">
                   {rangeText(c)}
@@ -446,8 +605,8 @@ export function RefClipsBox({ list = [], onChange, online }) {
           );
         })}
         <button type="button" onClick={() => setPick(true)} className="flex aspect-[9/16] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 px-2 text-center text-xs text-stone-500 hover:border-rose-300 hover:text-rose-700">
-          <Plus size={18} /> 릴스 기획에서 가져오기
-          <span className="text-[10px] text-stone-400">고르고 볼 부분만 자르기</span>
+          <Plus size={18} /> 영상 가져오기
+          <span className="text-[10px] text-stone-400">릴스 기획 · 우리 영상에서 고르고 볼 부분만 자르기</span>
         </button>
       </div>
       {(pick || edit) && (

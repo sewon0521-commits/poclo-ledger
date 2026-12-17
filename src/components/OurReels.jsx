@@ -361,7 +361,16 @@ export default function OurReels({ online, putFile, fileUrl, fileUrls, library =
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {shown.map(({ x, rows, gun, gun1Cand }) => (
-            <Card key={x.id} x={x} rows={rows} gun={gun} gun1Cand={gun1Cand} thumb={thumbs[thumbKey(x)]} onOpen={() => setOpenId(x.id)} />
+            <Card
+              key={x.id}
+              x={x}
+              rows={rows}
+              gun={gun}
+              gun1Cand={gun1Cand}
+              thumb={thumbs[thumbKey(x)]}
+              onOpen={() => setOpenId(x.id)}
+              onDelete={() => window.confirm(`'${titleOf(x)}' 을(를) 우리 레퍼런스에서 지울까요? 보관한 영상도 같이 지워져요 (원본 파일·CapCut 은 그대로).`) && drop(x)}
+            />
           ))}
         </div>
       )}
@@ -398,11 +407,18 @@ export default function OurReels({ online, putFile, fileUrl, fileUrls, library =
   );
 }
 
-function Card({ x, rows, gun, gun1Cand, thumb, onOpen }) {
+function Card({ x, rows, gun, gun1Cand, thumb, onOpen, onDelete }) {
   const st = STATES[x.state || "cand"];
   const top = rows.filter((r) => !r.missing).sort((a, b) => (GUN_RANK[b.gun] || 0) - (GUN_RANK[a.gun] || 0) || b.spend - a.spend)[0];
+  // 카드 안에 지우기 단추가 있어서 카드는 button 이 아니라 div role=button (버튼 안 버튼 금지)
   return (
-    <button type="button" onClick={onOpen} className="group overflow-hidden rounded-xl bg-white text-left ring-1 ring-stone-200 hover:ring-stone-400">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), onOpen())}
+      className="group cursor-pointer overflow-hidden rounded-xl bg-white text-left ring-1 ring-stone-200 hover:ring-stone-400 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+    >
       <div className={"relative aspect-[9/16] bg-stone-100 " + (x.state === "base" ? "ring-2 ring-amber-400 ring-inset" : "")}>
         {thumb ? (
           <img src={thumb} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -420,7 +436,21 @@ function Card({ x, rows, gun, gun1Cand, thumb, onOpen }) {
         {x.nCuts ? <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">컷 {x.nCuts}</span> : null}
       </div>
       <div className="space-y-0.5 p-2">
-        <p className="line-clamp-2 text-[13px] leading-snug font-medium text-stone-900">{titleOf(x)}</p>
+        <div className="flex items-start gap-1">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug font-medium text-stone-900">{titleOf(x)}</p>
+          <button
+            type="button"
+            aria-label="우리 레퍼런스에서 지우기"
+            title="지우기"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="-mt-0.5 -mr-1 shrink-0 rounded-md p-1 text-stone-300 hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
         <p className="truncate text-xs text-stone-500">{[x.frame, x.model, x.product].filter(Boolean).join(" · ") || "틀·모델 아직 없음"}</p>
         {top ? (
           <p className="truncate text-[11px] text-stone-500 tabular-nums">
@@ -430,7 +460,7 @@ function Card({ x, rows, gun, gun1Cand, thumb, onOpen }) {
           <p className="truncate text-[11px] text-stone-400">{x.capcut || "광고 성적 없음"}</p>
         )}
       </div>
-    </button>
+    </div>
   );
 }
 

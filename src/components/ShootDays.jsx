@@ -1217,7 +1217,7 @@ function DaySheet({ day: start, d, online, rows = [], studios, refs, poses, onSa
           </div>
 
           {/* 11/16 포즈 판 — 줄 = 이 촬영 코디, 칸 = 포즈 카드(모델 레퍼런스). 옷 종류로 추천을 깔아 두고 세원은 바꾸기만 */}
-          <PoseBoard s={s} set={set} codis={codis} d={d} poses={poses} online={online} onRun={() => setRun(true)} onCodi={(c) => setCodiPose(c.id)} />
+          <PoseBoard s={s} set={set} codis={codis} d={d} poses={poses} online={online} onRun={() => setRun(true)} onCodi={(c) => setCodiPose(c.id)} dates={rows.map((x) => x.on).filter(Boolean)} />
 
           {/* 11/18 촬영 날 겹 영상 칸을 누르면 나오는 기본 참고 영상(코디에 참고 영상이 없을 때) */}
           <VideoRefsBox online={online} />

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Check, ChevronLeft, ChevronRight, Film, ImagePlus, Images, Loader2, Pencil, Smartphone, Video, X } from "lucide-react";
-import { ReelKitCtx, signedUrls, videoKey, thumbKey, reelTitle } from "../lib/refClips";
+import { ReelKitCtx, signedUrls, videoKey, thumbKey, clipTitle } from "../lib/refClips";
 import { stepClips, useVideoRefs } from "../lib/shootVideoRefs";
 import { useLookbook, lookOf, shootVideoRows, flipShootVideo } from "../lib/lookbook";
 import { seedFolders } from "../lib/reelFolders";
@@ -18,6 +18,7 @@ import { runOrder, flipRun, stepLabel, GROUP_NAME } from "../lib/shootOrder";
 import { poseAiVer, isFaceCard } from "../lib/poseReco";
 import { Photo } from "./ShootBits";
 import { SlideViewer } from "./ContentBits";
+import { GunguRun } from "./GunguBits";
 import RefPick from "./RefPick";
 import { usePoseUrls } from "../lib/usePoseUrls";
 
@@ -473,7 +474,7 @@ export function ShootRun({ s, set, codis, d, cards, online, onClose, onCodi }) {
     ...cl,
     src: vurls[videoKey(cl.reelId)] || "",
     poster: vurls[thumbKey(cl.reelId)] || "",
-    title: reelTitle(reels.find((r) => r.id === cl.reelId)),
+    title: clipTitle(cl, reels) || "제목 없는 릴스",
   });
   const vClips = sc.clips.map(full);
   const hasClips = vClips.length > 0;
@@ -513,6 +514,10 @@ export function ShootRun({ s, set, codis, d, cards, online, onClose, onCodi }) {
       </header>
       <div className="shrink-0 px-3 pt-2">
         <CodiHead c={c} d={d} />
+      </div>
+      {/* 12/18 1군 구도 · 이날 고정 — 포즈 판에서 이날 촬영에 고정한 사진(GunguBits · lib/gungu). 사진이 없으면 안 그림 */}
+      <div className="shrink-0 px-3 pt-1.5 empty:hidden">
+        <GunguRun day={s.on} codi={c} d={d} online={online} />
       </div>
       {/* 겹 칩 — 안쪽 옷부터 입으면서 */}
       {steps.length > 0 && (

@@ -7,15 +7,64 @@
 // ⛔ 영상 파일은 자르지도 복사하지도 않는다(저장소가 한도를 넘음 — 10/15). 구간만 적어 두고, 재생할 때 그 구간만 되풀이한다(LoopClip).
 // end 0 = 영상 끝까지. ver = 고를 때 그 릴스의 trim.at — 사무실 PC 가 릴스 영상 앞뒤를 잘라 덮으면 바뀌고, 그러면 구간이 어긋났을 수 있다고 알린다.
 // 같은 날 저녁 세원: "참고 영상은 우리 보면서 찍으려고 한 거여서 모델한테 굳이 안 보여 줘도" → 모델 시트엔 안 간다(lib/shootSheet v4). 촬영 때 우리가 ERP 에서 본다.
-import { createContext } from "react";
-import { photoUrls } from "./shoot";
+//
+// 우리 영상 (12/18) — 세원: "촬영 관리 > 그날 코디에서 우리 영상 고를 수 있게 만들어줘"
+//   콘텐츠 › 우리 레퍼런스(settings our_reels, 우리가 만든 완성 영상)도 같은 고르기 창에서 고른다(위 탭 '릴스 기획 / 우리 영상').
+//   우리 영상 장면은 reelId = 그 영상의 보관 키 'ours/<id>.mp4' — videoKey 가 그대로 쓰고 썸네일은 'ours/<id>-thumb.jpg'(thumbKey).
+//   그래서 촬영 화면·모델 시트·모델 레퍼런스처럼 videoKey(c.reelId)·thumbKey(c.reelId) 를 쓰는 곳은 손대지 않아도 돈다.
+//   이름은 고를 때 장면에 적어 둔 title(clipTitle). 우리 레퍼런스에서 영상을 지우면 장면은 '지워진 영상'으로 남는다(영상 파일도 지워져서 안 나옴).
+import { createContext, useEffect, useState } from "react";
+import { photoUrls, loadKey } from "./shoot";
 
 /** ShootPage 가 내려 주는 릴스 기획 묶음 {reels, folders, save, queue} — 스타일링 창이 릴스 목록을 읽는다 */
 export const ReelKitCtx = createContext(null);
 
+/** 우리 영상 장면인지 (reelId 가 'ours/…') */
+export const isOurs = (reelId) => String(reelId || "").startsWith("ours/");
+/** 'ours/<id>.mp4' → '<id>' */
+export const ourIdOf = (reelId) => (isOurs(reelId) ? String(reelId).slice(5).replace(/\.[^./]+$/, "") : "");
 export const videoKey = (reelId) => reelId;
-export const thumbKey = (reelId) => `${reelId}-thumb.jpg`;
+export const thumbKey = (reelId) => (isOurs(reelId) ? `${String(reelId).replace(/\.[^./]+$/, "")}-thumb.jpg` : `${reelId}-thumb.jpg`);
 export const reelTitle = (it) => String(it?.title || it?.reference?.title || "제목 없는 릴스").trim();
+/** 장면 이름 — 릴스 기획 영상이면 그 제목, 우리 영상이면 고를 때 적어 둔 이름 */
+export function clipTitle(c, reels = []) {
+  const r = reels.find((x) => x.id === c?.reelId);
+  return r ? reelTitle(r) : String(c?.title || "").trim();
+}
+
+// ---------------------------------------------------------------- 우리 영상 목록 (settings our_reels)
+export const OUR_KEY = "our_reels";
+export const OUR_STATES = {
+  base: { label: "⭐ 기준", cls: "bg-amber-400 text-amber-950" },
+  cand: { label: "후보", cls: "bg-sky-100 text-sky-800" },
+  ref: { label: "참고", cls: "bg-stone-200 text-stone-700" },
+  dont: { label: "하지 말 것", cls: "bg-rose-100 text-rose-800" },
+};
+export const OUR_ORDER = ["base", "cand", "ref", "dont"];
+export const ourTitle = (x) => String(x?.title || x?.capcut || "이름 없는 영상").trim();
+/** 우리 영상 → 자르기 창이 읽는 릴스 모양 (id = 보관 키) */
+export const ourAsReel = (x) => ({ id: x.video, title: ourTitle(x), seconds: Number(x.seconds) || 0, ours: x });
+
+// 한 탭에서 한 번 읽어 1분 들고 있는다 — 고르기 창을 열 때마다 다시 받지 않게
+let OURS = { at: 0, items: null, online: null };
+export function useOurReels(online) {
+  const [items, setItems] = useState(() => (OURS.online === online && OURS.items) || []);
+  useEffect(() => {
+    if (OURS.items && OURS.online === online && Date.now() - OURS.at < 60 * 1000) return;
+    let alive = true;
+    loadKey(OUR_KEY, online, { items: [] })
+      .then((v) => {
+        const list = (v?.items || []).filter((x) => x && x.id);
+        OURS = { at: Date.now(), items: list, online };
+        if (alive) setItems(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [online]);
+  return items;
+}
 export const reelSeconds = (it) => Number(it?.reference?.seconds || it?.meta?.seconds || it?.seconds || 0) || 0;
 /** 사무실 PC 가 잘라 덮은 영상이면 그 시각 — 구간이 어긋났는지 볼 때 */
 export const reelVer = (it) => (it?.trim?.status === "done" && it.trim.at) || "";
