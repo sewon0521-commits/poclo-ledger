@@ -4,6 +4,8 @@ import { TrendingUp, BookOpen, ArrowRight, Target } from "lucide-react";
 import { won as wonKrw, monthLabel, thisMonth } from "../lib/calc";
 import { buildDays, totalPnl, pnlDays, pct, TARGET_AD_RATE, DEFAULT_COSTS } from "../lib/sales";
 import { fillGaps } from "../lib/view";
+import { AdViewPick, AdAmount } from "./AdBits";
+import { useAdView, adLabel } from "../lib/adView";
 
 /** 판 쪽과 산 쪽을 한 화면에 나란히. 자세한 건 각 장부에서 본다. */
 function Card({ title, icon: Icon, onGo, goLabel, children }) {
@@ -65,6 +67,7 @@ export default function HomePage({ salesRows, salesConf, purchaseTotals, onPage,
   }, [salesRows, salesConf, month]);
 
   const hasSales = sales.days > 0;
+  const [adView, setAdView] = useAdView();
   const adGap = sales.adRate - TARGET_AD_RATE;
 
   return (
@@ -85,11 +88,16 @@ export default function HomePage({ salesRows, salesConf, purchaseTotals, onPage,
         >
           {hasSales ? (
             <>
+              {sales.agency > 0 && (
+                <div className="mb-1 flex justify-end">
+                  <AdViewPick view={adView} onChange={setAdView} />
+                </div>
+              )}
               <Line label="총매출" value={wonKrw(sales.revenue)} sub={`${sales.days}일`} />
               <Line
-                label="광고비"
-                value={wonKrw(sales.ads)}
-                sub={`${pct(sales.adRate)}%`}
+                label={sales.agency > 0 ? adLabel(adView) : "광고비"}
+                value={<AdAmount t={sales} view={sales.agency > 0 ? adView : "meta"} align="right" fmt={wonKrw} />}
+                sub={sales.agency > 0 ? `메타 ${pct(sales.adRate)}% · 대행비 포함 ${pct(sales.adRateAll)}%` : `${pct(sales.adRate)}%`}
                 tone={sales.adRate <= TARGET_AD_RATE ? "emerald" : sales.adRate <= 30 ? "amber" : "rose"}
               />
               <Line

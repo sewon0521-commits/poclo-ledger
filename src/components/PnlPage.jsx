@@ -6,6 +6,8 @@ import { useDays } from "../lib/view";
 import { CH_NAME, FEE_CHANNELS, mixFee, NP_RATES, VAT } from "../lib/costs";
 import { Kpi, Empty } from "./ui";
 import DateRange from "./DateRange";
+import { AdViewPick, AdAmount } from "./AdBits";
+import { useAdView, adLabel, agencyNote } from "../lib/adView";
 
 const HEAD = [
   "일자",
@@ -55,13 +57,22 @@ function Of({ v, net, strong }) {
  * 달마다 한 줄 — 진짜 손익 HTML 표 1 모양(12/8 세원 "월별로 볼 수 있게").
  * 비용 칸 아래 작은 숫자는 모두 순매출 대비 %. 날마다 표와 같은 하루치(withOrders)를 달로 더한 것이라 합계가 같다.
  */
-function MonthTable({ list, total }) {
+function MonthTable({ list, total, view }) {
   const cost = (v, net, strong) => (
     <>
       {won(v)}
       <Of v={v} net={net} strong={strong} />
     </>
   );
+  const ad = (t, strong) => {
+    const v = view === "meta" ? t.ads : view === "agency" ? t.agency : t.ads + t.agency;
+    return (
+      <>
+        <AdAmount t={t} view={view} align="right" />
+        <Of v={v} net={t.net} strong={strong} />
+      </>
+    );
+  };
   const profit = (t, strong) => (
     <>
       <span className={t.profit >= 0 ? "text-emerald-700" : "text-rose-700"}>
@@ -77,7 +88,7 @@ function MonthTable({ list, total }) {
         <tr className="border-b border-stone-200 text-xs text-stone-400">
           {MONTH_HEAD.map((h, i) => (
             <th key={h} className={"px-3 py-2.5 font-medium " + (i === 0 ? "text-left" : "text-right")}>
-              {h}
+              {h === "광고비" ? adLabel(view) : h}
             </th>
           ))}
         </tr>
@@ -91,7 +102,7 @@ function MonthTable({ list, total }) {
             </td>
             <td className="px-3 py-2 text-right font-medium text-stone-900">{won(t.net)}</td>
             <td className="px-3 py-2 text-right text-stone-500">{cost(t.cogs, t.net)}</td>
-            <td className="px-3 py-2 text-right text-stone-500">{cost(t.ads, t.net)}</td>
+            <td className="px-3 py-2 text-right text-stone-500">{ad(t)}</td>
             <td className="px-3 py-2 text-right text-stone-500">{cost(t.fee, t.net)}</td>
             <td className="px-3 py-2 text-right text-stone-500">{cost(t.logistics, t.net)}</td>
             <td className="px-3 py-2 text-right text-stone-500">{cost(t.samchonDay + t.fixedDay, t.net)}</td>
@@ -106,7 +117,7 @@ function MonthTable({ list, total }) {
           </td>
           <td className="px-3 py-2.5 text-right text-stone-900">{won(total.net)}</td>
           <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.cogs, total.net, true)}</td>
-          <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.ads, total.net, true)}</td>
+          <td className="px-3 py-2.5 text-right text-stone-700">{ad(total, true)}</td>
           <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.fee, total.net, true)}</td>
           <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.logistics, total.net, true)}</td>
           <td className="px-3 py-2.5 text-right text-stone-700">{cost(total.samchonDay + total.fixedDay, total.net, true)}</td>
@@ -138,7 +149,8 @@ function Waterfall({ t, months }) {
       "minus",
       `${won(t.orders)}건 · 건당 ${won(t.orders ? t.logistics / t.orders : 0)} · ${modes.map((m) => MODE[m]?.label).filter(Boolean).join(" / ")}`,
     ],
-    ["광고비", -t.ads, "minus", `총매출의 ${pct(t.adRate)}%${t.metaDays ? ` · ${t.metaDays}일은 메타 기록` : ""}`],
+    [t.agency > 0 ? "광고비 (메타)" : "광고비", -t.ads, "minus", `총매출의 ${pct(t.adRate)}%${t.metaDays ? ` · ${t.metaDays}일은 메타 기록` : ""}`],
+    ...(t.agency > 0 ? [["쇼만마 대행비", -t.agency, "minus", agencyNote(t.agencyMonths)]] : []),
     [
       "삼촌비",
       -t.samchonDay,
@@ -151,7 +163,7 @@ function Waterfall({ t, months }) {
         .filter(Boolean)
         .join(" + ") || "아직 안 넣었어요 — 매출 장부 › 삼촌비 넣기",
     ],
-    ["고정비", -t.fixedDay, "minus", "구독 · 고정 지출 목록"],
+    ["고정비", -t.fixedDay, "minus", t.agency > 0 ? "구독 · 고정 지출 목록 (쇼만마 55만 줄은 11월까지)" : "구독 · 고정 지출 목록 · 11월까지 쇼만마 대행비 55만 포함"],
   ];
 
   return (
@@ -480,6 +492,7 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
   const rangeKey = `${range.from}~${range.to}`;
   const [viewSel, setViewSel] = useState({ key: null, v: null });
   const view = viewSel.key === rangeKey && viewSel.v ? viewSel.v : monthRows.length >= 2 ? "month" : "day";
+  const [adView, setAdView] = useAdView();
 
   return (
     <div>
@@ -554,6 +567,7 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                 </div>
                 <p className="mt-1 text-sm text-stone-500">
                   지금 {won(total.ads)} → {won(total.targetAds)}. 매출이 그대로라는 가정이에요.
+                  {total.agency > 0 && " 광고비에 붙는 쇼만마 대행비(11%)도 같이 줄어든다고 쳤어요."}
                 </p>
               </div>
             )}
@@ -576,19 +590,25 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                 </button>
               ))}
             </div>
-            {view === "month" && <span className="text-xs text-stone-400">금액 아래 작은 숫자는 순매출 대비 %</span>}
+            <div className="flex flex-wrap items-center gap-2">
+              {view === "month" && <span className="text-xs text-stone-400">금액 아래 작은 숫자는 순매출 대비 %</span>}
+              <AdViewPick view={adView} onChange={setAdView} />
+            </div>
           </div>
+          {adView === "meta" && total.agency > 0 && (
+            <p className="mb-2 text-right text-[11px] text-stone-400">광고비 칸은 메타만 보여요 — 영업이익엔 쇼만마 대행비 {won(total.agency)}도 빠져 있어요.</p>
+          )}
 
           <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white">
             {view === "month" ? (
-              <MonthTable list={monthRows} total={total} />
+              <MonthTable list={monthRows} total={total} view={adView} />
             ) : (
             <table className="w-full min-w-[700px] text-sm whitespace-nowrap">
               <thead>
                 <tr className="border-b border-stone-200 text-xs text-stone-400">
                   {HEAD.map((h, i) => (
                     <th key={h} className={"px-3 py-2.5 font-medium " + (i === 0 ? "text-left" : "text-right")}>
-                      {h}
+                      {h === "광고비" ? adLabel(adView) : h}
                     </th>
                   ))}
                 </tr>
@@ -615,8 +635,9 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                     </td>
                     <td className="px-3 py-2 text-right text-stone-500">{won(d.variable)}</td>
                     <td className="px-3 py-2 text-right text-stone-500">
-                      {d.ads ? won(d.ads) : "—"}
-                      {d.adsMeta > 0 && <span className="ml-1 text-[10px] text-sky-600" title="장부 광고비가 0이라 메타 하루 기록으로 채움">메타</span>}
+                      {(adView === "meta" ? d.ads : adView === "agency" ? d.agency : d.ads + (d.agency || 0)) ? <AdAmount t={d} view={adView} align="right" /> : "—"}
+                      {adView !== "agency" && d.adsMeta > 0 && <span className="ml-1 text-[10px] text-sky-600" title="장부 광고비가 0이라 메타 하루 기록으로 채움">메타</span>}
+                      {adView !== "meta" && d.agencyTopUp > 0 && <span className="ml-1 text-[10px] text-violet-600" title={`월 최소 55만까지 ${won(d.agencyTopUp)} 채움`}>최소 채움</span>}
                     </td>
                     <td className="px-3 py-2 text-right text-stone-400">{won(d.samchonDay + d.fixedDay)}</td>
                     <td className={"px-3 py-2 text-right font-semibold " + (d.profit >= 0 ? "text-emerald-700" : "text-rose-700")}>
@@ -641,8 +662,10 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
                   </td>
                   <td className="px-3 py-2.5 text-right text-stone-700">{won(total.variable)}</td>
                   <td className="px-3 py-2.5 text-right text-stone-700">
-                    {won(total.ads)}
-                    <span className="ml-1 text-[11px] font-normal text-stone-400">{pct(total.adRate, 0)}%</span>
+                    <AdAmount t={total} view={adView} align="right" />
+                    <span className="ml-1 text-[11px] font-normal text-stone-400" title="총매출 대비">
+                      {pct(adView === "meta" ? total.adRate : adView === "agency" ? (total.revenue ? (total.agency / total.revenue) * 100 : 0) : total.adRateAll, 0)}%
+                    </span>
                   </td>
                   <td className="px-3 py-2.5 text-right text-stone-700">{won(total.samchonDay + total.fixedDay)}</td>
                   <td className={"px-3 py-2.5 text-right " + (total.profit >= 0 ? "text-emerald-700" : "text-rose-700")}>
@@ -669,7 +692,8 @@ export default function PnlPage({ rows, conf, range, preset, custom, onRange, on
               <Info size={13} className="mt-0.5 shrink-0" />
               <span>
                 삼촌비 · 사무실 택배 청구액 · 넥스트팩 정산서는 매출 장부 › 데이터 넣기 › <b className="font-semibold">달마다 값</b>에 넣어요. 고정비는 구독 · 고정 지출 목록에서
-                와요. 장부 광고비가 0인 날은 메타 하루 기록으로 채워요(표에 '메타').
+                와요. 장부 광고비가 0인 날은 메타 하루 기록으로 채워요(표에 '메타'). 12월부터 쇼만마 대행비 = 그날 광고비 × 11% — 한 달 합이 55만에 모자라면
+                그 달 마지막 날에 모자란 만큼 붙여요(표에 '최소 채움'). 11월까지는 고정비(구독 55만)로 셌어요.
               </span>
             </p>
           </div>

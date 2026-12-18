@@ -407,6 +407,58 @@ export function dayPnl(row, costs, fixed, monthly, ctx) {
   };
 }
 
+/**
+ * 쇼만마 광고 대행비 (12/18 세원 "광고비 쓰는 거에 11%" — 쇼만마_쇼핑몰본부_미팅자료.pdf p15·p17)
+ * 월 광고비 500만 이하 = 50만 고정, 넘으면 광고비의 10%. 둘 다 VAT 별도 → 55만 / 11%.
+ *   150만 → 55만 · 500만 → 55만 · 600만 → 66만 · 800만 → 88만
+ * 11월까지는 돈 › 구독 · 고정 지출의 '쇼만마 광고 대행비' 55만 줄(고정비)로 셌고, 12월부터 여기서 센다(그 줄은 12/1 해지).
+ *
+ * 날마다 = 그날 광고비(장부, 0 이면 메타 하루 기록) × 11%.
+ * 그 달 합이 55만에 모자라면 모자란 만큼을 **그 달 마지막 날 줄**에 붙인다(agencyTopUp) — 달이 끝난 뒤에만.
+ * 이번 달은 광고비가 더 나올 수 있어서 안 붙이고, 화면이 agencyMonth.short 로 '월말에 붙음'을 알린다.
+ * ROAS·광고비율은 메타 광고비로 잰다(쇼만마·메타가 말하는 숫자). 대행비까지 친 것은 roasAll·adRateAll.
+ */
+export const AGENCY = { from: "2026-12", min: 550000, rate: 0.11, name: "쇼만마 광고 대행비" };
+
+const localToday = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+};
+
+/** buildDays 가 부른다 — 하루치 줄에 agency·agencyTopUp·agencyMonth 를 얹고 이익에서 뺀다 */
+function applyAgency(out, today = localToday()) {
+  const cur = today.slice(0, 7);
+  const months = {};
+  for (const d of out) {
+    const ym = d.date.slice(0, 7);
+    if (ym < AGENCY.from) continue;
+    d.agency = (d.ads || 0) * AGENCY.rate;
+    d.agencyTopUp = 0;
+    const m = (months[ym] ||= { ym, ads: 0, fee: 0, days: 0, last: null });
+    m.ads += d.ads || 0;
+    m.fee += d.agency;
+    m.days++;
+    m.last = d.date;
+    d.agencyMonth = m;
+  }
+  const byDate = new Map(out.map((d) => [d.date, d]));
+  for (const m of Object.values(months)) {
+    m.closed = m.ym < cur;
+    m.short = Math.max(0, AGENCY.min - m.fee); // 55만까지 모자란 돈
+    m.total = m.fee + m.short; // = max(55만, 광고비 × 11%)
+    if (m.closed && m.short > 0) {
+      const d = byDate.get(m.last);
+      d.agencyTopUp = m.short;
+      d.agency += m.short;
+    }
+  }
+  for (const d of out) {
+    if (!d.agency) continue;
+    d.profit -= d.agency;
+  }
+  return out;
+}
+
 const SUM = [
   "revenue",
   "refund",
@@ -417,6 +469,8 @@ const SUM = [
   "qty",
   "orders",
   "ads",
+  "agency",
+  "agencyTopUp",
   "fee",
   "shipping",
   "material",
@@ -446,6 +500,12 @@ export function totalPnl(days) {
   t.orderDays = days.filter((d) => d.hasOrders).length; // 원가까지 아는 날이 며칠인가
   t.adRate = t.revenue ? (t.ads / t.revenue) * 100 : 0;
   t.roas = t.ads ? t.revenue / t.ads : 0;
+  // 쇼만마 대행비까지 친 광고비(합계) — ROAS·광고비율은 메타 기준이 기본, 이건 따로 보여 준다
+  t.adsAll = t.ads + t.agency;
+  t.adRateAll = t.revenue ? (t.adsAll / t.revenue) * 100 : 0;
+  t.roasAll = t.adsAll ? t.revenue / t.adsAll : 0;
+  // 이 기간에 걸친 달들(12월~) — 이번 달 '55만까지 월말에 붙을 돈' 안내용
+  t.agencyMonths = [...new Set(days.map((d) => d.agencyMonth).filter(Boolean))].sort((a, b) => a.ym.localeCompare(b.ym));
   t.cogsRate = t.goods ? (t.cogs / t.goods) * 100 : 0;
   t.refundShown = t.refund;
   t.refundRate = t.revenue ? (t.refund / t.revenue) * 100 : 0;
@@ -458,12 +518,13 @@ export function totalPnl(days) {
   t.contribRate = contribRate * 100;
   t.breakeven =
     contribRate > 0 && t.days
-      ? (t.ads + t.samchonDay + t.fixedDay) / t.days / contribRate
+      ? (t.ads + t.agency + t.samchonDay + t.fixedDay) / t.days / contribRate
       : 0;
 
-  // 목표 광고비율(18%)까지 줄이면 이익이 얼마나 남나
+  // 목표 광고비율(18%)까지 줄이면 이익이 얼마나 남나 — 광고비에 붙는 대행비(11% 몫)도 같은 비율로 준다(55만 채운 몫은 그대로)
   t.targetAds = (t.revenue * TARGET_AD_RATE) / 100;
-  t.targetProfit = t.profit + (t.ads - t.targetAds);
+  const agencyVar = t.agency - t.agencyTopUp;
+  t.targetProfit = t.profit + (t.ads - t.targetAds) + (t.ads > 0 ? agencyVar * (1 - t.targetAds / t.ads) : 0);
   return t;
 }
 
@@ -500,7 +561,7 @@ export function buildDays(daily, costs, monthly, ctx) {
     d.inPnl = counted && (d.hasOrders || !(d.revenue > 0 || d.refund > 0));
     d.costOnly = counted && !d.inPnl;
   }
-  return out;
+  return applyAgency(out);
 }
 
 /** 원가 모르는 날의 손익 줄 — 매출 쪽(매출·환불·원가·수수료)은 0, 비용(광고·물류·삼촌·고정)만. 원래 날 객체는 안 바꾼다(홈 매출은 그대로 씀). */
@@ -519,7 +580,7 @@ export function costOnlyOf(d) {
     fee: 0,
     feeFrom: "skip", // 결제 수수료 칸(FeeCard)이 그날 결제수단 비중을 다시 세지 않게
     variable,
-    profit: -(variable + (d.ads || 0) + (d.samchonDay || 0) + (d.fixedDay || 0)),
+    profit: -(variable + (d.ads || 0) + (d.agency || 0) + (d.samchonDay || 0) + (d.fixedDay || 0)),
     adRate: 0,
     roas: 0,
     cogsRate: 0,

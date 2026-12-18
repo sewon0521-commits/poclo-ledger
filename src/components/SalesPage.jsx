@@ -20,9 +20,11 @@ import { fileToCsv, fileFromDrop } from "../lib/tabular";
 import { Kpi, Empty } from "./ui";
 import DateRange from "./DateRange";
 import EditNum from "./EditNum";
+import { AdViewPick, AdAmount } from "./AdBits";
+import { useAdView, adLabel, adOf, agencyNote } from "../lib/adView";
 
 /** 목표 18%까지 얼마나 왔는지 */
-function AdGauge({ total }) {
+function AdGauge({ total, view }) {
   const tone = adTone(total.adRate);
   const width = Math.min((total.adRate / 45) * 100, 100);
   const mark = (TARGET_AD_RATE / 45) * 100;
@@ -59,9 +61,15 @@ function AdGauge({ total }) {
       </div>
 
       <p className="mt-2.5 text-sm text-stone-500">
-        광고비 <span className="font-semibold tabular-nums text-stone-700">{won(total.ads)}</span>
+        {adLabel(view)} <span className="font-semibold tabular-nums text-stone-700"><AdAmount t={total} view={view} /></span>
         {" · "}ROAS{" "}
         <span className="font-semibold tabular-nums text-stone-700">{pct(total.roas, 2)}</span>
+        {total.agency > 0 && (
+          <span className="text-xs text-stone-400">
+            {" "}
+            (메타 기준 · 대행비까지 치면 {pct(total.roasAll, 2)} · 광고비율 {pct(total.adRateAll)}%)
+          </span>
+        )}
         {total.adRate > TARGET_AD_RATE && total.ads > 0 && (
           <>
             <br />
@@ -508,6 +516,36 @@ function CostFields({ conf, onConf, onMonth, months }) {
 
 const HEAD = ["일자", "총매출", "광고비", "광고비율", "ROAS", "환불"];
 
+/** 광고비 칸 — 메타만이면 예전처럼 눌러 고치기, 합계면 합계를 보이고 누르면 메타 광고비를 고친다, 대행비만이면 읽기만 */
+function AdCell({ d, view, onEdit }) {
+  const metaTag = d.adsMeta > 0 && (
+    <span className="shrink-0 text-[10px] text-sky-600" title="장부 광고비가 0이라 메타 하루 기록으로 채움 — 누르고 적으면 장부 값이 돼요">
+      메타
+    </span>
+  );
+  if (view === "agency")
+    return (
+      <div className="px-1.5 py-0.5 text-right text-violet-700" title={d.agencyTopUp > 0 ? `그중 ${won(d.agencyTopUp)}원은 월 최소 55만까지 채운 몫` : "광고비의 11%"}>
+        {d.agency ? won(d.agency) : <span className="text-stone-300">—</span>}
+        {d.agencyTopUp > 0 && <span className="ml-1 text-[10px] text-violet-500">최소 채움</span>}
+      </div>
+    );
+  const all = view === "all" && d.agency > 0;
+  return (
+    <div className="flex items-center gap-0.5">
+      <EditNum
+        value={d.ads}
+        display={all ? adOf(d, "all") : undefined}
+        title={all ? `메타 실제 ${won(d.ads)}원 + 쇼만마 대행비 ${won(d.agency)}원 — 눌러서 메타 광고비 고치기` : undefined}
+        hint={all ? `메타 광고비 고치기 · 지금 합계 = 메타 ${won(d.ads)} + 대행비 ${won(d.agency)}` : undefined}
+        tone={d.adsMeta > 0 ? "text-sky-700" : undefined}
+        onSave={(v) => onEdit(d.date, { ads: v })}
+      />
+      {metaTag}
+    </div>
+  );
+}
+
 export default function SalesPage({
   rows,
   conf,
@@ -529,6 +567,7 @@ export default function SalesPage({
   const toggle = (key) => setPanel((p) => (p === key ? null : key));
   const days = useDays(rows, range, conf);
   const total = useMemo(() => totalPnl(days), [days]);
+  const [adView, setAdView] = useAdView();
 
   // 달마다 값 표는 보고 있는 기간과 상관없이 원가를 아는 달(2026-08)부터 이번 달까지 — 정산서가 오면 기간을 안 바꾸고 넣게
   const costMonths = useMemo(() => {
@@ -610,9 +649,16 @@ export default function SalesPage({
 
       <div className="mb-4">
         <DateRange preset={preset} custom={custom} onChange={onRange} />
-        <p className="mt-1.5 text-xs text-stone-400">
-          {rangeLabel(range)} · {total.days}일
-        </p>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-stone-400">
+            {rangeLabel(range)} · {total.days}일
+          </p>
+          <AdViewPick view={adView} onChange={setAdView} />
+        </div>
+        {adView !== "meta" && total.agency > 0 && <p className="mt-1 text-right text-[11px] text-stone-400">쇼만마 대행비 = {agencyNote(total.agencyMonths)}</p>}
+        {adView !== "meta" && !(total.agency > 0) && (
+          <p className="mt-1 text-right text-[11px] text-stone-400">11월까지 쇼만마 대행비(월 55만)는 고정비(구독 · 고정 지출)로 셌어요 — 손익에 들어 있어요.</p>
+        )}
       </div>
 
       {panel === "ads" && (
@@ -668,15 +714,19 @@ export default function SalesPage({
       ) : (
         <>
           <section className="mb-5 space-y-3">
-            <AdGauge total={total} />
+            <AdGauge total={total} view={adView} />
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <Kpi
                 label="총매출"
                 value={won(total.revenue)}
                 sub={`하루 평균 ${won(total.revenue / (total.days || 1))}`}
               />
-              <Kpi label="광고비" value={won(total.ads)} sub={`${pct(total.adRate)}%`} />
-              <Kpi label="ROAS" value={pct(total.roas, 2)} sub="광고 1원당 매출" />
+              <Kpi
+                label={adLabel(adView)}
+                value={<AdAmount t={total} view={adView} />}
+                sub={total.agency > 0 ? `메타 ${pct(total.adRate)}% · 대행비 포함 ${pct(total.adRateAll)}%` : `${pct(total.adRate)}%`}
+              />
+              <Kpi label="ROAS" value={pct(total.roas, 2)} sub={total.agency > 0 ? `메타 기준 · 대행비 포함 ${pct(total.roasAll, 2)}` : "광고 1원당 매출"} />
               <Kpi
                 label="환불"
                 value={total.refund ? "−" + won(total.refund) : "—"}
@@ -692,9 +742,10 @@ export default function SalesPage({
                   {HEAD.map((h, i) => (
                     <th
                       key={h}
+                      title={h === "광고비율" || h === "ROAS" ? "메타 광고비로 잰 값" : undefined}
                       className={"px-3 py-2.5 font-medium " + (i === 0 ? "text-left" : "text-right")}
                     >
-                      {h}
+                      {h === "광고비" ? adLabel(adView) : h}
                     </th>
                   ))}
                 </tr>
@@ -714,14 +765,7 @@ export default function SalesPage({
                       />
                     </td>
                     <td className="px-1 py-1.5">
-                      <div className="flex items-center gap-0.5">
-                        <EditNum value={d.ads} tone={d.adsMeta > 0 ? "text-sky-700" : undefined} onSave={(v) => onEdit(d.date, { ads: v })} />
-                        {d.adsMeta > 0 && (
-                          <span className="shrink-0 text-[10px] text-sky-600" title="장부 광고비가 0이라 메타 하루 기록으로 채움 — 누르고 적으면 장부 값이 돼요">
-                            메타
-                          </span>
-                        )}
-                      </div>
+                      <AdCell d={d} view={adView} onEdit={onEdit} />
                     </td>
                     <td
                       className={
@@ -751,7 +795,8 @@ export default function SalesPage({
             <span>
               <b className="font-semibold">숫자를 눌러 직접 고칠 수 있어요.</b> 총매출은 카페24 ›
               애널리틱스 › 매출분석의 <b className="font-semibold">결제합계</b>와 같은 값이에요
-              (배송비 포함). 반품될 주문도 광고가 만든 매출이라 여기서 빼지 않습니다.
+              (배송비 포함). 반품될 주문도 광고가 만든 매출이라 여기서 빼지 않습니다. 광고비율·ROAS 는 메타 광고비로 잰 값이에요 —
+              12월부터 쇼만마 대행비(광고비의 11%, 월 최소 55만)는 위 '합계 · 쇼만마 대행비만'으로 봐요.
             </span>
           </p>
         </>

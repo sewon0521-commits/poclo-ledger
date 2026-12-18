@@ -40,9 +40,10 @@ export function adDays(rows, conf, metaDays) {
 }
 
 const sumOf = (list) => {
-  const t = { n: list.length, ads: 0, rev: 0, contrib: 0, meta: 0 };
+  const t = { n: list.length, ads: 0, agency: 0, rev: 0, contrib: 0, meta: 0 };
   for (const d of list) {
     t.ads += d.ads || 0;
+    t.agency += d.agency || 0; // 쇼만마 대행비(12월~, lib/sales AGENCY) — 판단 숫자엔 안 섞고 따로 보여 준다
     t.rev += d.revenue || 0;
     t.contrib += d.contrib || 0;
     if (d.adsFromMeta) t.meta++;
@@ -50,6 +51,7 @@ const sumOf = (list) => {
   t.roas = t.ads > 0 ? t.rev / t.ads : 0;
   t.rate = t.rev > 0 ? t.contrib / t.rev : 0; // 공헌이익률(총매출 대비)
   t.dayAds = t.n ? t.ads / t.n : 0;
+  t.dayAgency = t.n ? t.agency / t.n : 0;
   t.dayRev = t.n ? t.rev / t.n : 0;
   t.dayKeep = t.n ? (t.contrib - t.ads) / t.n : 0; // 광고비까지 뺀 하루 남는 돈(삼촌비·고정비 전)
   return t;
@@ -92,6 +94,12 @@ export function weeksOf(days) {
 
 /** 손익분기 ROAS — 이 아래로 벌면 쓴 광고비보다 남는 돈이 적다 */
 export const breakEven = (rate) => (rate > 0 ? 1 / rate : 0);
+
+/**
+ * 쇼만마 대행비까지 친 손익분기 ROAS (12/18) — 월 광고비가 500만을 넘으면 메타에 1원 더 쓸 때마다 대행비가 0.11원 더 나간다.
+ * 그래서 늘린 광고비가 넘어야 하는 선 = 1.11 ÷ 공헌이익률. 월 500만 안쪽이면 대행비는 55만 고정이라 위 breakEven 그대로.
+ */
+export const breakEvenAgency = (rate, agencyRate) => (rate > 0 ? (1 + agencyRate) / rate : 0);
 
 /** 하루 광고비 s, ROAS r 일 때 하루 남는 돈 */
 export const keepOf = (s, r, rate) => s * r * rate - s;

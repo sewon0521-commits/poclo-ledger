@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Info, AlertCircle, TrendingUp, TrendingDown } from "lucide-react";
 import { won, pct } from "../lib/sales";
 import { loadKey } from "../lib/shoot";
-import { adDays, lastDays, weeksOf, breakEven, keepOf, needRoas, scenarios } from "../lib/adScale";
+import { adDays, lastDays, weeksOf, breakEven, breakEvenAgency, keepOf, needRoas, scenarios } from "../lib/adScale";
+import { AGENCY } from "../lib/sales";
 import { Kpi, Empty } from "./ui";
 
 const BASES = [
@@ -436,13 +437,22 @@ export default function AdScalePage({ rows, conf, online, onPage }) {
             <p className="mt-2 text-sm leading-relaxed text-stone-700">
               <b className="font-semibold">추가로 쓴 광고비가 ROAS {be.toFixed(2)} 넘게 벌어 오면</b> 전체 ROAS 가 떨어져도 남는 돈은 늘어요. 그 아래로 떨어지는 지점부터는 늘릴수록 줄어요.
             </p>
+            <p className="mt-1.5 rounded-lg bg-violet-50 px-3 py-2 text-xs leading-relaxed text-violet-900">
+              <b className="font-semibold">쇼만마 대행비까지 치면 {breakEvenAgency(rate, AGENCY.rate).toFixed(2)}</b> — 12월부터 대행비가 광고비의 {Math.round(AGENCY.rate * 100)}%(월 최소 55만)라,
+              한 달 광고비가 500만을 넘은 뒤엔 메타에 1원 더 쓸 때마다 0.11원이 더 나가요. 그래서 늘린 광고비는 {breakEvenAgency(rate, AGENCY.rate).toFixed(2)} 넘게 벌어 와야 남아요.
+              아래 계산·표의 ROAS 는 메타 광고비 기준 그대로예요.
+            </p>
             <p className="mt-1 text-xs text-stone-400">
               {base ? `${md(basis.start)}~${md(basis.end)}` : `${md(days[0].date)}~${md(basis.end)}`} 총매출 {won(basis.rev)}원 중 광고비 빼기 전 남는 돈(원가·택배·부자재·수수료 뺌) {pct(rate * 100)}% → 1 ÷ {pct(rate * 100)}% = {be.toFixed(2)}
             </p>
           </section>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <Kpi label="최근 7일 하루 광고비" value={won(recent.dayAds)} sub={`${md(recent.start)}~${md(recent.end)}`} />
+            <Kpi
+              label="최근 7일 하루 광고비"
+              value={won(recent.dayAds)}
+              sub={`${md(recent.start)}~${md(recent.end)}${recent.dayAgency > 0 ? ` · 대행비 하루 ${won(recent.dayAgency)} 따로` : ""}`}
+            />
             <Kpi label="최근 7일 ROAS" value={recent.roas ? recent.roas.toFixed(2) : "—"} tone={recent.roas && recent.roas < be ? "rose" : "emerald"} sub="카페24 총매출 ÷ 광고비" />
             <Kpi label="하루 남는 돈" value={signWon(recent.dayKeep)} tone={recent.dayKeep >= 0 ? "emerald" : "rose"} sub="광고비까지 뺀 것 (고정비 전)" />
             <Kpi
