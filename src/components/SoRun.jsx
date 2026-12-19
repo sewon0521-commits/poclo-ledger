@@ -100,44 +100,122 @@ function Steps({ steps }) {
   );
 }
 
-/** 애매한 것 고르기 — items: [{id, title, sub, why, cands:[{id, label, sub}]}] */
-function AskBox({ title, items, onSend, skipLabel }) {
+/**
+ * 애매한 것 고르기 — items: [{id, title, sub, why, cands:[{id, label, sub}], plan?:[{id, qty, label}], qtyNote?}]
+ * 고른 값(pick[id]) = 후보 id(문자열) | "__skip" | {picks:[{id, qty}]}(multi — 한 주문에 여러 상품·장수)
+ * 12/19 1+1 매칭: plan(PC 예측)이 있으면 [예측대로] 한 번, 아니면 '여러 상품·장수로 고르기'에서 후보를 눌러 줄을 쌓고 장수 −/+.
+ */
+function AskBox({ title, items, onSend, skipLabel, multi }) {
   const [pick, setPick] = useState({});
+  const [open, setOpen] = useState({}); // 여러 상품 고르기를 펼친 항목
   const [busy, setBusy] = useState(false);
-  const done = items.every((x) => pick[x.id]);
+  const isPicks = (v) => !!v && typeof v === "object";
+  const ok = (v) => (isPicks(v) ? v.picks.length > 0 : !!v);
+  const left = items.filter((x) => !ok(pick[x.id])).length;
+  const done = left === 0;
+  const sameAs = (v, plan) => isPicks(v) && v.picks.length === plan.length && plan.every((p, i) => v.picks[i].id === p.id && v.picks[i].qty === p.qty);
+  const setPicks = (id, fn) =>
+    setPick((p) => {
+      const cur = isPicks(p[id]) ? p[id].picks : typeof p[id] === "string" && p[id] !== "__skip" ? [{ id: p[id], qty: 1 }] : [];
+      return { ...p, [id]: { picks: fn(cur).filter((q) => q.qty > 0) } };
+    });
+  const labelOf = (x, id) => x.cands.find((c) => c.id === id)?.label || (x.plan || []).find((p) => p.id === id)?.label || id;
+  const toggleMulti = (x) => {
+    const on = !open[x.id];
+    setOpen((o) => ({ ...o, [x.id]: on }));
+    if (on) setPicks(x.id, (cur) => cur);
+    else setPick((p) => (isPicks(p[x.id]) ? { ...p, [x.id]: p[x.id].picks.length === 1 && p[x.id].picks[0].qty === 1 ? p[x.id].picks[0].id : undefined } : p));
+  };
   return (
     <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5">
       <div className="flex items-center gap-1 text-xs font-semibold text-amber-900">
         <TriangleAlert size={13} /> {title}
       </div>
       <div className="mt-1.5 space-y-2">
-        {items.map((x) => (
-          <div key={x.id} className="rounded-lg border border-amber-100 bg-white p-2">
-            <div className="text-sm font-semibold text-stone-900">{x.title}</div>
-            {x.sub && <div className="text-xs text-stone-500">{x.sub}</div>}
-            {x.why && <div className="text-xs text-amber-800">{x.why}</div>}
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {x.cands.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setPick((p) => ({ ...p, [x.id]: c.id }))}
-                  className={"rounded-lg border px-2 py-1 text-left text-xs " + (pick[x.id] === c.id ? "border-indigo-500 bg-indigo-50 text-indigo-900" : "border-stone-200 text-stone-700 hover:border-indigo-300")}
-                >
-                  <span className="font-semibold">{c.label}</span>
-                  {c.sub && <span className="block text-[11px] text-stone-500">{c.sub}</span>}
+        {items.map((x) => {
+          const v = pick[x.id];
+          const many = multi && open[x.id];
+          const picked = isPicks(v) ? v.picks : [];
+          return (
+            <div key={x.id} className="rounded-lg border border-amber-100 bg-white p-2">
+              <div className="text-sm font-semibold text-stone-900">{x.title}</div>
+              {x.sub && <div className="text-xs text-stone-500">{x.sub}</div>}
+              {x.why && <div className="text-xs text-amber-800">{x.why}</div>}
+              {multi && x.plan?.length > 0 && (
+                <div className={"mt-1.5 flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5 " + (sameAs(v, x.plan) ? "border-indigo-500 bg-indigo-50" : "border-indigo-100 bg-indigo-50/40")}>
+                  <span className="text-xs text-indigo-900">
+                    <span className="font-semibold">PC 예측</span> · {x.plan.map((p) => `${p.label} ${p.qty}장`).join(" + ")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPick((p) => ({ ...p, [x.id]: { picks: x.plan.map((q) => ({ id: q.id, qty: q.qty })) } }));
+                      setOpen((o) => ({ ...o, [x.id]: false }));
+                    }}
+                    className={"flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold " + (sameAs(v, x.plan) ? "bg-indigo-600 text-white" : "border border-indigo-300 bg-white text-indigo-800 hover:border-indigo-500")}
+                  >
+                    {sameAs(v, x.plan) && <Check size={12} />} 예측대로
+                  </button>
+                </div>
+              )}
+              {multi && isPicks(v) && !many && !sameAs(v, x.plan || []) && picked.length > 0 && (
+                <div className="mt-1 text-xs text-indigo-900">고름 · {picked.map((p) => `${labelOf(x, p.id)} ${p.qty}장`).join(" + ")}</div>
+              )}
+              {many && (
+                <div className="mt-1.5 rounded-lg border border-indigo-200 bg-indigo-50/40 p-1.5">
+                  <div className="text-[11px] text-indigo-900">아래 후보를 누르면 줄이 늘어요(같은 후보를 또 누르면 +1장){x.qtyNote ? ` — ${x.qtyNote}` : ""}</div>
+                  {picked.length === 0 && <div className="mt-1 text-xs text-stone-400">아직 고른 상품이 없어요</div>}
+                  {picked.map((p) => (
+                    <div key={p.id} className="mt-1 flex items-center gap-1.5 rounded-md bg-white px-1.5 py-1 text-xs">
+                      <span className="min-w-0 flex-1 truncate font-semibold text-stone-800">{labelOf(x, p.id)}</span>
+                      <span className="shrink-0 text-[11px] text-stone-400">{p.id}</span>
+                      <button type="button" aria-label="한 장 빼기" onClick={() => setPicks(x.id, (cur) => cur.map((q) => (q.id === p.id ? { ...q, qty: Math.max(1, q.qty - 1) } : q)))} className="rounded border border-stone-200 p-0.5 text-stone-600 hover:border-indigo-400">
+                        <Minus size={11} />
+                      </button>
+                      <span className="w-9 text-center font-semibold tabular-nums">{p.qty}장</span>
+                      <button type="button" aria-label="한 장 더" onClick={() => setPicks(x.id, (cur) => cur.map((q) => (q.id === p.id ? { ...q, qty: q.qty + 1 } : q)))} className="rounded border border-stone-200 px-1 text-[11px] font-semibold leading-4 text-stone-600 hover:border-indigo-400">
+                        +
+                      </button>
+                      <button type="button" aria-label="이 줄 빼기" onClick={() => setPicks(x.id, (cur) => cur.filter((q) => q.id !== p.id))} className="rounded p-0.5 text-stone-400 hover:text-rose-600">
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {x.cands.map((c) => {
+                  const on = many ? picked.some((p) => p.id === c.id) : v === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => (many ? setPicks(x.id, (cur) => (cur.some((q) => q.id === c.id) ? cur.map((q) => (q.id === c.id ? { ...q, qty: q.qty + 1 } : q)) : [...cur, { id: c.id, qty: 1 }])) : setPick((p) => ({ ...p, [x.id]: c.id })))}
+                      className={"rounded-lg border px-2 py-1 text-left text-xs " + (on ? "border-indigo-500 bg-indigo-50 text-indigo-900" : "border-stone-200 text-stone-700 hover:border-indigo-300")}
+                    >
+                      <span className="font-semibold">{c.label}</span>
+                      {c.sub && <span className="block text-[11px] text-stone-500">{c.sub}</span>}
+                    </button>
+                  );
+                })}
+                {!many && (
+                  <button
+                    type="button"
+                    onClick={() => setPick((p) => ({ ...p, [x.id]: "__skip" }))}
+                    className={"rounded-lg border px-2 py-1 text-xs " + (v === "__skip" ? "border-stone-500 bg-stone-100 text-stone-800" : "border-dashed border-stone-300 text-stone-500 hover:border-stone-400")}
+                  >
+                    {skipLabel}
+                  </button>
+                )}
+              </div>
+              {multi && (
+                <button type="button" onClick={() => toggleMulti(x)} className="mt-1.5 text-[11px] font-semibold text-indigo-700 underline decoration-dotted hover:text-indigo-900">
+                  {many ? "여러 개 고르기 닫기" : "여러 상품·장수로 고르기"}
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setPick((p) => ({ ...p, [x.id]: "__skip" }))}
-                className={"rounded-lg border px-2 py-1 text-xs " + (pick[x.id] === "__skip" ? "border-stone-500 bg-stone-100 text-stone-800" : "border-dashed border-stone-300 text-stone-500 hover:border-stone-400")}
-              >
-                {skipLabel}
-              </button>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <button
         type="button"
@@ -145,14 +223,14 @@ function AskBox({ title, items, onSend, skipLabel }) {
         onClick={async () => {
           setBusy(true);
           try {
-            await onSend(pick);
+            await onSend(Object.fromEntries(items.map((x) => [x.id, pick[x.id]])));
           } finally {
             setBusy(false);
           }
         }}
         className="mt-2 flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white disabled:bg-stone-300"
       >
-        {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} 고른 대로 이어서 하기{!done && ` (${items.length - Object.keys(pick).length}개 남음)`}
+        {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} 고른 대로 이어서 하기{!done && ` (${left}개 남음)`}
       </button>
     </div>
   );
@@ -194,6 +272,18 @@ const startJob = (extra) => (v) => {
   return { ...v, last: v.job ? { id: v.job.id, status: v.job.status, finishedAt: v.job.finishedAt, result: v.job.result, error: v.job.error } : v.last, job: { id: newJobId(), status: "queued", createdAt: now(), ...extra } };
 };
 const patchJob = (id, fn) => (v) => (v.job?.id === id ? { ...v, job: { ...fn(v.job), at: now() } } : v);
+
+/** 매칭 숫자 뒤 덧붙임 — 세원이 고름 · 1+1 규칙(12/19) · 세원이 이지어드민에서 직접(12/19) · 남겨 둠 */
+function MatchExtra({ r }) {
+  return (
+    <>
+      {r.answered ? `(세원이 고름 ${r.answered})` : ""}
+      {r.oneplus ? ` · 1+1 규칙 ${r.oneplus}건` : ""}
+      {r.manual ? ` · 이지어드민에서 직접 매칭 ${r.manual}건` : ""}
+      {r.kept ? ` · 남겨 둠 ${r.kept}건` : ""}
+    </>
+  );
+}
 
 /** SO+ 발주 변환 맨 위 — 이지오토 자동발주부터 '밤 자동 발주 파일' 칸까지 */
 export function SoRunBar({ online, onJob }) {
@@ -255,39 +345,60 @@ export function SoRunBar({ online, onJob }) {
       <Steps steps={job?.steps} />
       {job?.status === "ask" && (
         <AskBox
+          // 다시 물을 때(세원 답이 실패 등) 이유가 바뀌면 고른 것을 비우고 새로 고르게
+          key={(job.ask || []).map((a) => `${a.seq}:${a.why || ""}`).join("|")}
+          multi
           title={`매칭이 애매한 주문 ${job.ask?.length || 0}건 — 이지어드민 상품을 골라 주세요`}
           skipLabel="이번엔 두기(매칭 안 함)"
-          items={(job.ask || []).map((a) => ({
-            id: a.seq,
-            title: `${a.name}`,
-            sub: `${a.options} · ${a.qty || 1}장 · 상품코드 ${a.code} · 주문 ${a.seq}`,
-            why: a.why,
-            cands: (a.cands || []).map((c) => ({ id: c.pid, label: `${c.options || ""} ${c.name}`.trim(), sub: `${c.pid}${c.link ? ` · 연동코드 ${c.link}` : " · 연동코드 없음"}${c.stock !== "" && c.stock != null ? ` · 재고 ${c.stock}` : ""}` })),
-          }))}
-          onSend={(pick) =>
-            change(
+          items={(job.ask || []).map((a) => {
+            const oq = Number(a.qty) || 1;
+            return {
+              id: a.seq,
+              title: `${a.name}`,
+              sub: `${a.options} · ${oq}장 · 상품코드 ${a.code} · 주문 ${a.seq}`,
+              why: a.why,
+              plan: (a.plan || []).map((p) => ({ id: String(p.pid), qty: Number(p.qty) || 1, label: `${p.options || ""} ${p.name || ""}`.trim() || String(p.pid) })),
+              qtyNote: oq > 1 ? `장수는 주문 1개당이에요 — 이 주문은 ${oq}개라 이지어드민 배송수량은 ×${oq}` : "",
+              cands: (a.cands || []).map((c) => ({ id: c.pid, label: `${c.options || ""} ${c.name}`.trim(), sub: `${c.pid}${c.link ? ` · 연동코드 ${c.link}` : " · 연동코드 없음"}${c.stock !== "" && c.stock != null ? ` · 재고 ${c.stock}` : ""}` })),
+            };
+          })}
+          onSend={(pick) => {
+            // 여러 상품 = {picks:[{pid, qty, name, options}]} — 이름·옵션은 PC 가 끝난 글에 쓰려고 같이 보냄
+            const info = {};
+            for (const a of job.ask || []) for (const c of [...(a.cands || []), ...(a.plan || [])]) info[`${a.seq}|${c.pid}`] = c;
+            const ans = (seq, v) => {
+              if (v === "__skip") return { skip: true };
+              if (v && typeof v === "object") return { picks: v.picks.map((p) => ({ pid: p.id, qty: p.qty, name: info[`${seq}|${p.id}`]?.name || "", options: info[`${seq}|${p.id}`]?.options || "" })) };
+              return { pid: v };
+            };
+            return change(
               patchJob(job.id, (j) => ({
                 ...j,
-                answers: { ...(j.answers || {}), ...Object.fromEntries(Object.entries(pick).map(([seq, pid]) => [seq, pid === "__skip" ? { skip: true } : { pid }])) },
+                answers: { ...(j.answers || {}), ...Object.fromEntries(Object.entries(pick).map(([seq, v]) => [seq, ans(seq, v)])) },
                 resume: true,
               })),
-            )
-          }
+            );
+          }}
         />
       )}
       {job?.status === "done" && job.upto === "pack" && (
         // 12/3 세원 "전표요청 전까지만 해줘. 그래도 주문은 들어가야되니까" — 13시 예약은 합포·출력까지만
         <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
           <span className="font-semibold">주문 넣기 끝</span> · 이지오토 새 주문 {r.orders ?? 0}건 · 매칭 {r.matched ?? 0}건
-          {r.answered ? `(세원이 고름 ${r.answered})` : ""}
-          {r.kept ? ` · 남겨 둠 ${r.kept}건` : ""} — 입고요청 전표·엑셀은 밤에 [발주 시작]을 누르면 만들어요
+          <MatchExtra r={r} /> — 입고요청 전표·엑셀은 밤에 [발주 시작]을 누르면 만들어요
         </div>
       )}
-      {job?.status === "done" && job.upto !== "pack" && (
+      {job?.status === "done" && job.upto !== "pack" && r.none && (
+        // 12/19 재고부족이 정말 0 = 입고요청할 게 없음(오류 아님)
+        <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+          <span className="font-semibold">발주 끝 — 재고부족 0이라 입고요청 전표·엑셀은 없어요</span> · 새 주문 {r.orders ?? 0}건 · 매칭 {r.matched ?? 0}건
+          <MatchExtra r={r} />
+        </div>
+      )}
+      {job?.status === "done" && job.upto !== "pack" && !r.none && (
         <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
           <span className="font-semibold">{String(r.title || "").split("_포클로")[0]}</span> · {r.products}줄 · {r.qty}장 · 새 주문 {r.orders ?? "?"}건 · 매칭 {r.matched ?? 0}건
-          {r.answered ? `(세원이 고름 ${r.answered})` : ""}
-          {r.kept ? ` · 남겨 둠 ${r.kept}건` : ""} — 아래 '밤 자동 발주 파일'에서 불러오기
+          <MatchExtra r={r} /> — 아래 '밤 자동 발주 파일'에서 불러오기
           {job.chain && (
             <div className="mt-0.5 text-emerald-800">
               {job.plusQueued ? "저장 확인 → 'SO+ 변환까지'로 넘겼어요(아래 저장 단추 옆에서 진행)." : "불러와서 미송·입금 고르고 저장하면 'SO+ 변환까지'가 저절로 돌아요."}
