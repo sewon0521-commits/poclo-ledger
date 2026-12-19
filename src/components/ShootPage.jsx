@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Loader2, ImagePlus, Trash2, Pencil, Check, CalendarDays, FolderInput, Store, Crop, Search, Copy, Palette, Columns2 } from "lucide-react";
-import { DEFAULT_TAGS, FIELD, md, loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, colorList, codiAuto, codiName, codiFileName, codiItems } from "../lib/shoot";
+import { DEFAULT_TAGS, FIELD, md, loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, codiAuto, codiName, codiFileName, codiItems, codiOpts, autoOpt, codiNoOpt } from "../lib/shoot";
 import { CutFilter, CutPicker, CutEditor } from "./CutBits";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead, Chips, Photo, Viewer } from "./ShootBits";
@@ -1153,6 +1153,20 @@ function CodiEdit({ codi, d, onClose }) {
   const kindCount = (k) => pool.filter((x) => (!k || x.kind === k) && (!dayF || sourcedOf(x) === dayF)).length;
   const poolDays = [...new Set(pool.map(sourcedOf).filter(Boolean))].sort((a, b) => b.localeCompare(a));
   const chosen = c.itemIds.map((id) => all.find((x) => x.id === id)).filter(Boolean);
+  // 상품을 넣으면 옵션(색)이 하나뿐일 때 미리 골라 두고, 빼면 그 상품 옵션도 지운다 (12/18)
+  const toggleItem = (id) =>
+    setC((p) => {
+      const colors = { ...(p.colors || {}) };
+      if (p.itemIds.includes(id)) {
+        delete colors[id];
+        return { ...p, itemIds: p.itemIds.filter((v) => v !== id), colors };
+      }
+      if (!colors[id]?.length) {
+        const auto = autoOpt(all.find((x) => x.id === id));
+        if (auto.length) colors[id] = auto;
+      }
+      return { ...p, itemIds: [...p.itemIds, id], colors };
+    });
   const items = [...chosen, ...pool.filter((x) => !c.itemIds.includes(x.id) && (!kindF || x.kind === kindF) && (!dayF || sourcedOf(x) === dayF) && hit(x))];
   // 찾는 말이 다른 단계에만 있으면 알려 준다
   const elsewhere = words.length ? all.filter((x) => x.stage !== "trash" && !stages.includes(stageOf(x)) && hit(x)) : [];
@@ -1195,6 +1209,7 @@ function CodiEdit({ codi, d, onClose }) {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {tab === "items" && <CodiOpts c={c} setC={setC} d={d} />}
         {tab === "items" && (
           <div className="relative mb-3">
             <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-stone-400" />
@@ -1260,7 +1275,7 @@ function CodiEdit({ codi, d, onClose }) {
           items.length ? (
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {items.map((x) => (
-                <ItemCard key={x.id} x={x} url={d.urls[x.photo] || x.photoUrl} today={today} selectable selected={c.itemIds.includes(x.id)} onOpen={() => toggle("itemIds", x.id)} />
+                <ItemCard key={x.id} x={x} url={d.urls[x.photo] || x.photoUrl} today={today} selectable selected={c.itemIds.includes(x.id)} onOpen={() => toggleItem(x.id)} />
               ))}
             </div>
           ) : (
@@ -1321,7 +1336,9 @@ function CodiEdit({ codi, d, onClose }) {
           onClick={async () => {
             // 이름을 비우면 상품 이름으로 (10/11 세원: "이름 없는 코디 말고 상품 + 상품 + 상품")
             const nm = c.name.trim() === NONAME ? "" : c.name.trim();
-            const saved = { ...c, name: nm, id: c.id || newId("c"), createdAt: c.createdAt || new Date().toISOString() };
+            // 옵션(색)은 코디에 남은 상품 것만 (12/18)
+            const colors = Object.fromEntries(Object.entries(c.colors || {}).filter(([id, v]) => c.itemIds.includes(id) && v?.length));
+            const saved = { ...c, colors, name: nm, id: c.id || newId("c"), createdAt: c.createdAt || new Date().toISOString() };
             await d.saveCodis(upsert(saved));
             // 코디에 넣은 상품은 '촬영' 단계로(픽), 촬영일도 같이
             await d.saveItems((v) => ({
@@ -1340,6 +1357,109 @@ function CodiEdit({ codi, d, onClose }) {
         </button>
       </footer>
     </Sheet>
+  );
+}
+
+/**
+ * 코디 만들기 · 고치기 — 고른 상품마다 옵션(색) 고르기 (12/18 세원: "지원이가 파일을 하나씩 만들어서 폰에 있는 사진들 옮기고 파일명 변경하고 하니까
+ * 스트레스 받아해. 그냥 코디 만들 때부터 상품만 선택하지 말고 옵션까지 선택할 수 있게") — 코디 colors {상품 id: [색]}(촬영 끝 색 고르기와 같은 칸).
+ * 입고된 색(초록 점)이 앞. 아래에 촬영본 폴더 이름 '261214_상품(색) + 상품(색)' 미리 보기·복사 — 촬영 관리 그날 코디에도 같은 줄.
+ */
+function CodiOpts({ c, setC, d }) {
+  const [typed, setTyped] = useState({});
+  const [copied, setCopied] = useState(false);
+  const its = codiItems(c, d.items);
+  if (!its.length) return null;
+  const setOpt = (id, fn) => setC((p) => ({ ...p, colors: { ...(p.colors || {}), [id]: fn(p.colors?.[id] || []) } }));
+  const flip = (id, col) => setOpt(id, (cur) => (cur.includes(col) ? cur.filter((v) => v !== col) : [...cur, col]));
+  const add = (id) => {
+    const v = (typed[id] || "").trim();
+    if (!v) return;
+    setOpt(id, (cur) => (cur.includes(v) ? cur : [...cur, v]));
+    setTyped((t) => ({ ...t, [id]: "" }));
+  };
+  const file = codiFileName(c, d.items);
+  const missing = codiNoOpt(c, d.items);
+  return (
+    <section className="mb-3 rounded-xl border border-stone-200 bg-stone-50/70 p-3" aria-label="고른 상품 옵션">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
+        <h4 className="text-xs font-semibold text-stone-800">고른 상품 옵션 — 어떤 색으로 찍어요?</h4>
+        <span className="flex items-center gap-1 text-[11px] text-stone-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> 입고된 색
+        </span>
+      </div>
+      <div className="space-y-2">
+        {its.map((x) => {
+          const { arrived, all } = codiOpts(x);
+          const mine = (c.colors?.[x.id] || []).filter(Boolean);
+          const opts = [...new Set([...all, ...mine])];
+          return (
+            <div key={x.id} className="flex gap-2.5" data-codi-opt={x.id}>
+              <Photo url={d.urls[x.photo] || x.photoUrl} className="aspect-[3/4] w-9 shrink-0 rounded-md" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium text-stone-900" title={x.name}>
+                  {x.name}
+                  {!mine.length && <span className="ml-1.5 text-[11px] font-normal text-amber-700">옵션 골라 주세요</span>}
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {opts.map((col) => {
+                    const on = mine.includes(col);
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => flip(x.id, col)}
+                        aria-pressed={on}
+                        className={
+                          "flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium " +
+                          (on ? "border-rose-700 bg-rose-700 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-rose-300")
+                        }
+                      >
+                        {arrived.includes(col) && <span className={"h-1.5 w-1.5 rounded-full " + (on ? "bg-white" : "bg-emerald-500")} />}
+                        {col}
+                      </button>
+                    );
+                  })}
+                  <input
+                    value={typed[x.id] || ""}
+                    onChange={(e) => setTyped((t) => ({ ...t, [x.id]: e.target.value }))}
+                    onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), add(x.id))}
+                    onBlur={() => add(x.id)}
+                    placeholder="직접 (예: 블랙S)"
+                    className="w-28 rounded-full border border-dashed border-stone-300 bg-white px-2.5 py-1 text-xs outline-none focus:border-rose-400"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2.5 border-t border-stone-200 pt-2">
+        <div className="text-[11px] font-semibold text-stone-500">촬영본 폴더 이름</div>
+        <div className="mt-0.5 flex items-start gap-2">
+          <span className="min-w-0 flex-1 text-[13px] break-all text-stone-900" data-codi-folder>
+            {file}
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              if (await copyPlain(file)) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }
+            }}
+            className={"flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium " + (copied ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-stone-200 bg-white text-stone-600 hover:border-rose-300")}
+          >
+            {copied ? <Check size={11} /> : <Copy size={11} />} {copied ? "복사했어요" : "복사"}
+          </button>
+        </div>
+        {(!c.shootDate || missing.length > 0) && (
+          <p className="mt-1 text-[11px] text-amber-700">
+            {[!c.shootDate && "촬영일을 넣으면 앞에 날짜(YYMMDD)가 붙어요", missing.length > 0 && `옵션 안 고른 상품 ${missing.length}개는 색 없이 들어가요`].filter(Boolean).join(" · ")}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -1370,8 +1490,7 @@ function ShotSheet({ c, d, finish, onSave, onClose }) {
     Object.fromEntries(
       its.map((x) => {
         if (c.colors?.[x.id]?.length) return [x.id, c.colors[x.id]];
-        const list = colorList(x);
-        return [x.id, list.length === 1 ? list : []];
+        return [x.id, autoOpt(x)];
       }),
     ),
   );
@@ -1393,7 +1512,7 @@ function ShotSheet({ c, d, finish, onSave, onClose }) {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {its.map((x) => {
           const mine = cols[x.id] || [];
-          const opts = [...new Set([...colorList(x), ...mine])];
+          const opts = [...new Set([...codiOpts(x).all, ...mine])];
           return (
             <div key={x.id} className="flex gap-3">
               <Photo url={d.urls[x.photo] || x.photoUrl} className="aspect-[3/4] w-14 shrink-0 rounded-lg" />
@@ -1428,14 +1547,14 @@ function ShotSheet({ c, d, finish, onSave, onClose }) {
           );
         })}
         <div className="rounded-xl bg-stone-50 px-3 py-2.5">
-          <div className="text-[11px] font-semibold text-stone-500">촬영본 파일 이름</div>
+          <div className="text-[11px] font-semibold text-stone-500">촬영본 폴더 이름</div>
           <div className="mt-0.5 text-sm break-all text-stone-900">{file}</div>
           <button
             type="button"
             onClick={async () => setCopied(await copyPlain(file))}
             className="mt-1.5 flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:border-rose-300"
           >
-            {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} {copied ? "복사했어요" : "파일 이름 복사"}
+            {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} {copied ? "복사했어요" : "폴더 이름 복사"}
           </button>
         </div>
       </div>
@@ -1460,6 +1579,7 @@ function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename }) {
   const auto = codiAuto(c, d.items);
   const title = codiName(c, d.items);
   const custom = !!c.name && c.name !== NONAME;
+  const noOpt = codiNoOpt(c, d.items);
   return (
     <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white">
       <button type="button" onClick={onShow} className="flex w-full gap-1 overflow-x-auto p-2 [scrollbar-width:none]">
@@ -1521,6 +1641,7 @@ function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename }) {
             {c.done && c.doneOn && ` · ${md(c.doneOn)} 완료`}
             {c.memo && ` · ${c.memo}`}
           </span>
+          {!c.done && noOpt.length > 0 && <span className="block truncate text-[11px] text-amber-700">옵션 안 고름 · {noOpt.map((x) => x.name).join(", ")}</span>}
         </div>
         <span className="flex shrink-0 items-center gap-1">
           {c.done ? (
@@ -1534,16 +1655,27 @@ function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename }) {
                 title={codiFileName(c, d.items)}
                 className="flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium text-stone-600 hover:border-rose-300"
               >
-                {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} 파일 이름
+                {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} 폴더 이름
               </button>
               <button type="button" onClick={onUndo} title="촬영 전으로 되돌리기" className="rounded-lg px-1.5 py-1 text-[11px] text-stone-400 hover:text-stone-700">
                 되돌리기
               </button>
             </>
           ) : (
-            <button type="button" onClick={onShot} className="rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium text-stone-600 hover:border-emerald-300">
-              촬영 끝
-            </button>
+            <>
+              {/* 12/18 촬영 전에도 폴더 이름 — 코디 만들 때 고른 옵션(색)으로 */}
+              <button
+                type="button"
+                onClick={async () => setCopied(await copyPlain(codiFileName(c, d.items)))}
+                title={codiFileName(c, d.items)}
+                className="flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium text-stone-600 hover:border-rose-300"
+              >
+                {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} 폴더 이름
+              </button>
+              <button type="button" onClick={onShot} className="rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium text-stone-600 hover:border-emerald-300">
+                촬영 끝
+              </button>
+            </>
           )}
           <button type="button" onClick={onEdit} aria-label="코디 고치기" title="상품·참고 사진 고치기" className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700">
             <Pencil size={14} />

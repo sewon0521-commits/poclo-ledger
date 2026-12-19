@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, BookOpen, CalendarDays, Check, Clock, Copy, ExternalLink, Film, FolderHeart, Footprints, ImagePlus, Link2, Loader2, Lock, MapPin, Play, Plus, RefreshCw, Shirt, Sun, Trash2, Unlock, Users, X } from "lucide-react";
-import { FIELD, md, loadKey, changeKey, upsert, remove, codiName, codiItems, photoUrls, fixUrl, onSettingsChange, watchKeys } from "../lib/shoot";
+import { ArrowUp, BookOpen, CalendarDays, Check, Clock, Copy, ExternalLink, Film, FolderHeart, FolderOpen, Footprints, ImagePlus, Link2, Loader2, Lock, MapPin, Play, Plus, RefreshCw, Shirt, Sun, Trash2, Unlock, Users, X } from "lucide-react";
+import { FIELD, md, loadKey, changeKey, upsert, remove, codiName, codiItems, codiFileName, photoUrls, fixUrl, onSettingsChange, watchKeys } from "../lib/shoot";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { BigSlides } from "./ContentBits";
 import { newId } from "../lib/id";
@@ -451,6 +451,52 @@ export function Models({ value = [], onChange }) {
   );
 }
 
+/**
+ * 촬영본 폴더 이름 한 줄 (12/18 세원: "코디 만들 때 옵션까지 고르고, 촬영 관리로 넘어오면 그날 코디에 쫙 들어와 있는 거 파일명 똑같이")
+ * = lib/shoot codiFileName('261218_상품(색) + 상품(색)', 입는 순서). 색을 안 고른 상품은 화면에만 '(색?)' — 복사는 codiFileName 그대로.
+ * 총괄매니저가 poclo-cafe24/shoot_folders.py 로 같은 규칙(codiFileName·WEAR_ORDER·wearPart)을 옮겨 OneDrive 폴더를 만든다 — 규칙을 바꾸면 알려 줄 것.
+ */
+function FolderLine({ c, d }) {
+  const [done, setDone] = useState(false);
+  const its = codiItems(c, d.items);
+  if (!its.length) return null;
+  const on = String(c.doneOn || c.shootDate || "").replace(/-/g, "").slice(2);
+  const parts = its.flatMap((x) => {
+    const cs = (c.colors?.[x.id] || []).filter(Boolean);
+    return cs.length ? cs.map((col) => ({ id: x.id + col, name: x.name, col })) : [{ id: x.id, name: x.name, col: "" }];
+  });
+  const file = codiFileName(c, d.items);
+  const miss = parts.some((x) => !x.col);
+  return (
+    <div className="mt-1 flex min-w-0 items-start gap-1.5 px-1 text-[11px]">
+      <FolderOpen size={12} className="mt-0.5 shrink-0 text-stone-400" />
+      <span className="min-w-0 flex-1 break-all text-stone-600" data-folder-line title={miss ? "색을 안 고른 상품이 있어요 — 촬영 › 코디에서 고치기(연필)로 골라요" : file}>
+        {on ? `${on}_` : <span className="text-amber-700">(촬영일?)_</span>}
+        {parts.map((x, i) => (
+          <span key={x.id}>
+            {i > 0 && " + "}
+            {x.name}
+            {x.col ? `(${x.col})` : <span className="font-semibold text-amber-700">(색?)</span>}
+          </span>
+        ))}
+      </span>
+      <button
+        type="button"
+        onClick={async () => {
+          if (await copyText(file)) {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          }
+        }}
+        aria-label="폴더 이름 복사"
+        className={"flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium " + (done ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-stone-200 bg-white text-stone-500 hover:border-rose-300 hover:text-rose-800")}
+      >
+        {done ? <Check size={11} /> : <Copy size={11} />} {done ? "복사함" : "복사"}
+      </button>
+    </div>
+  );
+}
+
 /** 그날 코디 카드 — 누르면 스타일링. 같은 날 촬영이 둘 이상이면(rows) 아래에 '누구 촬영' 고르기 */
 function CodiRow({ c, d, onStyle, rows, onMove, look, pose }) {
   const its = codiItems(c, d.items);
@@ -488,10 +534,17 @@ function CodiRow({ c, d, onStyle, rows, onMove, look, pose }) {
       </span>
     </button>
   );
-  if (!(rows?.length > 1)) return card;
+  if (!(rows?.length > 1))
+    return (
+      <div className="min-w-0">
+        {card}
+        <FolderLine c={c} d={d} />
+      </div>
+    );
   return (
     <div className="min-w-0">
       {card}
+      <FolderLine c={c} d={d} />
       <label className="mt-1 flex min-w-0 items-center gap-1.5 px-1 text-[11px] text-stone-500">
         <Users size={12} className="shrink-0 text-stone-400" /> 누구 촬영
         <select
@@ -1169,6 +1222,11 @@ function DaySheet({ day: start, d, online, rows = [], studios, refs, poses, onSa
             <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-stone-800">
               <Shirt size={15} className="text-rose-700" /> {siblings.length ? "이 촬영 코디" : "그날 코디"}{" "}
               {codis.length > 0 && <span className="font-normal text-stone-400">{codis.length}개 · 스타일링 {styled}/{codis.length}</span>}
+              {codis.length > 1 && (
+                <span className="ml-auto">
+                  <CopyBtn text={codis.map((c) => codiFileName(c, d.items)).join("\n")}>폴더 이름 전부</CopyBtn>
+                </span>
+              )}
             </div>
             {nLook > 0 && (
               <p className="mb-2 flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">

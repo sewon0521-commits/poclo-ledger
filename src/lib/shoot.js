@@ -276,6 +276,29 @@ export const colorList = (x) =>
     .split(/[,/·\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+// 코디에서 고를 옵션(색) (12/18 세원: "코디 만들 때부터 상품만 선택하지 말고 옵션까지 선택할 수 있게 — 그게 촬영 관리로 넘어오면
+//  그날 코디에 쫙 들어와 있는 거 파일명 똑같이 해서 파일 만들어 줘") → 코디의 colors {상품 id: [색]} 에 미리 담는다(촬영 끝 색 고르기와 같은 칸).
+// 입고된 색상(arrivedOpts — 샘플로 실제 온 색)을 먼저, 그다음 거래처 색상(colors). 'Free'·'240'·'S~L' 같은 사이즈 글자는 뺀다.
+const SIZE_LIKE = /^(free|f|프리|원사이즈|one ?size|x{0,3}[sml]|x{1,3}l|\d{2,3}(\s*[~-]\s*\d{2,3})?|[sml]\s*[~-]\s*x{0,2}[sml])$/i;
+const optSplit = (t) =>
+  String(t || "")
+    .split(/[,/·\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s && !SIZE_LIKE.test(s));
+export function codiOpts(x) {
+  const arrived = [...new Set(optSplit(x?.arrivedOpts))];
+  const all = [...new Set([...arrived, ...optSplit(x?.colors)])];
+  return { arrived, all };
+}
+/** 상품을 코디에 넣을 때 미리 골라 줄 옵션 — 고를 게 하나뿐이면 그것 */
+export function autoOpt(x) {
+  const { arrived, all } = codiOpts(x);
+  if (arrived.length === 1) return [arrived[0]];
+  if (!arrived.length && all.length === 1) return [all[0]];
+  return [];
+}
+/** 옵션(색)을 아직 안 고른 코디 상품 */
+export const codiNoOpt = (c, items) => codiItems(c, items).filter((x) => !(c?.colors?.[x.id] || []).filter(Boolean).length);
 // 코디 안 상품 순서 (10/12 세원: "이름을 이너, 상의, 아우터, 하의, 신발, 가방, 기타 이 순서대로")
 // 원피스·세트는 상의 다음(위에 아우터를 걸치니까). 같은 자리끼리는 코디에 넣은 순서 그대로
 export const WEAR_ORDER = ["이너", "상의", "원피스·세트", "아우터", "하의", "신발", "가방", "기타"];

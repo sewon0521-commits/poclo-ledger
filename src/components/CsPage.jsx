@@ -8,6 +8,7 @@ import ReturnsBoard from "./ReturnsBoard";
 import ReviewRewards from "./ReviewRewards";
 import NpayReturns from "./NpayReturns";
 import { OpsBanner } from "./OpsAlerts";
+import CancelBatch from "./CancelBatch";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
@@ -364,6 +365,7 @@ export default function CsPage({ online, products = [], part = "", tx = [], vend
           ))}
         </nav>
       </div>
+      <CancelBatch online={online} D={D} />
       {sec === "inbox" ? (
         <CsInbox products={products} D={D} online={online} focus={focus} />
       ) : sec === "reviews" ? (
@@ -902,6 +904,7 @@ function PgNote({ info }) {
       <p className="mt-0.5">
         카페24 관리자 주문 상세에서 <b>'선불금 전체 취소'</b>(카드는 결제 취소)까지 눌러야 환불돼요. 누르면 10분 안에 여기가 초록으로 바뀌어요.
       </p>
+      {pg && <p className="mt-0.5">맨 위 <b>'취소 처리'</b>를 열면 사무실 PC가 이 전체취소까지 눌러 줘요(확인 창 한 번).</p>}
       <div className="mt-1">
         <OrderLink no={info.orderNo} />
       </div>
