@@ -37,6 +37,7 @@ export const NEED_CAPS = [
   { from: "cs", cap: "push", what: "네이버페이 기한 전날 앱 알림" },
   { from: "cs", cap: "c24Keep", what: "카페24 관리자 로그인 유지(1시간마다)" },
   { from: "cs", cap: "c24RefundLive", what: "반품·교환 자사몰 [환불 처리] 실제 실행" },
+  { from: "cs", cap: "ezSplit", what: "CS 분할배송(이지어드민 합포 제외) 단추" },
 ];
 /** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
 export const NO_DONE = ["pc", "pcOld"];

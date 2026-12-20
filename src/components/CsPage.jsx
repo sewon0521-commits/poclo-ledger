@@ -1117,6 +1117,198 @@ function ReturnBox({ v, D, pcOn }) {
   );
 }
 
+/**
+ * 12/21 세원 "우리 CS관리에서 만약 분할배송 문의가 오면 나눌 수 있게 버튼 만들어줄 수 있어?"
+ * [이지어드민 묶음 읽기] → 사무실 PC 가 이지어드민 C/S 창에서 그 주문의 묶음·상품을 읽음(split_info, 읽기만) →
+ * '따로 보낼 상품' 고르고 확인 창 → PC 가 그 순간 묶음이 읽은 때와 같은지 보고 상품 체크 → '합포제외' → C/S 메모만 넣고 '제외'(split_ship).
+ * 결과는 다시 읽어 확인. poclo-cafe24 ez_split.py 머리말. 두 번째 택배비는 우리가 낸다(스킬 poclo-cs-delay). 1+1 은 두 장이 줄마다 따로 나뉜다.
+ */
+const SPLIT_RE = /분할|나눠|나누어|따로\s*(보내|배송|발송|와|받)|먼저\s*(보내|배송|발송|받)|부분\s*(배송|발송)|(되는|있는|온|나온)\s*(것|거|상품|제품)(만|부터|이라도)?\s*(먼저|보내)/;
+const SPLIT_TYPES = ["배송", "재입고·입고"];
+const SPLIT_MEMO = "분할배송 — 손님 문의, ERP CS 에서 합포 제외";
+const themText = (v) => threadOf(v).filter((m) => m.from === "them").map((m) => m.text).join(" ");
+
+function SplitBox({ v, D, pcOn, strong }) {
+  const [mountAt] = useState(() => Date.now());
+  const [wait, setWait] = useState(null); // {kind: "info"|"ship", at}
+  const [open, setOpen] = useState(false);
+  const info = v.splitInfo && v.splitInfo.orderNo === v.orderNo ? v.splitInfo : null;
+  const readAt = info ? Math.max(tms(info.at), info.busy ? 0 : tms(info.errorAt)) : 0;
+  const shipAt = info ? Math.max(tms(info.doneAt), tms(info.errorAt)) : 0;
+  const busyNow = !!info?.busy && nowMs() - tms(info.busyAt) < 5 * 60000; // PC 가 하는 중(5분 넘으면 멈춘 것으로)
+  const answered = !wait ? false : busyNow ? false : (wait.kind === "info" ? readAt : shipAt) >= wait.at - 60000;
+  const waiting = (!!wait && !answered) || busyNow;
+  const fresh = info && (info.packs || []).length > 0 && (tms(info.at) > mountAt - 15 * 60000 || (wait && answered)); // 15분 넘은 묶음은 다시 읽고 보여 준다
+  const caps = D.worker?.caps || [];
+  const oldPc = !caps.includes("ezSplit");
+  const read = async () => {
+    setOpen(true);
+    setWait({ kind: "info", at: nowMs() });
+    await D.enqueue({ id: v.id, kind: "split_info", orderNo: v.orderNo });
+  };
+  const ship = async (job) => {
+    setWait({ kind: "ship", at: nowMs() });
+    await D.enqueue({ id: v.id, kind: "split_ship", orderNo: v.orderNo, ...job });
+  };
+  const doneLatest = info?.done && tms(info.doneAt) >= tms(info.errorAt);
+  const shown = strong || open || !!info;
+  const busy = waiting || oldPc;
+  const doing = busyNow ? info.busy : wait && !answered ? wait.kind : "";
+  return (
+    <section className={"rounded-xl border p-3 text-xs " + (strong ? "border-amber-200 bg-amber-50/40" : "border-stone-200 bg-stone-50/60")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Package size={14} className={strong ? "text-amber-800" : "text-stone-500"} />
+        <span className={"font-semibold " + (strong ? "text-amber-900" : "text-stone-700")}>{strong ? "분할배송(나눠 보내기) 요청이 있는 문의예요" : "되는 상품만 먼저 보내야 하면 — 분할배송"}</span>
+        <button
+          type="button"
+          onClick={read}
+          disabled={busy}
+          title={oldPc ? "사무실 PC 일꾼(PocloReels)을 다시 켜야 돼요" : "사무실 PC가 이지어드민 C/S 창에서 이 주문 묶음을 읽어요(읽기만)"}
+          className={"ml-auto rounded-lg px-3 py-1.5 font-semibold disabled:bg-stone-300 disabled:text-white " + (strong ?"bg-amber-700 text-white hover:bg-amber-800" : "border border-stone-300 bg-white text-stone-800 hover:bg-stone-100")}
+        >
+          {doing === "info" ? "묶음 읽는 중…" : fresh ? "묶음 다시 읽기" : "이지어드민 묶음 읽기"}
+        </button>
+      </div>
+      {shown && oldPc && <p className="mt-1 text-amber-800">사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 분할배송 단추가 돼요.</p>}
+      {waiting && (
+        <p className="mt-1 text-stone-500">
+          {!pcOn ? "사무실 PC가 꺼져 있어요 — 켜지면 해요." : doing === "split" || doing === "ship" ? "사무실 PC가 이지어드민 C/S 창에서 묶음을 한 번 더 확인하고 합포 제외하는 중이에요(1~2분)." : "사무실 PC가 이지어드민 C/S 창에서 묶음을 읽고 있어요(30초쯤)."}
+        </p>
+      )}
+      {info?.done && (
+        <div className={"mt-2 rounded-lg px-2.5 py-2 " + (doneLatest ? "bg-emerald-50 text-emerald-900" : "bg-stone-100 text-stone-600")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <CircleCheck size={13} />
+            <b>이지어드민 합포 제외 완료</b>
+            <span>{when(info.doneAt)}</span>
+            {info.doneFrom && <span className="font-mono text-[11px]">묶음 {info.doneFrom}에서 뺌</span>}
+          </div>
+          <ul className="mt-1 list-disc pl-4">
+            {(info.doneItems || []).map((i, k) => (
+              <li key={k}>
+                {cleanName(i.name)} · {i.options} · {i.qty}개{i.org && i.qty < i.org ? ` (${i.org}개 중)` : ""} → 따로 나가요
+              </li>
+            ))}
+          </ul>
+          {doneLatest && <p className="mt-1 text-emerald-800">남은 상품은 원래 묶음 그대로 나가요. 두 번째 택배비는 우리가 내요 — 손님 답변에 '추가 배송비 없어요'를 같이 적어 주세요.</p>}
+        </div>
+      )}
+      {info?.error && !waiting && tms(info.errorAt) >= tms(info.doneAt) && (
+        <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-2 text-rose-800">
+          <p className="font-semibold">⚠ {info.clicked ? "합포 제외 결과 확인 필요" : "못 했어요"}: {info.error}</p>
+          {info.clicked && <p className="mt-0.5">사무실 PC가 '제외'는 눌렀어요. 이지어드민 C/S 창에서 이 주문 묶음을 꼭 눈으로 확인해 주세요(다시 누르기 전에).</p>}
+        </div>
+      )}
+      {fresh && doing !== "info" && <SplitForm key={info.at} info={info} v={v} busy={busy} onShip={ship} />}
+      {info?.partial && fresh && <p className="mt-1 text-amber-800">묶음이 많아 일부만 읽었어요 — 이지어드민 C/S 창에서 나머지도 확인해 주세요.</p>}
+    </section>
+  );
+}
+
+function SplitForm({ info, v, busy, onShip }) {
+  const packs = info.packs || [];
+  const [pick, setPick] = useState({}); // {pack: {prd_seq: qty}}
+  const [memo, setMemo] = useState(SPLIT_MEMO);
+  const [ok, setOk] = useState(false);
+  const pk = Object.keys(pick).find((k) => Object.keys(pick[k] || {}).length);
+  const pack = packs.find((p) => p.pack === pk);
+  const chosen = pack ? pack.items.filter((i) => pick[pk][i.prd_seq]) : [];
+  const toggle = (p, it) => {
+    setOk(false);
+    setPick((cur) => {
+      const mine = { ...(cur[p.pack] || {}) };
+      if (mine[it.prd_seq]) delete mine[it.prd_seq];
+      else mine[it.prd_seq] = Number(it.qty) || 1;
+      return { [p.pack]: mine }; // 한 번에 한 묶음만
+    });
+  };
+  const setQty = (p, it, q) => setPick((cur) => ({ [p.pack]: { ...(cur[p.pack] || {}), [it.prd_seq]: q } }));
+  const left = pack ? pack.items.length - chosen.length : 0;
+  const pairs = pack ? chosen.filter((c) => pack.items.some((i) => i.seq && i.seq === c.seq && !pick[pk][i.prd_seq])) : [];
+  const why = !pack ? "따로 보낼 상품을 골라 주세요" : left < 1 ? "묶음 상품 전부는 못 빼요 — 원래 묶음에 하나는 남아야 해요" : !ok ? "아래 확인 칸을 체크해 주세요" : "";
+  const submit = () => {
+    if (why || busy) return;
+    const stay = pack.items.filter((i) => !pick[pk][i.prd_seq]);
+    const line = (i, q) => `${cleanName(i.name)} ${i.options} ×${q ?? i.qty}`;
+    const msg = `이지어드민에서 합포 제외할까요?\n\n주문 ${v.orderNo} · 묶음 ${pack.pack}\n\n원래 묶음에 남음(먼저 나감):\n${stay.map((i) => "· " + line(i)).join("\n")}\n\n따로 빠짐(나중에 나감):\n${chosen.map((i) => "· " + line(i, pick[pk][i.prd_seq])).join("\n")}\n\n사무실 PC가 이지어드민 C/S 창에서 상품을 체크하고 '제외'를 눌러요. PC는 되돌리지 못해요 — 되돌릴 땐 이지어드민에서 직접 해야 해요. 두 번째 택배비는 우리가 내요.`;
+    if (!window.confirm(msg)) return;
+    onShip({
+      pack: pack.pack,
+      items: chosen.map((i) => ({ prd_seq: i.prd_seq, qty: pick[pk][i.prd_seq] })),
+      expect: pack.items.map((i) => ({ prd_seq: i.prd_seq, qty: i.qty })),
+      memo: memo.trim() || SPLIT_MEMO,
+    });
+  };
+  return (
+    <div className="mt-2 space-y-2 text-stone-700">
+      <div className="flex flex-wrap items-center gap-2">
+        <OrderLink no={info.orderNo} />
+        <span className="text-stone-500">이지어드민 묶음 {packs.length}개 · {when(info.at)} 읽음</span>
+      </div>
+      <p className="text-stone-500">나중에 보낼(따로 뺄) 상품을 고르세요. 고르지 않은 상품은 원래 묶음 그대로 먼저 나가요.</p>
+      {packs.map((p, n) => (
+        <div key={p.pack} className="rounded-lg border border-stone-200 bg-white">
+          <div className="flex items-center gap-2 border-b border-stone-100 px-2.5 py-1.5 text-[11px] text-stone-500">
+            <b className="text-stone-700">묶음 {packs.length > 1 ? n + 1 : ""}</b>
+            <span className="font-mono">{p.pack}</span>
+            {p.collect && <span>수집 {p.collect.slice(5).replace("-", "/")}</span>}
+            {!p.loaded && <span className="text-amber-700">다 못 불러옴</span>}
+          </div>
+          <ul className="divide-y divide-stone-100">
+            {(p.items || []).map((it) => {
+              const on = !!pick[p.pack]?.[it.prd_seq];
+              return (
+                <li key={it.prd_seq} className={"flex flex-wrap items-center gap-2 px-2.5 py-1.5 " + (on ? "bg-amber-50" : "")}>
+                  <label className={"flex min-w-0 flex-1 items-center gap-2 " + (it.ok ? "cursor-pointer" : "opacity-60")}>
+                    <input type="checkbox" checked={on} disabled={!it.ok || busy} onChange={() => toggle(p, it)} className="h-4 w-4 accent-amber-700" />
+                    <span className="min-w-0 truncate">
+                      {cleanName(it.name)} <span className="text-stone-500">· {it.options}</span>
+                      {it.gift && <span className="ml-1 rounded bg-stone-100 px-1 text-[10px]">사은품</span>}
+                    </span>
+                  </label>
+                  {on && Number(it.qty) > 1 ? (
+                    <select value={pick[p.pack][it.prd_seq]} onChange={(e) => setQty(p, it, Number(e.target.value))} className="rounded border border-stone-300 bg-white px-1 py-0.5">
+                      {Array.from({ length: Number(it.qty) }, (_, k) => k + 1).map((q) => (
+                        <option key={q} value={q}>
+                          {q}개 따로{q === Number(it.qty) ? "(전부)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="tabular-nums text-stone-500">{it.qty}개</span>
+                  )}
+                  <span className={"rounded px-1.5 py-0.5 text-[10px] " + (it.ok ? "bg-stone-100 text-stone-600" : "bg-rose-50 text-rose-700")}>{it.ok ? it.statusText || "접수" : `나눌 수 없음 · ${it.why}`}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+      {pairs.length > 0 && <p className="text-amber-800">⚠ 1+1 짝(같은 주문 줄)에서 한 장만 골랐어요 — 고른 장만 따로 나가요. 두 장 다 나중에 보낼 거면 둘 다 고르세요.</p>}
+      {pack && (
+        <>
+          <label className="block">
+            <span className="text-[11px] text-stone-500">이지어드민 C/S 메모</span>
+            <input value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={200} className={FIELD + " mt-0.5 py-1.5 text-xs"} />
+          </label>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="mt-0.5 h-4 w-4 accent-amber-700" />
+            <span>
+              남는 상품 {left}개는 먼저, 고른 {chosen.length}개는 따로 나가요. 두 번째 택배비는 우리가 내는 것까지 확인했어요.
+            </span>
+          </label>
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={submit} disabled={!!why || busy} className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white disabled:bg-stone-300">
+          합포 제외 맡기기
+        </button>
+        {why && <span className="text-stone-500">{why}</span>}
+      </div>
+    </div>
+  );
+}
+
 function ReturnForm({ info, v, busy, onSubmit, onReread }) {
   const ex = info.want === "exchange";
   const [pick, setPick] = useState(() => Object.fromEntries((info.items || []).filter((i) => i.can).map((i) => [i.code, { on: true, qty: i.qty, to: "" }])));
@@ -1511,6 +1703,11 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
       {v.orderNo && fixType(v.type, threadOf(v).filter((m) => m.from === "them").map((m) => m.text).join(" ")) === "주문 취소" && <CancelBox v={v} D={D} pcOn={pcOn} />}
       {/* 12/15 세원 "CS관리에 반품 관련 내용오면 반품 or 교환 버튼 생기게 해줘. 주문 취소 건 처럼" */}
       {v.orderNo && (RET_TYPES.includes(fixType(v.type)) || v.returnInfo?.orderNo === v.orderNo) && <ReturnBox v={v} D={D} pcOn={pcOn} />}
+      {/* 12/21 세원 "CS관리에서 만약 분할배송 문의가 오면 나눌 수 있게 버튼" — 이지어드민 합포 제외 */}
+      {v.orderNo && /^\d{8}-\d{7}$/.test(v.orderNo) && (() => {
+        const strong = SPLIT_RE.test(themText(v));
+        return strong || SPLIT_TYPES.includes(fixType(v.type)) || v.splitInfo?.orderNo === v.orderNo ? <SplitBox v={v} D={D} pcOn={pcOn} strong={strong} /> : null;
+      })()}
 
       {(() => {
         // 11/10 세원 "어떤 고객님인지 파악" — 같은 고객의 다른 문의(지금 목록 안)
