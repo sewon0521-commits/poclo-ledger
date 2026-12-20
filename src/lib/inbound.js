@@ -11,7 +11,7 @@
 // 추정은 inbound_eta 에 {auto:true} 줄로 저장해 CS 초안·사무실 PC 도 같이 본다. 세원이 적은 줄이 생기면 그 색의 자동 줄은 빠진다.
 // 자동 정리 = 넥스트팩 재고가 덮은 세원 줄 · '지금 출고 가능'인데 모자란 줄을 지우고 hist 에 남긴다(되돌리기 — 되돌린 줄은 keep 이라 다시 안 지움).
 // 숫자(12/6 장끼 10/1~ 분석): 미송 → 받음 중앙값 3일(오웰티·슈퍼땅콩 3.5~4) · SO+ 발주 → 넥스트팩 대부분 다음 날.
-import { codeOf, colorsOf, sizeOf, stockOf, pickRow, isAuto } from "./eta";
+import { codeOf, colorsOf, sizeOf, stockOf, pickRow, isAuto, etaTo, etaEnd } from "./eta";
 import { flowBoard } from "./pending";
 import { vendorScore, misongFor, splitOpt } from "./soOrder";
 //
@@ -46,6 +46,13 @@ export const mdw = (day) => {
   return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]})`;
 };
 const md = (day) => (day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : "");
+/** 입고 예정 줄의 날 — '12/22(월)' · 범위(12/20 dateTo) '12/22(월)~26(금)' · 달이 넘어가면 '12/30(수)~1/2(토)' */
+export const mdwSpan = (x) => {
+  const to = etaTo(x);
+  if (!to) return mdw(x?.date || "");
+  const b = mdw(to);
+  return `${mdw(x.date)}~${x.date.slice(0, 7) === to.slice(0, 7) ? b.replace(/^\d+\//, "") : b}`;
+};
 const squash = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 const median = (a) => {
   const s = [...a].sort((x, y) => x - y);
@@ -267,7 +274,7 @@ export function inboundPlan({ inbound, stock, live, orders, tx = [], vendors = [
     let state;
     if (st.ok) state = "done";
     else if (manual) {
-      if (manual.status === "date") state = manual.date && manual.date >= today ? "set" : "past";
+      if (manual.status === "date") state = manual.date && etaEnd(manual) >= today ? "set" : "past"; // 범위 줄은 끝 날까지 유효(12/20)
       else if (manual.status === "later") state = "later";
       else if (manual.status === "now") state = st.short ? "nowShort" : "now";
       else state = "unknown";
@@ -339,6 +346,7 @@ export function editLines(w, targets, patch, why, at = new Date().toISOString(),
     if (!p) continue;
     const row = { ...(cur || { id, code: l.code, option: l.manual ? l.manual.option || "" : l.color, memo: "" }), ...p, at, by };
     if (row.status !== "date") row.date = "";
+    if (!etaTo(row)) delete row.dateTo; // 12/20 범위 — 날짜 줄이 아니거나 끝이 시작보다 늦지 않으면 하루짜리
     items = items.filter((x) => x.id !== id && !(isAuto(x) && x.code === row.code && (!row.option || x.option === row.option)));
     items.push(row);
   }

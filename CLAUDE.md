@@ -5143,3 +5143,19 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - 끝 칸 `MatchExtra`: '(세원이 고름 N) · 1+1 규칙 N건 · 이지어드민에서 직접 매칭 N건 · 남겨 둠 N건'. `r.none`(재고부족 0)이면 "발주 끝 — 재고부족 0이라 입고요청 전표·엑셀은 없어요".
 - 일꾼 `poclo-cafe24/ez_order_job.py`(백업 `_보관/코드백업/_ez_order_job_백업_261219_매칭단추전.py`): 검색 표 늦게 그려짐 기다림 · 1+1 옵션 글자 같을 때만(선택안함 1장·같은 색 2장 자동, 두 색은 plan 채워 묻기) · 5분마다 DC30 읽기로 이지어드민 직접 매칭 알아채기(look_manual) · 1+1 이름 바뀌면 CI20 한 줄 조합 .xls 자동(`so_run_ci20`) · `--busy` · 다시 켰을 때 끊긴 일감 [이어서 하기] · 재고부족 0 = done + none. caps `matchPicks`·`askLook`.
 - 확인(`scratchpad/ui/soask1219.mjs`, PC 1400·폰 390, 이 기기 저장 모드): [예측대로] → 두 색 1장씩 · 여러 개(버건디 2 + 인디핑크 1, 멜란지 줄 빼기) · 두기 → answers 저장 맞음 · 오류 0 · 넘침 0. oxlint·vite build 통과.
+
+### 12/20 — 입고 예정 날짜 범위 '12/22~26' (포클로 총괄매니저 전달 — 세원 원문, 세원 승인 아님 · 배포 전)
+
+- 세원(방향성 전달): "우리 좀 더 빨리 나올 것 같아서 CS내용을 좀 변경해야될 것 같아. 아니면 입고 예정을 좀 디벨롭하던가 해야될 것 같아. 하루만 딱 정하지말고 안정해진 일정은 며칠~며칠까지 이렇게."
+- settings `inbound_eta` 줄에 **`dateTo`**(끝 날, 'YYYY-MM-DD'). `date` = 시작. dateTo 가 없거나 date 이하면 하루짜리 — 옛 줄은 그대로 읽힌다(`editLines` 가 쓸모없는 dateTo 는 지움).
+- `lib/eta.js`: `etaTo(x)`(진짜 끝 날 또는 "") · `etaEnd(x)`(끝 날, 하루면 date) · `etaSpan(x, from)` → '12/22~26' · 달이 바뀌면 '12/30~1/2' · from(오늘)이 범위 안이면 오늘부터('12/24~26'), 마지막 날이면 '12/26'.
+- **판정은 끝 날 기준**: '지난 날'(`inbound.js` state set/past) · 1+1 끝 날 비교 · scheduleText 정렬 · etaOne base.date · reorder_auto later = 모두 끝 날. 시작이 지나도 끝 전이면 아직 유효.
+  `late.lastDayOf`·`cs.slotDays`·`npay_delay._slot_days`·`delayTextProblems` 는 원래 'M/D~D' 를 끝 날로 읽어서 그대로.
+- 글: etaFor 라벨 '12/22~26 사이 출고 예정' · CS 초안 etaText · 늦는 주문 문구 (입고일) · N페이 발송지연 (일정)/(예상일자) → '12/22~26 사이에 출고될 예정이에요!' · '(12/22~26 사이)'.
+- 화면 `InboundBoard.jsx`: 줄마다 시작 칸 + '~' + 끝 칸(min = 시작, 비우면 하루) · 묶음 머리 끝 날 칸 + '{시작}~{끝}로' · '+N일'은 끝 날도 같이 밂(`plusTo`) · 확정하면 dateTo 지움 · '직접 넣기'에 끝 칸 · 표시는 `inbound.mdwSpan` '12/22(화)~26(토)'.
+- 사무실 PC(백업 `poclo-cafe24/_보관/코드백업/_{cs_worker,delay_sms,reorder_auto,inbound}_백업_261220_날짜범위전.py`): `cs_worker._eta_label` · `delay_sms.eta_late` 같은 범위 라벨 · `reorder_auto` later = max(date, dateTo) ·
+  `inbound.py` list 에 범위, `set 콤비 네이비 2026-12-22~2026-12-26` 꼴 받음. ⚠ cs_worker·delay_sms 는 **PocloReels 다시 켜야** 적용, reorder_auto·inbound.py 는 다음 실행부터.
+- 콤비 날짜(네이비 12/23 · 아이보리·버건디 12/21 · 인디핑크 12/24)는 안 건드림 — 범위로 바꾸는 건 세원이 입고 예정 화면에서.
+- 확인: JS 33개(`scratchpad/range1220/t.mjs` — span·mdwSpan·etaFor·1+1 끝 날·scheduleText 시작 지남/끝 날·fillDelay·delayTextProblems·itemEta·inboundPlan set/past·editLines) 통과 ·
+  파이썬 4개 py_compile · 라벨 출력('12/22~26 사이 출고 예정' · '12/30~1/2 사이 루이르' · '12/21(월) 입고') · InboundBoard esbuild 컴파일 · oxlint 깨끗.
+  화면 시험(puppeteer)은 안 함 — InboundBoard 가 재고·주문·SO+·장끼·거래처를 다 받아야 떠서(useInboundPlan ready).

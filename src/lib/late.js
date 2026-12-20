@@ -10,6 +10,7 @@
 //   inbound_eta · stock             옵션별 거래처 입고 예정 · 넥스트팩 재고
 import { weekdaysAfter, cleanName } from "./orderTrack";
 import { etaFor, scheduleText, codeOf, channelOf, DELAY_TEMPLATE, fillDelay } from "./cs";
+import { etaTo, etaSpan } from "./eta";
 
 export const UNSHIP = ["N10", "N20", "N21", "N22"];
 export const LIST_DAYS = 2; // 결제 다음 날부터 평일 2일↑ = 목록에 (방향성 11/20 — 안내 기준보다 하루 먼저 보이게)
@@ -67,7 +68,7 @@ export function itemEta(inbound, stock, it, today) {
   const code = codeOf(it.n);
   const opt = String(it.o || "").replace(/,\s*1\+1 할인!=선택안함/, "");
   const e = etaFor(inbound, stock, code, opt);
-  const sched = e.tone === "ok" ? "" : scheduleText(inbound, code, opt);
+  const sched = e.tone === "ok" ? "" : scheduleText(inbound, code, opt, today);
   const by = e.tone === "ok" ? "" : lastDayOf(sched, today);
   const tone = e.tone === "wait" && by && by <= today ? "due" : e.tone;
   const label = tone === "due" ? (by === today ? `오늘 출고 예정 (${e.label})` : `${md(by)} 출고 예정이었음 — 나갔는지 확인`) : e.label;
@@ -77,7 +78,8 @@ export function itemEta(inbound, stock, it, today) {
   // 12/6 가용 0 이어도 재고가 있으면(이미 잡힌 주문까지 덮음) 나간다 · 1+1 은 두 색 다
   const stockOk = !!e.stockOk;
   // 12/4 세원 확정: 문자의 (입고일)은 ERP 입고 예정에서 — 'date' 줄의 날짜, 아니면 메모에 적힌 날짜. 비었거나 지났으면 보내지 않고 세원에게(skill poclo-cs-delay)
-  const inDay = row?.status === "date" && row.date ? md(row.date) : (String(row?.memo || "").match(/\d{1,2}\/\d{1,2}(?:\s*~\s*(?:\d{1,2}\/)?\d{1,2})?/) || [""])[0];
+  // 12/20 범위 줄은 '12/22~26'(시작이 지났으면 오늘부터) — lastDayOf 가 끝 날을 읽어 지남 판정도 끝 날 기준
+  const inDay = row?.status === "date" && row.date ? (etaTo(row) ? etaSpan(row, today) : md(row.date)) : (String(row?.memo || "").match(/\d{1,2}\/\d{1,2}(?:\s*~\s*(?:\d{1,2}\/)?\d{1,2})?/) || [""])[0];
   const inBy = inDay ? lastDayOf(inDay, today) : "";
   const inPast = !!inBy && inBy < today;
   return { code, opt, tone, label, sched, by, memo: e.memo || "", at: tone === "ok" ? "" : row?.at || "", stockOk, row, est: !!e.est && tone !== "ok", short: e.short || 0, check: stockOk ? "" : etaCheck(row, tone, by, today, e.short), inDay, inBy, inPast };

@@ -1,4 +1,4 @@
-import { codeOf, colorsOf, sizeOf, stockOf, pickRow } from "./eta.js";
+import { codeOf, colorsOf, sizeOf, stockOf, pickRow, etaTo, etaEnd, etaSpan } from "./eta.js";
 // CS 관리 (10/13 세원: 온라인테크트리 'CS 자동화' 영상·PDF — "포클로 일 칸에 CS 관리를 할 수 있는 칸. 너가 더 잘하니까 맡길게")
 //
 // 영상의 구조 그대로: 여러 채널 문의를 한 화면에 모으고 → 채널·유형으로 나누고 → 답변 초안을 미리 써 두고 → 사람이 확인해서 보낸다.
@@ -432,6 +432,8 @@ export { codeOf };
 function etaLabel(x) {
   if (x?.status === "now") return "지금 출고 가능" + (x.memo ? `(${x.memo})` : "");
   if (x?.status === "date" && x.date) {
+    // 12/20 범위 줄(dateTo) — '12/22~26 사이 출고 예정'(메모가 있으면 메모)
+    if (etaTo(x)) return `${etaSpan(x)} 사이 ${x.memo || "출고 예정"}`;
     const d = new Date(x.date + "T00:00:00");
     return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]}) ${x.memo || "입고"}${x.auto ? " (추정)" : ""}`;
   }
@@ -442,7 +444,7 @@ function etaLabel(x) {
 function etaOne(inbound, stock, code, color, size) {
   const s = stockOf(stock, code, color, size);
   const row = pickRow(inbound, code, color);
-  const base = { row, color, short: s.short, est: !!row?.auto, date: row?.status === "date" ? row.date || "" : "" };
+  const base = { row, color, short: s.short, est: !!row?.auto, date: etaEnd(row) }; // 범위 줄은 끝 날(늦는 색 고르기)
   if (s.ok) return { ...base, tone: "ok", label: "지금 출고 가능", memo: row?.status === "now" ? row.memo || "" : "재고 있음", stockOk: true };
   if (row?.status === "now" && !s.short) return { ...base, tone: "ok", label: "지금 출고 가능", memo: row.memo || "" };
   if (row?.status === "date" && row.date) return { ...base, tone: "wait", label: etaLabel(row), memo: row.memo || "" };
@@ -611,10 +613,10 @@ export function delayTextProblems(text, today = kstToday()) {
 }
 const MD = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : "");
 /** (일정)에 넣을 말 — 거래처 입고 예정에서. '밤 입고 → 11/13 출고' → '11/13' · '리오더 중 · 11/23~27 출고 예정' → '11/23~27' · '다음 주 주중 입고' → '다음 주 주중' */
-export function scheduleText(inbound, code, option) {
-  // 색이 둘(1+1)이면 늦는 쪽 줄 — 날짜 없는 줄(대략·모름)이 제일 늦은 것으로
+export function scheduleText(inbound, code, option, today = kstToday()) {
+  // 색이 둘(1+1)이면 늦는 쪽 줄 — 날짜 없는 줄(대략·모름)이 제일 늦은 것으로. 범위 줄은 끝 날로 견준다(12/20)
   const picks = colorsOf(option).map((c) => pickRow(inbound, code, c)).filter(Boolean);
-  const hit = [...picks].sort((a, b) => String(b.status === "date" ? b.date || "~" : "~").localeCompare(String(a.status === "date" ? a.date || "~" : "~")))[0];
+  const hit = [...picks].sort((a, b) => String(etaEnd(b) || "~").localeCompare(String(etaEnd(a) || "~")))[0];
   if (!hit) return "";
   const memo = String(hit.memo || "");
   const arrow = memo.match(/→\s*([^\s·]+)\s*출고/);
@@ -622,6 +624,11 @@ export function scheduleText(inbound, code, option) {
   const range = memo.match(/(\d+\/\d+(?:~\d+(?:\/\d+)?)?)\s*출고/);
   if (range) return range[1];
   // ⚠ 이 말을 손님 글에 그대로 넣지 말 것 — fillDelay 가 slotWhen·slotExpect 로 다듬는다(12/8 '바로에 출고' 사고). late.js lastDayOf 가 앞의 M/D 를 읽는다
+  // 12/20 범위 줄 → '12/22~26 사이'((일정)에 → '12/22~26 사이에 출고될 예정', (예상일자) → '(12/22~26 사이)'). 시작이 지났으면 오늘부터, 끝 날이면 그날만
+  if (etaTo(hit)) {
+    const span = etaSpan(hit, today);
+    return span.includes("~") ? `${span} 사이` : span;
+  }
   if (hit.status === "date" && hit.date) return `${Number(hit.date.slice(5, 7))}/${Number(hit.date.slice(8, 10))} 입고 뒤 바로`;
   return memo.replace(/\s*입고.*$/, "").trim();
 }

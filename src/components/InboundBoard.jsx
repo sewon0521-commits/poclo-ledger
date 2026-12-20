@@ -3,8 +3,8 @@ import { PackageSearch, Plus, Trash2, Undo2, ChevronDown, AlertTriangle, Calenda
 import { changeKey } from "../lib/shoot";
 import { when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
-import { isAuto } from "../lib/eta";
-import { editLines, undoHist, dropRows, putRow, bumpDate, weekdayOn, mdw, vendorEdit, vendorClear } from "../lib/inbound";
+import { isAuto, etaTo } from "../lib/eta";
+import { editLines, undoHist, dropRows, putRow, bumpDate, weekdayOn, mdw, mdwSpan, vendorEdit, vendorClear } from "../lib/inbound";
 import { VendorChip, VendorFix } from "./InboundVendor";
 import { useInboundData, useInboundPlan, stockAge } from "../lib/useInbound";
 
@@ -15,6 +15,7 @@ import { useInboundData, useInboundPlan, stockAge } from "../lib/useInbound";
  * 넥스트팩 재고가 덮으면 저절로 '입고 완료'(세원 줄은 자동 정리 — 아래 '바뀐 것'에서 되돌리기). 모자라면 완료 아님.
  * 문자는 여전히 세원이 [보내기]를 눌러야 나간다(늦는 주문). 추정 날짜는 초안 창에 '추정'으로 보인다.
  * 12/7 거래처 고치기 — 줄의 '거래처 ○○' 단추(모든 색 / 이 색만) · 거래처 묶음 머리 '거래처 바꾸기'(묶음 전부). lib/inbound.js setVendor.
+ * 12/20 날짜 범위(세원 "하루만 딱 정하지 말고 안 정해진 일정은 며칠~며칠까지") — 날짜 칸 옆 '~ 끝 날'(비우면 하루, dateTo). 지남 판정은 끝 날 기준(lib/eta etaEnd).
  */
 
 const STATE = {
@@ -51,6 +52,18 @@ const plusDays = (l, cur, n, today) => {
   const from = cur?.status === "date" && cur.date ? cur.date : l.est && l.est >= today ? l.est : "";
   return weekdayOn(bumpDate(from, n, today));
 };
+/** 범위 줄이면 끝 날도 같이 +N일(시작보다 늦을 때만 남김) — 12/20 */
+const plusTo = (cur, start, n, today) => {
+  const to = etaTo(cur);
+  const next = to ? weekdayOn(bumpDate(to, n, today)) : "";
+  return next > start ? next : "";
+};
+/** 새 시작 날에 맞는 끝 날 — to 를 주면 그것, 안 주면 지금 끝 날을 남김(시작보다 늦을 때만) */
+const toFor = (cur, start, to) => {
+  const v = to === undefined ? etaTo(cur) : to;
+  return v && v > start ? v : "";
+};
+const spanText = (d, to) => (to && to > d ? `${md(d)}~${md(to)}` : mdw(d));
 
 export default function InboundBoard({ online, tx = [], vendors = [] }) {
   const data = useInboundData(online);
@@ -99,11 +112,30 @@ export default function InboundBoard({ online, tx = [], vendors = [] }) {
     save((w) => editLines(w, t, patch, `${head} — ${what}`, new Date().toISOString(), "ERP"), `${head} ${what}`);
   };
   const act = {
-    plus: (ls, n) => edit(ls, (l, cur) => ({ status: "date", date: plusDays(l, cur, n, today), ...clearOldDay(cur) }), `+${n}일`),
+    plus: (ls, n) =>
+      edit(
+        ls,
+        (l, cur) => {
+          const date = plusDays(l, cur, n, today);
+          return { status: "date", date, dateTo: plusTo(cur, date, n, today), ...clearOldDay(cur) };
+        },
+        `+${n}일`,
+      ),
     unknown: (ls) => edit(ls, (l, cur) => ({ status: "unknown", date: "", ...clearOldDay(cur) }), "미정"),
     now: (ls) => edit(ls, (l, cur) => ({ status: "now", date: "", ...clearOldDay(cur) }), "지금 출고 가능"),
-    date: (ls, d) => d && edit(ls, (l, cur) => ({ status: "date", date: d, ...clearOldDay(cur) }), `${mdw(d)} 입고`),
-    confirm: (ls) => edit(ls.filter((l) => l.est && l.est >= today), (l, cur) => ({ status: "date", date: l.est, ...clearOldDay(cur) }), "추정대로 확정"),
+    date: (ls, d, to) => d && edit(ls, (l, cur) => ({ status: "date", date: d, dateTo: toFor(cur, d, to), ...clearOldDay(cur) }), `${spanText(d, to)} 입고`),
+    // 끝 날만 — 시작은 지금 적힌 날(없으면 추정, 그것도 없으면 오늘). 비우면 하루짜리로
+    dateTo: (ls, to) =>
+      edit(
+        ls,
+        (l, cur) => {
+          const has = cur?.status === "date" && cur.date;
+          const date = has ? cur.date : l.est && l.est >= today ? l.est : today;
+          return { status: "date", date, dateTo: to && to > date ? to : "", ...(has ? {} : clearOldDay(cur)) };
+        },
+        to ? `~${md(to)}까지` : "끝 날 지움(하루)",
+      ),
+    confirm: (ls) => edit(ls.filter((l) => l.est && l.est >= today), (l, cur) => ({ status: "date", date: l.est, dateTo: "", ...clearOldDay(cur) }), "추정대로 확정"),
     memo: (l, memo) => edit([l], (x, cur) => ({ ...(cur ? {} : { status: x.est && x.est >= today ? "date" : "unknown", date: x.est && x.est >= today ? x.est : "" }), memo }), "메모"),
     drop: (l) => save((w) => dropRows(w, [l.manual.id], `${nameOf(l)} — 세원 줄 지움(추정으로)`), `${nameOf(l)} 세원 줄 지움 — 추정으로`),
     undo: (hid) => save((w) => undoHist(w, hid), "되돌렸어요"),
@@ -220,6 +252,7 @@ function Group({ g, today, act, busy, by, vendors, tx }) {
   const open = g.lines.filter((l) => OPEN.has(l.state));
   const est = g.lines.filter((l) => l.state === "est");
   const [day, setDay] = useState("");
+  const [dayTo, setDayTo] = useState("");
   const [vOpen, setVOpen] = useState(false);
   return (
     <div className="rounded-xl border border-stone-200">
@@ -243,18 +276,21 @@ function Group({ g, today, act, busy, by, vendors, tx }) {
             <button type="button" disabled={busy} onClick={() => act.unknown(open)} className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-stone-700 hover:border-stone-400">
               미정
             </button>
-            <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={F + " py-0.5"} aria-label="묶음 날짜" />
+            <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={F + " py-0.5"} aria-label="묶음 날짜(시작)" />
+            <span className="text-[11px] text-stone-400">~</span>
+            <input type="date" value={dayTo} min={day || undefined} onChange={(e) => setDayTo(e.target.value)} className={F + " py-0.5"} aria-label="묶음 끝 날짜(비우면 하루)" title="정해지지 않은 일정은 끝 날까지 — 비우면 하루" />
             {day && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  act.date(open, day);
+                  act.date(open, day, dayTo > day ? dayTo : "");
                   setDay("");
+                  setDayTo("");
                 }}
                 className="rounded-md bg-stone-800 px-1.5 py-0.5 text-[11px] font-semibold text-white"
               >
-                {md(day)}로
+                {dayTo > day ? `${md(day)}~${md(dayTo)}` : md(day)}로
               </button>
             )}
             {est.length > 1 && (
@@ -290,7 +326,7 @@ function Line({ l, today, act, busy, vendors, tx }) {
     l.state === "done"
       ? ""
       : m?.status === "date"
-        ? mdw(m.date)
+        ? mdwSpan(m)
         : m?.status === "later"
           ? m.memo || "대략"
           : m?.status === "now"
@@ -332,7 +368,17 @@ function Line({ l, today, act, busy, vendors, tx }) {
           <button type="button" disabled={busy} onClick={() => act.unknown([l])} className="rounded-md border border-stone-200 px-2 py-0.5 text-xs font-semibold text-stone-700 hover:border-stone-400">
             미정
           </button>
-          <input type="date" value={m?.status === "date" ? m.date || "" : ""} onChange={(e) => act.date([l], e.target.value)} className={F} aria-label="입고일" />
+          <input type="date" value={m?.status === "date" ? m.date || "" : ""} onChange={(e) => act.date([l], e.target.value)} className={F} aria-label="입고일(시작)" />
+          <span className="text-xs text-stone-400">~</span>
+          <input
+            type="date"
+            value={etaTo(m) || ""}
+            min={m?.status === "date" && m.date ? m.date : undefined}
+            onChange={(e) => act.dateTo([l], e.target.value)}
+            className={F}
+            aria-label="끝 날짜(비우면 하루)"
+            title="정해지지 않은 일정은 끝 날까지 — 비우면 하루. 지남은 끝 날 기준"
+          />
           {l.state === "est" && (
             <button type="button" disabled={busy} onClick={() => act.confirm([l])} className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 hover:bg-amber-100">
               추정대로 확정
@@ -375,16 +421,17 @@ function Line({ l, today, act, busy, vendors, tx }) {
 /** 주문이 기다리지 않는 세원 줄 · 직접 넣기 · 바뀐 것(되돌리기) */
 function Others({ inbound, lines, hist, busy, save, undo }) {
   const [open, setOpen] = useState(false);
-  const [add, setAdd] = useState({ code: "", option: "", status: "date", date: "", memo: "" });
+  const [add, setAdd] = useState({ code: "", option: "", status: "date", date: "", dateTo: "", memo: "" });
   const used = new Set(lines.map((l) => l.manual?.id).filter(Boolean));
   const rest = (inbound?.items || []).filter((x) => !isAuto(x) && !used.has(x.id)).sort((a, b) => `${a.code}${a.option}`.localeCompare(`${b.code}${b.option}`));
   const put = () => {
     const code = add.code.trim();
     if (!code) return;
     const option = add.option.trim();
-    const row = { ...add, code, option, id: `${code}|${option}`, date: add.status === "date" ? add.date : "", at: new Date().toISOString(), by: "ERP" };
+    const { dateTo, ...rest } = add;
+    const row = { ...rest, code, option, id: `${code}|${option}`, date: add.status === "date" ? add.date : "", ...(add.status === "date" && add.date && dateTo > add.date ? { dateTo } : {}), at: new Date().toISOString(), by: "ERP" };
     save((w) => putRow(w, row, `${code} ${option || "모든 색"} — 직접 넣음`), `${code} ${option || "모든 색"} 넣었어요`);
-    setAdd({ code: "", option: "", status: "date", date: "", memo: "" });
+    setAdd({ code: "", option: "", status: "date", date: "", dateTo: "", memo: "" });
   };
   return (
     <div className="rounded-xl border border-stone-200">
@@ -403,7 +450,13 @@ function Others({ inbound, lines, hist, busy, save, undo }) {
               <option value="unknown">미정</option>
               <option value="now">지금 출고 가능</option>
             </select>
-            {add.status === "date" && <input type="date" value={add.date} onChange={(e) => setAdd({ ...add, date: e.target.value })} className={F} />}
+            {add.status === "date" && (
+              <>
+                <input type="date" value={add.date} onChange={(e) => setAdd({ ...add, date: e.target.value })} className={F} aria-label="입고일(시작)" />
+                <span className="text-xs text-stone-400">~</span>
+                <input type="date" value={add.dateTo} min={add.date || undefined} onChange={(e) => setAdd({ ...add, dateTo: e.target.value })} className={F} aria-label="끝 날짜(비우면 하루)" />
+              </>
+            )}
             <input value={add.memo} onChange={(e) => setAdd({ ...add, memo: e.target.value })} placeholder="메모 (손님 문자에 그대로)" className={F + " w-56"} />
             <button type="button" onClick={put} disabled={!add.code.trim() || busy} className="flex items-center gap-1 rounded-lg bg-stone-800 px-2.5 py-1 text-xs font-semibold text-white disabled:bg-stone-300">
               <Plus size={12} /> 넣기
@@ -417,7 +470,7 @@ function Others({ inbound, lines, hist, busy, save, undo }) {
                   <li key={x.id} className="flex flex-wrap items-center gap-2 py-1">
                     <span className="font-semibold text-stone-800">{x.code}</span>
                     <span className="text-stone-500">{x.option || "모든 색"}</span>
-                    <span className="text-stone-700">{x.status === "date" ? mdw(x.date) : x.status === "now" ? "지금 출고 가능" : x.status === "later" ? "대략" : "미정"}</span>
+                    <span className="text-stone-700">{x.status === "date" ? mdwSpan(x) : x.status === "now" ? "지금 출고 가능" : x.status === "later" ? "대략" : "미정"}</span>
                     {x.memo && <span className="text-stone-500">"{x.memo}"</span>}
                     {x.at && <span className="text-stone-400">{when(x.at)}</span>}
                     <button

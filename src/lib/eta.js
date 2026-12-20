@@ -44,6 +44,27 @@ export function stockOf(stock, code, color = "", size = "") {
 }
 
 export const isAuto = (x) => !!x?.auto;
+
+// ── 날짜 범위 (12/20 세원 "하루만 딱 정하지 말고 안 정해진 일정은 며칠~며칠까지 이렇게") ──
+// 'date' 줄에 끝 날 dateTo 를 더할 수 있다(date = 시작). dateTo 가 없거나 시작보다 늦지 않으면 하루짜리 — 예전 줄은 그대로 읽힌다.
+// '지난 날' 판정 · 자동 정리 · 1+1 늦는 색 고르기 · 발송기한 계산은 **끝 날** 기준(시작이 지나도 끝 전이면 아직 유효).
+/** 범위 줄이면 끝 날 'YYYY-MM-DD', 아니면 '' */
+export const etaTo = (x) => (x?.status === "date" && x.date && x.dateTo && x.dateTo > x.date ? x.dateTo : "");
+/** 'date' 줄의 마지막 날 — 범위면 끝, 하루면 그날, 날짜 줄이 아니면 '' */
+export const etaEnd = (x) => (x?.status === "date" && x.date ? etaTo(x) || x.date : "");
+const mdOf = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+/**
+ * 손님 글·초안에 넣는 날 — '12/22' · 범위 '12/22~26' · 달이 넘어가면 '12/30~1/2'.
+ * from(오늘)을 주면 이미 지난 시작은 오늘부터('12/19~23' → 12/21 에 '12/21~23', 끝 날이면 '12/23'). 끝도 지났으면 적힌 그대로.
+ */
+export function etaSpan(x, from = "") {
+  if (x?.status !== "date" || !x.date) return "";
+  const end = etaTo(x);
+  if (!end) return mdOf(x.date);
+  const start = from && from > x.date && from <= end ? from : x.date;
+  if (start >= end) return mdOf(end);
+  return `${mdOf(start)}~${start.slice(5, 7) === end.slice(5, 7) ? Number(end.slice(8, 10)) : mdOf(end)}`;
+}
 /**
  * inbound_eta 에서 그 상품·색의 줄 — 세원이 적은 줄이 먼저(색 줄 → '모든 색' 줄), 없을 때만 자동 추정 줄.
  * 색 맞춤은 예전과 같이 '옵션 글에 그 색 글자가 들어 있으면'.
