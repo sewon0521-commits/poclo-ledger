@@ -30,6 +30,7 @@ import {
   Trophy,
   FileSignature,
   CalendarCheck,
+  SquareKanban,
   Users,
   CircleDashed,
   Boxes,
@@ -189,6 +190,8 @@ export const SECTIONS = [
           { key: "shootPlan", label: "소싱 관리", icon: ClipboardList },
           // 10/25 세원: "소싱 관리랑 촬영 관리랑 따로 · 모델은 촬영 관리만" → 촬영일마다 코디·스타일링·시간·장소, 모델에게는 촬영 시트 링크(components/ShootDays.jsx)
           { key: "shootDays", label: "촬영 관리", icon: CalendarCheck },
+          // 12/21 세원(02시): "블럭으로 움직일 수 있게 만들어봐봐 아니면 ERP에 보드 만들어" → 코디를 드랍 날짜(일·월·화) 칸 사이로 끌어 옮기는 보드(components/DropBoard.jsx)
+          { key: "shootDrop", label: "드랍 보드", icon: SquareKanban },
           // 11/1 세원: "모델들한테 보낼 사진 레퍼런스랑 영상 레퍼런스 모아서 보내 주고 싶어, 모델 기본 가이드 외에" (components/ModelRefsPage.jsx)
           // 12/14 세원 "모델 레퍼런스 … 하나로 합쳐줘" → 촬영 관리 안 세 번째 탭 '모델 레퍼런스'로(모델에게 보내는 시트·링크끼리, 화면 키는 남김)
           // { key: "shootModelRefs", label: "모델 레퍼런스", icon: FolderHeart },

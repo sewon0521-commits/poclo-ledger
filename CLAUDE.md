@@ -5159,3 +5159,29 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - 확인: JS 33개(`scratchpad/range1220/t.mjs` — span·mdwSpan·etaFor·1+1 끝 날·scheduleText 시작 지남/끝 날·fillDelay·delayTextProblems·itemEta·inboundPlan set/past·editLines) 통과 ·
   파이썬 4개 py_compile · 라벨 출력('12/22~26 사이 출고 예정' · '12/30~1/2 사이 루이르' · '12/21(월) 입고') · InboundBoard esbuild 컴파일 · oxlint 깨끗.
   화면 시험(puppeteer)은 안 함 — InboundBoard 가 재고·주문·SO+·장끼·거래처를 다 받아야 떠서(useInboundPlan ready).
+
+### 12/21 — CS 관리 분할배송 단추 (이지어드민 합포 제외, 세원 이 창 직접 · 배포 전)
+
+- 세원: "우리 CS관리에서 만약 분할배송 문의가 오면 나눌 수 있게 버튼 만들어줄 수 있어?" — 분할배송 = 이지어드민 C/S(E900) 합포 제외(스킬 poclo-cs-delay: 되는 상품 먼저, 두 번째 택배비는 우리가).
+- `CsPage.jsx` 1126~ `SPLIT_RE`·`SplitBox`·`SplitForm`, 렌더 1708. 칸이 뜨는 때: 손님 글에 '분할·나눠·따로 보내·먼저 보내·되는 것 먼저' 류(진한 노랑) · 유형 배송/재입고·입고(옅게) · 이미 읽은 묶음이 있을 때.
+  ① [이지어드민 묶음 읽기] → cs_queue `split_info` → 묶음 표(상품·옵션·장수·주문 상태) ② 따로 보낼 상품 고르기(1+1 은 두 줄 따로 — 한 짝만 고르면 경고, 전부 고르면 '하나는 남아야') ③ '빼는 상품·두 번째 택배비 우리 부담' 확인 체크 →
+  confirm 창(남는 것·빠지는 것·되돌리지 못함) → `split_ship` {pack, items[{prd_seq,qty}], expect(줄 수), memo, at} ④ 결과 `splitInfo`: 완료(에메랄드, '추가 배송비 없어요' 안내 + 묶음 다시 그림) / 실패('꼭 눈으로 확인').
+- 일꾼 `poclo-cafe24/ez_split.py handle`(cs_worker 분기, caps `ezSplit`): 30분 넘은 일감 · 묶음 줄 수가 expect 와 다르면 거절 → 어사이드 화면 단추 진짜 클릭(체크칸 scrollIntoView + 가림 확인 → 합포제외 → 메모 → 제외) → 다시 읽어 옮겨졌나 확인. ⛔ 일꾼 혼자 누르는 길 없음 · function.htm 직접 POST 없음.
+  백업 `_보관/코드백업/_cs_worker_백업_261221_분할배송전.py`. ⚠ PocloReels 다시 켜야 돎. caps 에 ezSplit 없으면 단추 막힘 + `ops.js` NEED_CAPS 빨간 줄.
+- 확인: 화면 8단계(`scratchpad/ui/split1221.mjs`, PC 1400·폰 390, 이 기기 저장 모드) 통과 · 일꾼 가짜 시험 7 · 실제 읽기 20261216-0000399 → 묶음 167753·5줄 · `split --dry`(창 닫힘, '제외' 안 누름). **실제 합포 제외는 아직 0번** — 첫 실행은 세원이 ERP 에서 누를 때.
+
+### 12/21 — 촬영 › 드랍 보드 (포클로 총괄매니저 전달 — 세원 원문, 세원 승인 아님 · 배포 전)
+
+- 세원(12/21 02시, 총괄매니저 창): "아오 블럭으로 움직일 수 있게 만들어봐봐 아니면 ERP에 보드 만들어." → 촬영 › **드랍 보드**(`DropBoard.jsx`, `lib/dropBoard.js`, nav `shootDrop`, App 폭 max-w-[96rem]).
+- 칸 = 드랍 날짜(일·월·화 18:00, 이번 주부터 3주 · '한 주 더') + 오른쪽 **날짜 미정** · **안 놓은 코디**(최근 30일 촬영 중 보드에 없는 코디, '예전 코디까지 N개 더'). 지난 날은 '이미 드랍한 날'로 접힘.
+  카드 = 코디(`shoot_codis`) 하나: 대표 사진 · 옷 이름 · 모델(촬영 관리에서 짐작 · select 로 고치기, '직접 적기') · 새 상품 수 · 판매가 빈칸 · 촬영일 · '옮기기' select(위/아래 한 칸 · 날짜 · 미정 · 안 놓은 코디로).
+- **칸 안 위 → 아래 = 등록 순서, 맨 아래 카드가 카페24 목록 맨 위**(poclo-register-drop '제일 좋은 코디 마지막'). ★ 메인은 날짜마다 하나 — 맨 아래가 아니면 노란 안내. 메모 한 줄도 날짜마다.
+- 끌기: 포인터로 직접(폰은 사진 손잡이 `data-handle` touch-none) · 칸 사이·칸 안 · 화면 위/아래 70px 안에 오면 저절로 스크롤 · 빈 날짜 칸은 저장할 때 정리.
+- 저장: settings **`drop_board`** `{days:[{date, codis:[id…], main, memo}], undated:[id…], models:{id: 이름}}` — `shoot.changeKey`(updated_at 조건부 쓰기·방송)라 둘이 같이 움직여도 안 지워짐. 이 기기 저장 모드는 localStorage `poclo_drop_board`.
+  **보드는 순서·날짜 메모일 뿐 — 카페24 등록·진열은 안 일어난다**(등록은 상품등록 창, poclo-register-drop).
+- 처음 값: scratchpad `drop/seed_board.py` — 12/20~1/5 날짜 9칸 · 코디 25 · 미정 1 · 주현 모델 15(총괄매니저가 정리한 표). `--dry`(파일만) · `--check`(서버 코디에 다 있나, 12/21 통과 112개 중 25개 다 있음) ·
+  `--go` = `drop_board` 가 없을 때만 insert(있으면 멈춤). **세원 '올려' 전엔 `--go` 안 함.**
+- 폰 고침: 날짜 칸 줄이 폰에선 grid 열 제한이 없어 ★ 메인 이름(한 줄 nowrap)이 칸을 852px 로 늘렸다 → `grid-cols-1`(= minmax(0,1fr)). PC 는 원래 minmax.
+  ⚠ 폰 넘침 검사는 `scrollWidth - innerWidth` 로 하면 안 된다 — isMobile 이면 innerWidth 도 내용 따라 늘어나 늘 0. 정해 둔 폭(390)과 비교할 것.
+- 확인(`scratchpad/ui/dropboard.mjs`, 서버 사본 + 처음 값, 이 기기 저장 모드): PC 1400 = 칸 안 끌기 · 같은 줄 칸 사이 · 다음 주 칸 · 안 놓은 코디 넣고 빼기 · ★ · 메모 · 모델 직접 적기/자동 · 옮기기 select · 지난 날 · 한 주 더 /
+  폰 390 = 같은 것 + 사진 손잡이 터치 끌기 · 넘침 0 · 오류 0. oxlint · vite build 통과.

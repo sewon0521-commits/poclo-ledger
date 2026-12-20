@@ -11,6 +11,7 @@ import { FolderBar, CategoryEditor, FolderPicker } from "./FolderBits";
 import ShootPlan from "./ShootPlan";
 import ShootDays from "./ShootDays";
 import ModelRefsPage from "./ModelRefsPage";
+import DropBoard from "./DropBoard";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { queueChange, withPending, usePending, saveMark } from "../lib/saveQueue";
 import { folderIdOf, withChildren, pathName, ordered } from "../lib/reelFolders";
@@ -1904,6 +1905,8 @@ export default function ShootPage({ view, online, vendors = [], onVendor, dealt,
         <ShootDays d={d} online={online} />
       ) : view === "modelRefs" ? (
         <ModelRefsPage d={d} online={online} />
+      ) : view === "drop" ? (
+        <DropBoard d={d} online={online} />
       ) : (
         <ListView d={d} online={online} vendors={vendors} onVendor={onVendor} dealt={dealt} only={view === "codis" ? "codis" : ""} onOther={onOther} openPages={openPages} />
       )}
