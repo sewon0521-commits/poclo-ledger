@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send, Loader2, Plus, Search, X, Copy, Check, RefreshCw, Wand2, AlertTriangle, ExternalLink, Trash2, Undo2, ImagePlus, Settings2, CircleCheck, Inbox, Package } from "lucide-react";
-import { loadKey, changeKey, upsert, remove, onSettingsChange, watchKeys } from "../lib/shoot";
+import { loadKey, loadLatest, changeKey, upsert, remove, onSettingsChange, watchKeys } from "../lib/shoot";
 import { CHANNELS, channelOf, canSend, pcState, PC_CHANNELS, stockFor, learnRow, pickExamples, LEARN_MAX, etaFor, etaText, codeOf, TYPES, STATUS, TABS, inTab, finalText, openBlanks, blankOverlaps, bakeFills, closingOf, closerChips, npayLate, REVIEW_QUICK, isReview, reviewFlag, answerRow, answersFor, voiceFor, ANSWERS_MAX, staleDone, archiveKey, productUrl, orderAdminUrl, withDefaults, when, fixType, recentReplies, repliedTo, delaysFor } from "../lib/cs";
 import DelayPage from "./DelayPage";
 import LateOrders from "./LateOrders";
@@ -129,11 +129,72 @@ function useCs(online) {
   const [loaded, setLoaded] = useState(false);
   const lastInbox = useRef("");
 
-  const loadInbox = useCallback(async () => {
-    const v = await loadKey("cs_inbox", online);
-    setInbox(v.items || []);
-    setLoaded(true);
-  }, [online]);
+  // 12/21 세원 "보낼 목록에 넣기 했는데 막 다시 돌아오고 막 다시 넘어가고" — 고친 것
+  //   예전엔 ① 다시 읽기 네 갈래(4초 확인·방송·15초 PC 확인·탭 다시 보기)가 서로 겹쳐 cs_inbox(약 600KB)를 따로 받았고,
+  //   ② 내 저장(보낼 목록에 넣기)보다 먼저 보낸 읽기의 답이 늦게 오면 그 예전 목록(답할 문의)으로 화면을 통째로 덮었다.
+  //   ③ 저장이 두 개 겹치면(빈칸 0.6초 미룬 저장 + 보낼 목록에 넣기) 먼저 끝난 쪽의 목록이 아직 안 쓴 쪽을 되돌렸다.
+  //   → 읽기는 loadLatest 로 합치고 늦게 온 답(older)은 버린다 · 읽는 동안 내 저장이 끝났으면 그 답은 버리고 한 번 더 읽는다 ·
+  //     서버에 쓰는 중인 줄(pend)은 어떤 목록이 와도 내가 고친 값을 그 위에 얹어 보여 준다(쓰기가 끝나면 뺀다)
+  const pend = useRef(new Map()); // id → { patch, seq, gone, isNew }
+  const seqNo = useRef(0);
+  const epoch = useRef(0); // 내 저장이 끝날 때마다 +1
+  const overlay = useCallback((items) => {
+    const list = items || [];
+    if (!pend.current.size) return list;
+    const ids = new Set();
+    const out = [];
+    for (const y of list) {
+      ids.add(y.id);
+      const p = pend.current.get(y.id);
+      if (p?.gone) continue;
+      out.push(p ? { ...y, ...p.patch } : y);
+    }
+    const fresh = [];
+    for (const [id, p] of pend.current) if (!ids.has(id) && !p.gone && p.isNew) fresh.push({ id, ...p.patch });
+    return fresh.length ? [...fresh, ...out] : out;
+  }, []);
+
+  const readInbox = useCallback(async () => {
+    for (let round = 0; round < 3; round++) {
+      const e0 = epoch.current;
+      const r = await loadLatest("cs_inbox", online);
+      if (r.skip || r.older) return;
+      // 읽는 사이에 내 저장이 끝났다 — 이 답은 저장 전 목록일 수 있어 버리고, 저장 뒤로 한 번 더 읽는다(PC 가 그사이 쓴 것을 놓치지 않게)
+      if (epoch.current !== e0) continue;
+      setInbox(overlay(r.value?.items));
+      setLoaded(true);
+      return;
+    }
+  }, [online, overlay]);
+  const loadInbox = useCallback(() => readInbox(), [readInbox]);
+
+  /** cs_inbox 쓰기 하나 — rows = [{ id, patch, gone?, isNew? }] 는 쓰는 동안 화면에 얹어 둘 것, change = 서버 값을 바꾸는 함수 */
+  const writeInbox = useCallback(
+    async (rows, change) => {
+      const my = ++seqNo.current;
+      for (const r of rows) {
+        const prev = pend.current.get(r.id);
+        pend.current.set(r.id, { patch: { ...(prev && !prev.gone ? prev.patch : {}), ...(r.patch || {}) }, gone: !!r.gone, isNew: !!(r.isNew || prev?.isNew), seq: my });
+      }
+      setInbox((l) => overlay(l));
+      const done = () => {
+        for (const r of rows) if (pend.current.get(r.id)?.seq === my) pend.current.delete(r.id);
+        epoch.current++;
+      };
+      let next;
+      try {
+        next = await changeKey("cs_inbox", online, change);
+      } catch (e) {
+        done();
+        readInbox().catch(() => {}); // 못 썼으면 서버 것으로 맞춘다
+        throw e;
+      }
+      done();
+      setInbox(overlay(next.items));
+      return next;
+    },
+    [online, overlay, readInbox],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -159,8 +220,8 @@ function useCs(online) {
           for (const [k, list] of Object.entries(byKey)) await changeKey(k, online, (a) => ({ ...a, items: [...list, ...(a.items || []).filter((y) => !list.some((z) => z.id === y.id))] }));
           const ids = new Set(old.map((x) => x.id));
           const next = await changeKey("cs_inbox", online, (a) => ({ ...a, items: (a.items || []).filter((y) => !ids.has(y.id)) }));
-          if (alive) setInbox(next.items || []);
-        } else setInbox(v.items || []);
+          if (alive) setInbox(overlay(next.items));
+        } else setInbox(overlay(v.items));
       } finally {
         if (alive) setLoaded(true);
       }
@@ -168,7 +229,7 @@ function useCs(online) {
     return () => {
       alive = false;
     };
-  }, [online]);
+  }, [online, overlay]);
 
   useEffect(() => {
     let alive = true;
@@ -192,7 +253,7 @@ function useCs(online) {
     document.addEventListener("visibilitychange", vis);
     // 11/17 세원 "최신화가 바로바로" — 다른 ERP 화면(지원·폰)이 고친 문의도 바로: 방송 + 화면이 보일 때 4초마다 updated_at 만
     const off1 = onSettingsChange((k) => k === "cs_inbox" && loadInbox());
-    const off2 = watchKeys(["cs_inbox"], loadInbox, 4000);
+    const off2 = watchKeys(["cs_inbox"], () => loadInbox(), 4000);
     return () => {
       alive = false;
       clearInterval(t);
@@ -202,21 +263,8 @@ function useCs(online) {
     };
   }, [online, loadInbox]);
 
-  const saveItem = useCallback(
-    async (item) => {
-      setInbox((l) => (l.some((y) => y.id === item.id) ? l.map((y) => (y.id === item.id ? { ...y, ...item } : y)) : [item, ...l]));
-      const next = await changeKey("cs_inbox", online, upsert(item));
-      setInbox(next.items || []);
-    },
-    [online],
-  );
-  const dropItem = useCallback(
-    async (id) => {
-      setInbox((l) => l.filter((y) => y.id !== id));
-      await changeKey("cs_inbox", online, remove(id));
-    },
-    [online],
-  );
+  const saveItem = useCallback((item) => writeInbox([{ id: item.id, patch: item, isNew: true }], upsert(item)).then(() => {}), [writeInbox]);
+  const dropItem = useCallback((id) => writeInbox([{ id, gone: true }], remove(id)).then(() => {}), [writeInbox]);
   const saveTpl = useCallback(
     async (t) => {
       setTpl(withDefaults(t));
@@ -237,15 +285,17 @@ function useCs(online) {
     async (ids) => {
       const set = new Set(ids);
       const at = new Date().toISOString();
-      setInbox((l) => l.map((y) => (set.has(y.id) ? { ...y, status: "sending", sendAskedAt: at, error: "" } : y)));
-      const next = await changeKey("cs_inbox", online, (v) => ({ ...v, items: (v.items || []).map((y) => (set.has(y.id) && y.status === "approved" ? { ...y, status: "sending", sendAskedAt: at, error: "" } : y)) }));
-      setInbox(next.items || []);
+      const patch = { status: "sending", sendAskedAt: at, error: "" };
+      await writeInbox(
+        ids.map((id) => ({ id, patch })),
+        (v) => ({ ...v, items: (v.items || []).map((y) => (set.has(y.id) && y.status === "approved" ? { ...y, ...patch } : y)) }),
+      );
       await changeKey("cs_queue", online, (v) => ({
         ...v,
         items: [...(v.items || []).filter((j) => !(j.kind === "send" && set.has(j.id))), ...ids.map((id) => ({ id, kind: "send", at }))],
       }));
     },
-    [online],
+    [online, writeInbox],
   );
   /** 고친 것 학습 한 줄 저장 (AI 초안과 보낸 글이 다를 때만) */
   const learnFrom = useCallback(
@@ -280,12 +330,10 @@ function useCs(online) {
     async (x, text) => {
       const at = new Date().toISOString();
       const patch = { status: "sending", final: text, draft: text, blanks: [], fills: {}, confirmed: true, approvedAt: at, sendAskedAt: at, error: "" };
-      setInbox((l) => l.map((y) => (y.id === x.id ? { ...y, ...patch } : y)));
-      const next = await changeKey("cs_inbox", online, (v) => ({ ...v, items: (v.items || []).map((y) => (y.id === x.id && !["sent", "sending"].includes(y.status) ? { ...y, ...patch } : y)) }));
-      setInbox(next.items || []);
+      await writeInbox([{ id: x.id, patch }], (v) => ({ ...v, items: (v.items || []).map((y) => (y.id === x.id && !["sent", "sending"].includes(y.status) ? { ...y, ...patch } : y)) }));
       await changeKey("cs_queue", online, (v) => ({ ...v, items: [...(v.items || []).filter((j) => !(j.kind === "send" && j.id === x.id)), { id: x.id, kind: "send", at }] }));
     },
-    [online],
+    [online, writeInbox],
   );
   /** 11/17 마무리 인사만 온 문의 여러 건 — 답 안 하고 처리 완료로 한 번에 */
   const skipMany = useCallback(
@@ -293,11 +341,16 @@ function useCs(online) {
       const set = new Set(ids);
       const at = new Date().toISOString();
       const patch = (y) => ({ ...y, status: "done", doneAt: at, final: "", basis: ((y.basis || "") + " · 마무리 인사 — 답 안 함").replace(/^ · /, "") });
-      setInbox((l) => l.map((y) => (set.has(y.id) ? patch(y) : y)));
-      const next = await changeKey("cs_inbox", online, (v) => ({ ...v, items: (v.items || []).map((y) => (set.has(y.id) && ["new", "drafting", "ready", "error"].includes(y.status || "new") ? patch(y) : y)) }));
-      setInbox(next.items || []);
+      const cur = new Map(inbox.map((y) => [y.id, y]));
+      await writeInbox(
+        ids.map((id) => {
+          const p = patch(cur.get(id) || {});
+          return { id, patch: { status: p.status, doneAt: p.doneAt, final: p.final, basis: p.basis } };
+        }),
+        (v) => ({ ...v, items: (v.items || []).map((y) => (set.has(y.id) && ["new", "drafting", "ready", "error"].includes(y.status || "new") ? patch(y) : y)) }),
+      );
     },
-    [online],
+    [writeInbox, inbox],
   );
   return { online, inbox, tpl, worker, stock, learn, voice, answers, inbound, npay, sms, loaded, loadInbox, saveItem, dropItem, saveTpl, enqueue, bulkSend, learnFrom, rememberAnswer, countCloser, quickSend, skipMany };
 }
@@ -1522,6 +1575,7 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
   const [showCheck, setShowCheck] = useState(false);
   const [writeOwn, setWriteOwn] = useState(false); // 마무리 카드에서 '직접 답 쓰기'
   const timer = useRef(null);
+  const waiting = useRef(null); // 0.6초 미뤄 둔 저장(빈칸·초안·메모) — '보낼 목록에 넣기'가 먼저 오면 그 저장에 같이 넣는다(12/21)
   // 다른 데서 바뀌면(PC 가 보냄 등) 따라간다 — 내가 고치는 중인 칸(초안·빈칸·메모·확인)은 그대로
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
@@ -1531,11 +1585,35 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
     const next = { ...v, ...patch };
     setV(next);
     clearTimeout(timer.current);
-    const go = () => D.saveItem({ id: x.id, ...patch, draft: next.draft, fills: next.fills, dups: next.dups || [], basis: next.basis, confirmed: next.confirmed });
+    const body = { ...(waiting.current || {}), ...patch, draft: next.draft, fills: next.fills, dups: next.dups || [], basis: next.basis, confirmed: next.confirmed };
+    const go = () => {
+      waiting.current = null;
+      return D.saveItem({ id: x.id, ...body });
+    };
     if (now) return go();
+    waiting.current = body;
     timer.current = setTimeout(go, 600);
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  /** 미뤄 둔 저장을 꺼낸다(타이머는 끔) — 바로 하는 저장에 같이 넣으려고 */
+  const takeWaiting = () => {
+    clearTimeout(timer.current);
+    const w = waiting.current;
+    waiting.current = null;
+    return w || {};
+  };
+  // 카드를 0.6초 안에 바꾸거나 닫아도 미뤄 둔 저장은 버리지 않고 바로 보낸다(12/21)
+  const saveRef = useRef(D.saveItem);
+  saveRef.current = D.saveItem;
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      const w = waiting.current;
+      waiting.current = null;
+      if (w) saveRef.current({ id: x.id, ...w }).catch(() => {});
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const sentLike = ["approved", "sending", "sent", "done"].includes(v.status);
   const text = finalText(v);
@@ -1574,7 +1652,7 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
     try {
       const patch = { status: "approved", final: text, approvedAt: new Date().toISOString(), error: "" };
       setV((p) => ({ ...p, ...patch }));
-      await D.saveItem({ id: x.id, ...patch, draft: v.draft, fills: v.fills, basis: v.basis, confirmed: true });
+      await D.saveItem({ id: x.id, ...takeWaiting(), ...patch, draft: v.draft, fills: v.fills, basis: v.basis, confirmed: true });
       D.learnFrom(v, text);
       D.rememberAnswer(v, text);
       onMsg("보낼 목록에 넣었어요 — 다 확인한 뒤 '보낼 준비'에서 [한꺼번에 보내기]를 눌러 주세요.");
@@ -1590,7 +1668,7 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
     if (ok && done) {
       const patch = { status: "done", final: text, doneAt: new Date().toISOString() };
       setV((p) => ({ ...p, ...patch }));
-      await D.saveItem({ id: x.id, ...patch, draft: v.draft, fills: v.fills, basis: v.basis, confirmed: v.confirmed });
+      await D.saveItem({ id: x.id, ...takeWaiting(), ...patch, draft: v.draft, fills: v.fills, basis: v.basis, confirmed: v.confirmed });
       D.learnFrom(v, text);
       D.rememberAnswer(v, text);
       onMsg(`복사했어요 — ${channelOf(v.channel).label} 채팅창에 붙여넣어 보내 주세요. '처리 완료'로 옮겼어요.`);
