@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw, CircleCheck, AlertTriangle } from "lucide-react";
-import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { changeKey, loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
 import { Sheet, SheetHead } from "./ShootBits";
 
@@ -16,6 +16,7 @@ import { Sheet, SheetHead } from "./ShootBits";
  */
 const GROUPS = [
   ["npay", "네이버페이 취소신청", "PC가 [취소접수]를 눌러 승인해요 — 손님 결제는 네이버가 바로 취소해요."],
+  ["mall", "자사몰 취소신청", "손님이 자사몰에서 취소를 눌렀어요. [카페24에서 처리]를 누르면 그 주문의 취소 창이 바로 열려요."],
   ["pg", "취소됐는데 환불이 안 된 주문", "PC가 카페24 주문상세에서 '전체취소'를 눌러 손님에게 돈을 돌려줘요."],
   ["cs", "문의로 취소해 달라는 주문", "PC가 카페24 주문을 취소하고 결제 환불까지 확인해요. 손님 말을 보고 골라 주세요."],
 ];
@@ -34,6 +35,9 @@ const won = (n) => `${Number(n || 0).toLocaleString()}원`;
 const cleanName = (n) => String(n || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "").replace(/\s*\(\d+\s*colou?r\)\s*/gi, " ").replace(/\s*\([^)]*출고[^)]*\)\s*/g, " ").trim();
 const itemsText = (items = []) => (items.length ? cleanName(items[0].name) + (items.length > 1 ? ` 외 ${items.length - 1}개` : "") : "");
 const rowKey = (g, r) => `${g}:${r.orderNo}`;
+// 12/22 세원 "취소 한 번에 문의로 취소해달라는 주문 내가 없앨 수 있게 해줘" — settings cs_cancel_hide {items:[{orderNo, askAt, said, at}]}
+//   목록에서만 뺀다(주문·문의는 그대로). 그 손님이 뒤에 새로 말하면 다시 뜬다.
+const isHidden = (r, items) => (items || []).some((h) => h.orderNo === r.orderNo && !(String(r.askAt || "") > String(h.askAt || "") && (r.said || "") !== (h.said || "")));
 
 function OrderNo({ no }) {
   const url = orderAdminUrl(no);
@@ -58,6 +62,9 @@ export default function CancelBatch({ online, D }) {
       return "";
     }
   });
+  const [hidden, setHidden] = useState([]);
+  const [showHidden, setShowHidden] = useState(false);
+  const [hideErr, setHideErr] = useState("");
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15000);
@@ -65,14 +72,15 @@ export default function CancelBatch({ online, D }) {
   }, []);
 
   const reload = useCallback(async () => {
-    const [a, b] = await Promise.all([loadKey("cs_cancel_req", online, null), loadKey("cs_cancel_batch", online, null)]);
+    const [a, b, h] = await Promise.all([loadKey("cs_cancel_req", online, null), loadKey("cs_cancel_batch", online, null), loadKey("cs_cancel_hide", online, { items: [] })]);
     setReq(a);
     setRun(b);
+    setHidden(h?.items || []);
   }, [online]);
   useEffect(() => {
     reload().catch(() => {});
-    const off1 = onSettingsChange((k) => (k === "cs_cancel_req" || k === "cs_cancel_batch") && reload().catch(() => {}));
-    const off2 = watchKeys(["cs_cancel_req", "cs_cancel_batch"], () => reload().catch(() => {}), 4000);
+    const off1 = onSettingsChange((k) => (k === "cs_cancel_req" || k === "cs_cancel_batch" || k === "cs_cancel_hide") && reload().catch(() => {}));
+    const off2 = watchKeys(["cs_cancel_req", "cs_cancel_batch", "cs_cancel_hide"], () => reload().catch(() => {}), 4000);
     return () => {
       off1();
       off2();
@@ -85,13 +93,30 @@ export default function CancelBatch({ online, D }) {
   const running = run?.status === "running";
   const waitingStart = asked?.kind === "batch" && !(run?.jobAt && new Date(run.jobAt).getTime() >= asked.at - 60000);
 
-  const lists = useMemo(() => Object.fromEntries(GROUPS.map(([g]) => [g, (req?.[g] || []).filter((r) => r && r.orderNo)])), [req]);
+  const lists = useMemo(() => Object.fromEntries(GROUPS.map(([g]) => [g, (req?.[g] || []).filter((r) => r && r.orderNo && !(g === "cs" && isHidden(r, hidden)))])), [req, hidden]);
+  const gone = useMemo(() => (req?.cs || []).filter((r) => r && r.orderNo && isHidden(r, hidden)), [req, hidden]);
+  const saveHidden = async (fn) => {
+    setHidden((v) => fn(v));
+    try {
+      await changeKey("cs_cancel_hide", online, (v) => ({ ...(v || {}), items: fn((v || {}).items || []) }), { items: [] });
+      setHideErr("");
+    } catch {
+      setHideErr("저장을 못 했어요 — 인터넷을 확인하고 다시 눌러 주세요.");
+      reload().catch(() => {});
+    }
+  };
+  const hideRow = (r) => {
+    const row = { orderNo: r.orderNo, askAt: r.askAt || "", said: r.said || "", at: new Date().toISOString() };
+    return saveHidden((v) => [...v.filter((h) => h.orderNo !== r.orderNo), row].slice(-200));
+  };
+  const showRow = (r) => saveHidden((v) => v.filter((h) => h.orderNo !== r.orderNo));
   const okRows = GROUPS.flatMap(([g]) => lists[g].filter((r) => r.ok).map((r) => [g, r]));
   const checked = (g, r) => (r.ok ? (pick[rowKey(g, r)] ?? g !== "cs") : false);
   const chosen = okRows.filter(([g, r]) => checked(g, r));
   const total = chosen.reduce((s, [, r]) => s + Number(r.amount || 0), 0);
   const counts = Object.fromEntries(GROUPS.map(([g]) => [g, lists[g].filter((r) => r.ok).length]));
   const actionable = okRows.length;
+  const mall = lists.mall.length; // 12/22 자사몰 취소신청 — PC 가 대신 누르지는 않고 보여만 준다(카페24 취소 창으로 바로 감)
   const recent = run && run.jobAt && (running || now - new Date(run.endAt || run.at).getTime() < 12 * 3600000) && hide !== run.jobAt;
   const stale = req?.at && now - new Date(req.at).getTime() > 30 * 60000;
 
@@ -129,16 +154,16 @@ export default function CancelBatch({ online, D }) {
   };
 
   if (!req && !recent) return null;
-  if (!actionable && !recent && !open) return null;
+  if (!actionable && !mall && !recent && !open) return null;
 
   return (
     <>
-      <section className={"flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm " + (actionable ? "border-rose-200 bg-rose-50/60" : "border-stone-200 bg-white")}>
-        <span className="font-semibold text-stone-900">취소 처리 {actionable ? <b className="text-rose-700">{actionable}건</b> : "없음"}</span>
-        {actionable > 0 && (
+      <section className={"flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm " + (actionable || mall ? "border-rose-200 bg-rose-50/60" : "border-stone-200 bg-white")}>
+        <span className="font-semibold text-stone-900">취소 처리 {actionable + mall ? <b className="text-rose-700">{actionable + mall}건</b> : "없음"}</span>
+        {actionable + mall > 0 && (
           <span className="text-xs text-stone-600">
-            {GROUPS.filter(([g]) => counts[g])
-              .map(([g, label]) => `${label} ${counts[g]}`)
+            {GROUPS.filter(([g]) => counts[g] || (g === "mall" && mall))
+              .map(([g, label]) => `${label} ${g === "mall" ? mall : counts[g]}`)
               .join(" · ")}
           </span>
         )}
@@ -148,7 +173,7 @@ export default function CancelBatch({ online, D }) {
           </span>
         )}
         <button type="button" onClick={() => setOpen(true)} className="ml-auto rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800">
-          {recent && !actionable ? "결과 보기" : "열기"}
+          {recent && !actionable && !mall ? "결과 보기" : "열기"}
         </button>
       </section>
 
@@ -175,7 +200,7 @@ export default function CancelBatch({ online, D }) {
 
             {GROUPS.map(([g, label, hint]) => {
               const list = lists[g];
-              if (!list.length) return null;
+              if (!list.length && !(g === "cs" && gone.length)) return null;
               return (
                 <section key={g} className="space-y-1.5">
                   <div>
@@ -184,13 +209,13 @@ export default function CancelBatch({ online, D }) {
                     </h4>
                     <p className="text-xs text-stone-500">{hint}</p>
                   </div>
-                  <ul className="divide-y divide-stone-100 rounded-xl border border-stone-200">
+                  <ul className={"divide-y divide-stone-100 rounded-xl border border-stone-200 " + (list.length ? "" : "hidden")}>
                     {list.map((r) => {
                       const k = rowKey(g, r);
                       const on = checked(g, r);
                       return (
-                        <li key={k} className={"flex gap-2.5 px-3 py-2 " + (r.ok ? "" : "bg-stone-50 text-stone-500")}>
-                          <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-rose-700" checked={on} disabled={!r.ok || running} onChange={(e) => setPick((p) => ({ ...p, [k]: e.target.checked }))} aria-label={`${r.name} ${r.orderNo} 고르기`} />
+                        <li key={k} className={"flex gap-2.5 px-3 py-2 " + (r.ok || g === "mall" ? "" : "bg-stone-50 text-stone-500")}>
+                          <input type="checkbox" hidden={g === "mall"} className="mt-1 h-4 w-4 shrink-0 accent-rose-700" checked={on} disabled={!r.ok || running} onChange={(e) => setPick((p) => ({ ...p, [k]: e.target.checked }))} aria-label={`${r.name} ${r.orderNo} 고르기`} />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                               <b className="text-stone-900">{r.name || "(이름 없음)"}</b>
@@ -199,7 +224,7 @@ export default function CancelBatch({ online, D }) {
                                 {r.place}
                                 {g === "pg" && r.method ? ` · ${METHOD_KO[r.method]}` : (r.pays || []).length ? ` · ${(r.pays || []).join("+")}` : ""}
                               </span>
-                              <b className="ml-auto tabular-nums text-stone-900">{won(r.amount)}</b>
+                              <b className="ml-auto tabular-nums text-stone-900">{g !== "mall" ? won(r.amount) : r.refund != null ? `환불 예상 ${won(r.refund)}` : "환불액은 카페24에서 확인"}</b>
                             </div>
                             <div className="truncate text-xs text-stone-600">{itemsText(r.items)}</div>
                             {(r.reasonKind || r.said) && (
@@ -211,15 +236,48 @@ export default function CancelBatch({ online, D }) {
                             )}
                             {g === "pg" && r.refundDate && <div className="text-xs text-stone-500">카페24 취소 {when(r.refundDate, now)} · 결제사 환불 아직</div>}
                             {!r.ok && r.why && <div className="text-xs font-medium text-amber-800">{r.why}</div>}
+                            {g === "cs" && (
+                              <button type="button" onClick={() => hideRow(r)} disabled={running} className="mt-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-50 disabled:opacity-50">
+                                목록에서 빼기
+                              </button>
+                            )}
+                            {g === "mall" && r.note && <div className="text-xs font-medium text-amber-800">{r.note}</div>}
+                            {g === "mall" && (r.left || []).length > 0 && <div className="text-xs font-medium text-emerald-800">취소 안 하는 상품: {itemsText(r.left)}</div>}
+                            {g === "mall" && r.url && !r.why && (
+                              <a href={r.url} target="_blank" rel="noreferrer" className="mt-1.5 inline-block rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">
+                                카페24에서 처리
+                              </a>
+                            )}
                           </div>
                         </li>
                       );
                     })}
                   </ul>
+                  {g === "cs" && hideErr && <p className="text-xs font-medium text-rose-700">{hideErr}</p>}
+                  {g === "cs" && gone.length > 0 && (
+                    <div className="text-xs text-stone-500">
+                      <button type="button" onClick={() => setShowHidden((v) => !v)} className="py-1 underline decoration-dotted hover:text-stone-800">
+                        뺀 주문 {gone.length}건 {showHidden ? "접기" : "보기"}
+                      </button>
+                      {showHidden && (
+                        <ul className="space-y-1">
+                          {gone.map((r) => (
+                            <li key={r.orderNo} className="flex flex-wrap items-center gap-2">
+                              <span>{r.name || "(이름 없음)"}</span>
+                              <OrderNo no={r.orderNo} />
+                              <button type="button" onClick={() => showRow(r)} className="rounded-lg border border-stone-300 bg-white px-2 py-0.5 text-stone-700 hover:bg-stone-50">
+                                되살리기
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </section>
               );
             })}
-            {!actionable && !recent && <p className="py-6 text-center text-stone-500">지금 처리할 취소가 없어요.</p>}
+            {!actionable && !mall && !recent && <p className="py-6 text-center text-stone-500">지금 처리할 취소가 없어요.</p>}
           </div>
           <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-stone-200 px-4 py-3">
             <div className="text-xs text-stone-600">
