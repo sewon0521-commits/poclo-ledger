@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, Copy, Check, ExternalLink, RefreshCw, MessageSquareText, Truck, X, Send, AlertTriangle } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
+import SplitFirst from "./SplitFirst";
 import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice, itemLabel } from "../lib/late";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
@@ -172,6 +173,8 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
   };
 
   return (
+    <>
+    {live && inbound && D.stock !== undefined && <SplitFirst online={online} live={live} inbound={inbound} stock={D.stock} worker={D.cs_worker} today={today} />}
     <section className="rounded-2xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2">
         <Clock3 size={15} className="text-rose-700" />
@@ -279,6 +282,7 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
         />
       )}
     </section>
+    </>
   );
 }
 

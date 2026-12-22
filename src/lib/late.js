@@ -436,3 +436,39 @@ export function fillNotice(kind, v = {}) {
   put("상품", v.item || v.head);
   return t;
 }
+
+/**
+ * 코쿤(역시 펌킨 팬츠)을 기다리느라 콤비까지 묶인 미출고 주문 — 콤비 먼저 보내기 (12/23 세원 "콘쿤이랑 묶인 주문중에서 영업일 기준 3일 지난 건들만")
+ * 나중 = 코쿤·펌킨 + 재고 없는 것 / 먼저 = 콤비 + 재고 있는 것. 콤비는 입고 전이어도 먼저 쪽에 둔다(combiOk false).
+ * due = 결제 다음 날부터 평일 3일↑(처음부터 체크). 코쿤도 재고가 있으면(together) 나눌 까닭이 없어 체크하지 않는다.
+ * first·later 는 이지어드민과 맞춰 보도록 카페24 글자 그대로({n, o, q}). split = 이미 나눈 주문 {주문번호: 시각}.
+ */
+export function splitFirstRows({ rows = [], inbound, stock, today, split = {} }) {
+  const out = [];
+  for (const r of rows) {
+    if (!r?.paid || !r.id || split[r.id]) continue;
+    const un = (r.items || []).filter((it) => UNSHIP.includes(it.s));
+    const isWait = (it) => /코쿤|펌킨/.test(it.n || "");
+    const isCombi = (it) => /콤비/.test(it.n || "") && !isWait(it);
+    if (!un.some(isWait) || !un.some(isCombi)) continue;
+    const ok = new Map(un.map((it) => [it, !!itemEta(inbound, stock, it, today)?.stockOk]));
+    const goes = (it) => !isWait(it) && (isCombi(it) || ok.get(it));
+    const cut = (it) => ({ n: it.n, o: it.o, q: it.q });
+    const payDay = dayOf(r.pay || r.at);
+    const days = weekdaysAfter(payDay, today);
+    const together = un.filter((it) => !goes(it)).every((it) => ok.get(it));
+    out.push({
+      order: r.id,
+      pay: r.pay || r.at,
+      payDay,
+      days,
+      due: days >= NOTICE_DAYS && !together,
+      together,
+      combiOk: un.filter(isCombi).every((it) => ok.get(it)),
+      name: r.name || r.buyer || "",
+      first: un.filter(goes).map(cut),
+      later: un.filter((it) => !goes(it)).map(cut),
+    });
+  }
+  return out.sort((a, b) => String(a.pay).localeCompare(String(b.pay)));
+}
