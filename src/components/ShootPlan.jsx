@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { FIELD, md, won, loadKey, changeKey, upsert, remove, putPhoto, codiName } from "../lib/shoot";
 import { useLiveKey } from "../lib/useLiveKey";
-import { SinmaSearchButton, SinmaJobBar, SinmaPickSheet, useSinmaSearch } from "./SinmaSearch";
+import { GoalBox, SinmaSearchButton, SinmaJobBar, SinmaPickSheet, useSinmaSearch } from "./SinmaSearch";
 import { newId } from "../lib/id";
 import { dayKey } from "../lib/journal";
 import { stageName, moveTo, normalize, photosOf } from "../lib/sinsang";
@@ -57,7 +57,7 @@ import { LookFindTab } from "./LookFind";
  *   → 회차 창 맨 위가 촬영 레퍼런스(비율 바 + 사진마다 분류·메모). 찍을 컷·영상 칸은 뺐다(예전 데이터 cuts·videos 는 그대로 남아 있음).
  *
  * settings 키:
- *   소싱 회차      shoot_sessions  [{id, on, title, place, uploads:[날짜], refIds, refLooks:{레퍼런스 id: {cat, memo, itemIds, groups, best}}, shops:[{id,name,url,photos}], sellNote, memo}]
+ *   소싱 회차      shoot_sessions  [{id, on, title, place, uploads:[날짜], refIds, refLooks:{레퍼런스 id: {cat, memo, itemIds, groups, best}}, shops:[{id,name,url,photos}], sellNote, goal(이번 소싱 목표·방향 — 신마에서 찾기 지시문에 들어감, 12/23), memo}]
  *                  shops = 예전 쇼핑몰 BEST 컷 (10/4~10/21). 10/21 칸을 없애고 촬영 레퍼런스의 '쇼핑몰 레퍼런스' + 쇼핑몰 고르기로 대신 —
  *                  사진이 남아 있는 회차는 창에서 '촬영 레퍼런스로 옮기기'. 예전 탭 키 shop_best 는 10/4 에 비었다.
  *   (쇼만마 코디 노트 shomanma_notes · 메모 탭 sourcing_memo — 10/26 세원 "소싱 관리에서 쇼만마 코디 노트, 메모 지워 줘.
@@ -1419,6 +1419,8 @@ function PickedRefs({ d, ids, onChange, onAdd, online, onMsg, hot, onHot, looks 
           hasFinds={search.hasFinds}
           job={search.job}
           looks={looks}
+          goal={search.goal}
+          onGoal={search.onGoal}
           onClose={() => search.setOpen(false)}
           onGo={(picked) => search.go(picked.map((r) => ({ ...r, lookText: looks[r.id]?.text || "" })))}
         />
@@ -1573,9 +1575,9 @@ function SessionSheet({ session, d, codis, items, onSave, onRemove, onClose, onl
     const j = JSON.stringify(latest.current);
     if (j === saved.current) return;
     saved.current = j;
-    onSave(latest.current);
+    return onSave(latest.current);
   }, [onSave]);
-  useEffect(() => () => flush(), [flush]);
+  useEffect(() => () => void flush(), [flush]);
   const set = (v) => {
     const n = { ...latest.current, ...v };
     latest.current = n;
@@ -1644,7 +1646,7 @@ function SessionSheet({ session, d, codis, items, onSave, onRemove, onClose, onl
     return f ? f.refNo : (s.refIds || []).indexOf(refId) + 1;
   };
   // 11/25 [신마에서 찾기] — 고른 사진을 사무실 PC 가 어사이드로 찾아 위 sinma0(신마 후보)에 넣는다 (components/SinmaSearch)
-  const search = useSinmaSearch({ session: s, refNoOf, hasFinds: (refId) => (sinma0.data?.items || []).some((x) => x.refId === refId), online });
+  const search = useSinmaSearch({ session: s, refNoOf, hasFinds: (refId) => (sinma0.data?.items || []).some((x) => x.refId === refId), online, onGoal: (goal) => set({ goal }), saveNow: flush });
   const codiKit = (refId) => {
     const c = refCodiOf(codis, session.id, refId);
     return {
@@ -1778,6 +1780,7 @@ function SessionSheet({ session, d, codis, items, onSave, onRemove, onClose, onl
               </button>
             </div>
           )}
+          <GoalBox value={s.goal} onChange={(goal) => set({ goal })} />
           <PickedRefs
             d={d}
             ids={s.refIds || []}
@@ -1936,6 +1939,7 @@ function SessionsTab({ sessions, d, codis, items, online, openId, onOpened, vend
           {nCodi > 0 && <span>코디 {nCodi}</span>}
           {s.uploads?.filter(Boolean).length > 0 && <span>업로드 {s.uploads.filter(Boolean).map(md).join(", ")}</span>}
         </div>
+        {s.goal?.trim() && <p className="mt-2 line-clamp-2 text-xs text-stone-700">목표: {s.goal.trim()}</p>}
         {/* 이번 소싱 비율 (10/21) — 분류한 레퍼런스 사진 기준 */}
         {mix.sorted > 0 && (
           <div className="mt-2.5">

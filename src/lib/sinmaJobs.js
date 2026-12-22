@@ -4,7 +4,7 @@
 //
 // sinma_jobs = {items: [{
 //   id, sessionId, title, on(소싱일), createdAt, status: queued|running|blocked|stopped|done|error,
-//   refs: [{refId, refNo, photo(촬영 레퍼런스 사진 키), url, look(룩 메모), shop, status: queued|running|done|blocked|error, n(찾은 수), msg, at}],
+//   refs: [{goal(이번 소싱 목표를 넣고 찾았나 — PC 가 적음, 12/23), refId, refNo, photo(촬영 레퍼런스 사진 키), url, look(룩 메모), shop, status: queued|running|done|blocked|error, n(찾은 수), msg, at}],
 //   cur(지금 찾는 refId), day(찜 폴더 날짜 YYMMDD — PC 가 처음 시작할 때), msg, at, startedAt, doneAt, found, host }]}
 // ERP 는 일감을 넣고(queued) · 멈추고(stopped) · 이어서(queued) · 지운다(끝난 것만). 나머지는 PC 가 쓴다.
 
@@ -33,7 +33,7 @@ export function jobLine(j) {
   const { total, done, found } = jobCount(j);
   const cur = (j.refs || []).find((r) => r.refId === j.cur);
   if (j.status === "queued") return { tone: "wait", text: done ? `이어서 찾기 대기 · ${done}/${total}장 끝` : `대기 중 · 사진 ${total}장 · 사무실 PC 가 곧 시작해요` };
-  if (j.status === "running") return { tone: "run", text: `${done + 1}/${total} 찾는 중${cur ? ` · ${cur.refNo}번 사진` : ""}${found ? ` · 지금까지 ${found}개` : ""}` };
+  if (j.status === "running") return { tone: "run", text: `${done + 1}/${total} 찾는 중${cur ? ` · ${cur.refNo}번 사진` : ""}${cur?.goal ? " · 목표 반영" : ""}${found ? ` · 지금까지 ${found}개` : ""}` };
   if (j.status === "blocked") return { tone: "stop", text: `멈춤: ${j.msg || "신마 로그인·보안 확인 필요"} · ${done}/${total}장 끝` };
   if (j.status === "stopped") return { tone: "stop", text: `멈춰 둠 · ${done}/${total}장 끝${found ? ` · ${found}개 찾음` : ""}` };
   if (j.status === "error") return { tone: "err", text: `오류: ${j.msg || "다시 시도해 주세요"} · ${done}/${total}장 끝` };

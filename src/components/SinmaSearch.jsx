@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, Loader2, Pause, Play, X, Check, AlertTriangle } from "lucide-react";
-import { loadKey, changeKey } from "../lib/shoot";
+import { Search, Loader2, Pause, Play, X, Check, AlertTriangle, Target } from "lucide-react";
+import { FIELD, loadKey, changeKey } from "../lib/shoot";
 import { useLiveKey } from "../lib/useLiveKey";
 import { JOBS_KEY, jobOf, isActive, jobLine, enqueue, stopJob, resumeJob, clearJob } from "../lib/sinmaJobs";
 import { Sheet, SheetHead } from "./ShootBits";
@@ -38,6 +38,28 @@ const TONE = {
   err: "bg-rose-50 text-rose-800 ring-1 ring-rose-200",
   done: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200",
 };
+
+/**
+ * 이번 소싱 목표·방향 (12/23 세원 "신마에서 찾기 누르기 전에 요번 소싱 목표 방향을 정하고 싶은데 이걸 말하는 칸")
+ * 회차의 goal 한 칸 — 회차 창과 [신마에서 찾기] 고르기 창 두 곳에서 같은 글을 고친다. PC(sinma_worker.goal_of)가 사진마다 그때 최신 글을 읽어 지시문에 넣는다.
+ */
+export function GoalBox({ value, onChange, rows = 2 }) {
+  return (
+    <label className="block rounded-xl border border-rose-200 bg-rose-50/40 p-3">
+      <span className="flex items-center gap-1.5 text-sm font-semibold text-stone-900">
+        <Target size={15} className="shrink-0 text-rose-700" /> 이번 소싱 목표·방향
+      </span>
+      <span className="mt-0.5 block text-xs text-stone-500">신마에서 찾을 때 이 방향에 맞는 옷부터 찾고 추천해요. 비워 두면 사진과 평소 규칙대로 찾아요.</span>
+      <textarea
+        value={value || ""}
+        onChange={(e) => onChange(e.target.value)}
+        rows={rows}
+        placeholder="예: 이번엔 하의 위주로. 콤비 후리스랑 같이 입기 좋은 걸로, 밝은 색 먼저. 치마는 빼기"
+        className={FIELD + " mt-2 resize-y"}
+      />
+    </label>
+  );
+}
 
 /** 칸 머리 단추 */
 export function SinmaSearchButton({ onOpen, job }) {
@@ -111,7 +133,7 @@ export function SinmaJobBar({ job, change, busy }) {
 }
 
 /** 고르기 창 — 기본 = 아직 신마 후보가 없고 지금 찾고 있지도 않은 사진 전부 */
-export function SinmaPickSheet({ refs, src, refNoOf, hasFinds, job, looks, onClose, onGo }) {
+export function SinmaPickSheet({ refs, src, refNoOf, hasFinds, job, looks, goal, onGoal, onClose, onGo }) {
   const inJob = useMemo(() => new Set(isActive(job) ? (job.refs || []).filter((r) => r.status !== "done").map((r) => r.refId) : []), [job]);
   const [sel, setSel] = useState(() => new Set(refs.filter((r) => !hasFinds(r.id) && !inJob.has(r.id)).map((r) => r.id)));
   const [busy, setBusy] = useState(false);
@@ -139,6 +161,10 @@ export function SinmaPickSheet({ refs, src, refNoOf, hasFinds, job, looks, onClo
     <Sheet onClose={onClose} wide>
       <SheetHead title="신마에서 찾을 사진 고르기" onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="mb-3">
+          <GoalBox value={goal} onChange={onGoal} />
+          {isActive(job) && <p className="mt-1 text-[11px] text-stone-500">찾는 중에 고치면 다음 사진부터 반영돼요.</p>}
+        </div>
         <p className="mb-3 text-xs text-stone-500">
           고른 사진마다 사무실 PC 가 어사이드로 신마에서 같은 옷·비슷한 옷·더 싼 대안을 찾아 '신마 후보'에 넣어요(신발·모자·머플러·벨트도). 도매가는 소싱 기준표대로, 세일 상품은 빼요. 사진 한 장에 20~30분쯤 걸려요.
         </p>
@@ -189,7 +215,7 @@ export function SinmaPickSheet({ refs, src, refNoOf, hasFinds, job, looks, onClo
 }
 
 /** 회차 창에서 쓰는 묶음 — 단추·상태 줄·고르기 창 */
-export function useSinmaSearch({ session, refNoOf, hasFinds, online }) {
+export function useSinmaSearch({ session, refNoOf, hasFinds, online, onGoal, saveNow }) {
   const jobs = useSinmaJobs(online);
   const job = jobOf(jobs.list, session?.id);
   const [open, setOpen] = useState(false);
@@ -202,13 +228,15 @@ export function useSinmaSearch({ session, refNoOf, hasFinds, online }) {
       setBusy(false);
     }
   };
-  const go = (picked) =>
-    change(
+  const go = async (picked) => {
+    await saveNow?.(); // 방금 적은 목표가 일감보다 먼저 저장되게
+    return change(
       enqueue(
         { id: session.id, title: session.title || "", on: session.on || "" },
         // 사진은 보관함 키(photo)로 — 바깥 주소는 http 만(data: 주소를 넣으면 일감 목록이 무거워진다)
         picked.map((r) => ({ refId: r.id, refNo: refNoOf(r.id), photo: r.photo || "", url: /^https?:/.test(r.photoUrl || "") ? r.photoUrl : "", shop: r.shop || "", look: r.lookText || "" })),
       ),
     );
-  return { job, open, setOpen, busy, change, go, refNoOf, hasFinds };
+  };
+  return { job, open, setOpen, busy, change, go, refNoOf, hasFinds, goal: session?.goal || "", onGoal };
 }
