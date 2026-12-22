@@ -105,7 +105,7 @@ export function stageOf(r, mark = {}, np = null, job = null) {
     };
   if (np && np.state !== "redo" && np.state !== "cancel")
     return { stage: "pickup", since: dayOf(np.since || job?.doneAt || r.req), how: np.visit ? `넥스트팩 ${md(np.visit)} 방문 예정` : `넥스트팩 접수됨 · ${np.note || "진행 중"}` };
-  if (job?.status === "done") return { stage: "pickup", since: dayOf(job.doneAt || job.at), how: "넥스트팩 수거 접수함(ERP 버튼)" };
+  if (job?.status === "done") return { stage: "pickup", since: dayOf(job.doneAt || job.at), how: job.already ? `넥스트팩에 이미 들어가 있었어요${job.np ? ` — ${npBookedText(job.np)}` : ""}` : "넥스트팩 수거 접수함(ERP 버튼)" };
   if (mark.np || r.nps === "COLLECTING") return { stage: "pickup", since: dayOf(mark.np?.on || r.acc || r.req), how: mark.np ? "넥스트팩 회수 접수함" : "네이버 수거 중" };
   // 11/28 세원 "네이버페이는 자동 수거야" — 네이버페이 주문(주문 경로 '네이버 페이')은 넥스트팩 수거 접수를 안 한다(선불금은 토스·카카오도 섞여 있어 경로로 판단)
   if (placeOf(r.place) === "네이버페이" && (r.kind === "R" || r.kind === "E"))
@@ -207,7 +207,8 @@ export function exchStock(r, stock) {
 const squash = (n) =>
   String(n || "")
     .replace(/^\s*(\[[^\]]*\]\s*)+/, "")
-    .replace(/\s*\((\d+|one)\s*colou?r\)\s*$/i, "")
+    .replace(/\s*\(외\s*\d+\)\s*$/, "")
+    .replace(/(\s*\([^()]*(?:colou?r|순차|출고|리오더|예약|입고|배송|발송)[^()]*\)\s*)+$/i, "") // 12/22 '(3color) (12/9~10 순차 출고)' — np_returns.short_name 과 같은 규칙
     .replace(/[^\p{L}\p{N}]/gu, "");
 /**
  * 넥스트팩 반품 내역 줄 중 이 반품과 같은 것 — 여러 개면 끝나지 않은 것 먼저, 그다음 최근 것.
@@ -235,6 +236,16 @@ export function npMatch(r, npRows = []) {
   );
   return hits.length ? pickNp(hits) : null;
 }
+/**
+ * 이미 넥스트팩에 들어가 있는 접수(없으면 null) — 12/22 세원 "이미 반품 접수를 해두거나 한 주문건들이 간혹가다 있단말이야? …
+ *   들어가있으면 들어가있다고 판단하고 버튼 걍 없애줘". 취소·다시 신청은 새로 넣어야 하니 아니다. PC 도 누른 뒤 한 번 더 본다(np_returns.find_booked).
+ */
+export function npBooked(r, npRows = []) {
+  const np = npMatch(r, npRows);
+  return np && np.state !== "redo" && np.state !== "cancel" ? np : null;
+}
+/** '12/20 신청 · 수거 대기' */
+export const npBookedText = (np) => [np?.on && `${md(np.on)} 신청`, np?.stat || np?.note].filter(Boolean).join(" · ");
 /** 넥스트팩 반품 내역 글 → 단계 문구 (12/4 방향성: 양품 완료 = 환불만 남음 · 불량 = 세원 확인) */
 function npHow(np) {
   const st = String(np?.stat || np?.note || "");

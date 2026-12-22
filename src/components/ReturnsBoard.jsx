@@ -97,7 +97,7 @@ export default function ReturnsBoard({ online }) {
     await changeKey("np_pickup", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []).slice(-80), item] }), { items: [] });
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "np_pickup", at: item.at }] }), { items: [] });
     D.reload("np_pickup");
-    setMsg(npLive && form.kind === "return" ? "넥스트팩 수거 접수를 사무실 PC에 맡겼어요 — 다른 화면으로 가도 돼요. 1~2분 뒤 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(세원 확인 뒤 켜요).");
+    setMsg(npLive && form.kind === "return" ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(세원 확인 뒤 켜요).");
   };
   // 11/30 세원 — 카페24 자사몰 반품접수 · 반품 처리(차감)를 ERP 버튼으로(lib/returns c24Of 머리말 · 사무실 PC c24_return.py)
   const [acceptOf, setAcceptOf] = useState(null);
@@ -390,7 +390,7 @@ function NpChip({ x }) {
   }
   // 11/30 넥스트팩 반품 내역에 이 주문이 보이면(x.np) 접수된 것 — PC 가 신청 직후 목록에서 못 봐 '실패'로 적었어도 안 띄운다(11/29 김화영 주문)
   if (x.job && !(x.np && ["done", "error"].includes(x.job.status))) {
-    const [label, tone] = JOB[x.job.status] || [x.job.status, "bg-stone-100 text-stone-600"];
+    const [label, tone] = x.job.status === "done" && x.job.already ? ["넥스트팩에 이미 들어가 있었어요", JOB.done[1]] : JOB[x.job.status] || [x.job.status, "bg-stone-100 text-stone-600"];
     out.push(
       <span key="job" title={x.job.error || ""} className={"rounded-full px-2 py-0.5 text-[11px] font-semibold " + tone}>
         {label}

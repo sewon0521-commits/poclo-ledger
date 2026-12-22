@@ -12,7 +12,7 @@ import CancelBatch from "./CancelBatch";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
-import { NP_REASONS } from "../lib/returns";
+import { NP_REASONS, npBooked, npBookedText } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -1084,8 +1084,24 @@ function ReturnBox({ v, D, pcOn }) {
     await D.enqueue({ id: v.id, orderNo: v.orderNo, ...job });
   };
   const npDone = v.npPickup && v.npPickup.claim === info?.claim ? v.npPickup : null;
+  // 12/22 이미 넥스트팩에 들어가 있으면 버튼 대신 그 상태만(두 번 접수 막기 — 수거비가 또 붙는다)
+  const [npRows, setNpRows] = useState(null);
+  const canPick = info?.doneKind === "return";
+  useEffect(() => {
+    if (!canPick) return;
+    let on = true;
+    loadKey("np_returns", D.online, { rows: [] }).then((x) => on && setNpRows(x?.rows || []), () => on && setNpRows([]));
+    return () => {
+      on = false;
+    };
+  }, [canPick, D.online]);
+  const bookedIn = (rows) =>
+    npBooked({ kind: "R", order: v.orderNo, name: v.customer || "", at: info?.doneAt || info?.at, items: (info?.doneItems || []).map((i) => ({ n: i.name, o: i.option })) }, rows || []);
+  const booked = canPick ? bookedIn(npRows) : null;
   const pickup = async () => {
-    const np = await loadKey("np_pickup", D.online, { items: [] });
+    const [np, npNow] = await Promise.all([loadKey("np_pickup", D.online, { items: [] }), loadKey("np_returns", D.online, { rows: [] })]);
+    setNpRows(npNow?.rows || []);
+    if (bookedIn(npNow?.rows)) return;
     const live = np?.mode === "live";
     const items = (info.doneItems || []).map((i) => ({ n: cleanName(i.name), o: i.option || "", q: i.qty || 1 }));
     if (live && !window.confirm(`넥스트팩에 수거 접수할까요? (2,500원)\n\n${v.customer || "손님"} · 주문 ${v.orderNo}\n${items.map((i) => `${i.n} ${i.o} ×${i.q}`).join("\n")}\n사유: ${npReasonOf(info.doneReasonKey)}`)) return;
@@ -1095,7 +1111,7 @@ function ReturnBox({ v, D, pcOn }) {
     await changeKey("np_pickup", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []).slice(-80), item] }), { items: [] });
     await changeKey("cs_queue", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []), { id, kind: "np_pickup", at }] }), { items: [] });
     await D.saveItem({ id: v.id, npPickup: { id, claim: info.claim, at, live } });
-    setNpMsg(live ? "넥스트팩 수거 접수를 사무실 PC에 맡겼어요 — 1~2분 뒤 CS 관리 › 반품·교환에 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(반품·교환 칸에서 실제 신청을 켜야 돼요).");
+    setNpMsg(live ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 CS 관리 › 반품·교환에 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(반품·교환 칸에서 실제 신청을 켜야 돼요).");
   };
   const busy = waiting || oldPc;
   return (
@@ -1143,7 +1159,9 @@ function ReturnBox({ v, D, pcOn }) {
           <p className="mt-1 text-emerald-800">돈은 안 움직였어요 — 환불은 CS 관리 › 반품·교환의 [환불 처리]에서 해요.</p>
           {info.doneKind === "return" && (
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              {npDone ? (
+              {booked ? (
+                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">넥스트팩에 들어가 있어요 · {npBookedText(booked)}</span>
+              ) : npDone ? (
                 <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">넥스트팩 수거 {npDone.live ? "맡김" : "미리보기 맡김"} {when(npDone.at)}</span>
               ) : (
                 <button type="button" onClick={pickup} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
