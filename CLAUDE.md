@@ -5279,3 +5279,10 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
   안 맞던 까닭: 달력은 카페24 발송일 + 1영업일, 네이버는 택배 집화일 + 1영업일(12/22 화면 ↔ 실제 크게 달랐음).
 - **한꺼번에 나누기**(`SplitFirst.jsx`, 늦는 주문 맨 위 · `late.splitFirstRows` · cs_queue `split_batch` → PC `split_batch.py`, 진행 `cs_split_batch`): 코쿤과 묶인 주문 중 영업일 3일 이상만 기본 체크, 확인 창에 택배비 3,022원/건. caps `ezSplitBatch`(PocloReels 다시 켜야 단추가 켜짐). 누르는 건 세원만.
 - 화면 시험: 주소 해시는 `#cs`·`#so` 만 됨 — 정산 달력은 '돈' → '정산 달력'을 눌러서 연다.
+
+## 2026-12-23 오늘 볼 것 (홈 › 오늘 볼 것, 주소 #confirm)
+- 세원 "컨펌 한 화면은 어디에 만드는거야? erp? ㅇㅇ 진행해줘바바". 다른 창이 만든 디테일컷·상세 상단·생생핏·릴스·썸네일·질문을 카드로 보고 [OK]·[고칠 말]·고르기로 답한다.
+- settings `confirm_queue` {items:[card]} — 칸과 규칙은 `src/lib/confirmQueue.js` 맨 위, 화면 `ConfirmPage.jsx`, 메뉴 숫자 `useConfirm.js`.
+- 카드 넣기·답 읽기는 사무실 PC `poclo-cafe24/confirm_card.py`(add·answers·take·list·remove, `--dry`). 손님에게 보이는 카드(public)는 where 가 없으면 OK 가 꺼진다.
+- ⛔ OK 는 답을 적기만 한다. ERP 가 카페24·인스타에 올리지 않는다. 일은 `take` 가 된 뒤에만 시작(그 전엔 세원이 되돌릴 수 있음).
+- 신마 찾기 진행 줄(`sinmaJobs.jobLine`)은 두 장씩 찾을 때 사진 번호를 모두 적는다.
