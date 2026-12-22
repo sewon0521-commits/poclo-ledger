@@ -31,9 +31,12 @@ export function jobCount(j) {
 export function jobLine(j) {
   if (!j) return null;
   const { total, done, found } = jobCount(j);
-  const cur = (j.refs || []).find((r) => r.refId === j.cur);
+  // PC 가 사진 2장씩 나란히 찾는다(12/23, 보안 확인에 걸린 뒤엔 j.par 1 = 한 장씩) → '찾는 중' 사진을 모두 적는다
+  const live = (j.refs || []).filter((r) => r.status === "running");
+  const cur = live.length ? live : (j.refs || []).filter((r) => r.refId === j.cur);
+  const nos = cur.map((r) => r.refNo).filter(Boolean);
   if (j.status === "queued") return { tone: "wait", text: done ? `이어서 찾기 대기 · ${done}/${total}장 끝` : `대기 중 · 사진 ${total}장 · 사무실 PC 가 곧 시작해요` };
-  if (j.status === "running") return { tone: "run", text: `${done + 1}/${total} 찾는 중${cur ? ` · ${cur.refNo}번 사진` : ""}${cur?.goal ? " · 목표 반영" : ""}${found ? ` · 지금까지 ${found}개` : ""}` };
+  if (j.status === "running") return { tone: "run", text: `${done}/${total}장 끝${nos.length ? ` · ${nos.join("·")}번 사진 찾는 중` : " · 찾는 중"}${cur.some((r) => r.goal) ? " · 목표 반영" : ""}${found ? ` · 지금까지 ${found}개` : ""}` };
   if (j.status === "blocked") return { tone: "stop", text: `멈춤: ${j.msg || "신마 로그인·보안 확인 필요"} · ${done}/${total}장 끝` };
   if (j.status === "stopped") return { tone: "stop", text: `멈춰 둠 · ${done}/${total}장 끝${found ? ` · ${found}개 찾음` : ""}` };
   if (j.status === "error") return { tone: "err", text: `오류: ${j.msg || "다시 시도해 주세요"} · ${done}/${total}장 끝` };
