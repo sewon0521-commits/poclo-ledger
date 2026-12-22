@@ -5286,3 +5286,8 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - 카드 넣기·답 읽기는 사무실 PC `poclo-cafe24/confirm_card.py`(add·answers·take·list·remove, `--dry`). 손님에게 보이는 카드(public)는 where 가 없으면 OK 가 꺼진다.
 - ⛔ OK 는 답을 적기만 한다. ERP 가 카페24·인스타에 올리지 않는다. 일은 `take` 가 된 뒤에만 시작(그 전엔 세원이 되돌릴 수 있음).
 - 신마 찾기 진행 줄(`sinmaJobs.jobLine`)은 두 장씩 찾을 때 사진 번호를 모두 적는다.
+
+## 2026-12-23 사입 트래커: 이번 주 트렌드 → 이번에 소싱할 제품 → TOP 10
+- 세원 "트렌드를 먼저 분석하고 어떤 제품을 소싱하면 좋을지". 화면 `TrackerTrend.jsx`(TrackerPick 위), 계산은 사무실 PC `poclo-cafe24/사입트래커/tracker_trend.py` → settings `tracker_pick_<날짜>` 의 `trend`·`buy` 칸(없는 날은 감춤).
+- 같은 몰끼리 최근 3일 평균과 2주 전 3일 평균을 상품 이름 낱말로 비교. 판매량이 아니라 BEST 에 오른 개수다. 기온은 안 본다(세원 11/29).
+- [이번 소싱 목표에 넣기]는 그 회차 goal 끝에 한 줄만 더한다. 신마 찾기는 세원이 누른다.
