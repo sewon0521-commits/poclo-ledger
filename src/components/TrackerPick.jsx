@@ -4,6 +4,7 @@ import { loadKey, onSettingsChange } from "../lib/shoot";
 import { dayTitle } from "../lib/journal";
 import { stageName } from "../lib/sinsang";
 import { won } from "../lib/sales";
+import TrackerTrend from "./TrackerTrend";
 
 /**
  * 사입 트래커 맨 위 '오늘 사입할 것 TOP 10' (2026-12-14 세원 "사입 TOP10 매일 자동으로 올려줘").
@@ -226,90 +227,94 @@ export default function TrackerPick({ online, day }) {
   const bt = pick?.backtest;
 
   return (
-    <section className="space-y-3 rounded-2xl border-2 border-stone-900 bg-stone-50/60 p-3 sm:p-4">
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-start justify-between gap-2 text-left">
-        <span>
-          <span className="block text-lg font-bold text-stone-900">오늘 사입할 것 TOP 10</span>
-          <span className="mt-0.5 block text-xs text-stone-500">
-            {pick
-              ? `${dayTitle(pick.date)} 아침 · 경쟁몰 BEST 에서 여러 곳이 같이 올린 품목${pick.temp7 != null ? ` · 다음 7일 서울 평균 ${pick.temp7}°C` : ""}${want !== day && day ? ` · ${dayTitle(day)} 것은 없어서 가장 가까운 날` : ""}`
-              : "매일 아침 사무실 PC 가 경쟁몰 BEST 를 모은 뒤 골라요"}
+    <>
+      {/* 12/23 세원 "트렌드를 먼저 분석하고 어떤 제품을 소싱하면 좋을지" — 두 칸이 있는 날만 */}
+      <TrackerTrend pick={pick} online={online} />
+      <section className="space-y-3 rounded-2xl border-2 border-stone-900 bg-stone-50/60 p-3 sm:p-4">
+        <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-start justify-between gap-2 text-left">
+          <span>
+            <span className="block text-lg font-bold text-stone-900">오늘 사입할 것 TOP 10</span>
+            <span className="mt-0.5 block text-xs text-stone-500">
+              {pick
+                ? `${dayTitle(pick.date)} 아침 · 경쟁몰 BEST 에서 여러 곳이 같이 올린 품목${pick.temp7 != null ? ` · 다음 7일 서울 평균 ${pick.temp7}°C` : ""}${want !== day && day ? ` · ${dayTitle(day)} 것은 없어서 가장 가까운 날` : ""}`
+                : "매일 아침 사무실 PC 가 경쟁몰 BEST 를 모은 뒤 골라요"}
+            </span>
           </span>
-        </span>
-        <ChevronDown size={18} className={"mt-1 shrink-0 text-stone-500 transition " + (open ? "rotate-180" : "")} />
-      </button>
+          <ChevronDown size={18} className={"mt-1 shrink-0 text-stone-500 transition " + (open ? "rotate-180" : "")} />
+        </button>
 
-      {open && (
-        <>
-          {pick === undefined && <p className="py-6 text-center text-sm text-stone-400">{want ? "불러오는 중…" : sortedDays.length ? `${dayTitle(day)} 에는 TOP 10 이 없어요 — ${dayTitle(sortedDays[sortedDays.length - 1])}부터 매일 있어요.` : "아직 고른 날이 없어요 — 내일 아침부터 매일 들어와요."}</p>}
-          {pick === null && <p className="rounded-lg bg-white px-3 py-3 text-sm text-stone-500">이 날은 TOP 10 이 없어요. 매일 아침 8시 30분쯤 사무실 PC 가 골라 올려요{online ? "." : " (공유 장부로 로그인해야 보여요)."}</p>}
-          {pick && (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex rounded-full bg-stone-200/70 p-0.5">
-                  {[
-                    ["", "전체"],
-                    ["none", "우리에게 없는 것만"],
-                  ].map(([k, t]) => (
-                    <button key={k || "all"} type="button" onClick={() => setOnly(k)} className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (only === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
-                      {t} <span className="font-normal opacity-60">{k ? top.filter((g) => !hasOurs(g)).length : top.length}</span>
-                    </button>
-                  ))}
-                </div>
-                {cats.length > 1 && (
-                  <select value={cat} onChange={(e) => setCat(e.target.value)} className="rounded-full border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-600">
-                    <option value="">모든 품목</option>
-                    {cats.map((c) => (
-                      <option key={c} value={c}>
-                        {c} {top.filter((g) => catOf(g) === c).length}
-                      </option>
+        {open && (
+          <>
+            {pick === undefined && <p className="py-6 text-center text-sm text-stone-400">{want ? "불러오는 중…" : sortedDays.length ? `${dayTitle(day)} 에는 TOP 10 이 없어요 — ${dayTitle(sortedDays[sortedDays.length - 1])}부터 매일 있어요.` : "아직 고른 날이 없어요 — 내일 아침부터 매일 들어와요."}</p>}
+            {pick === null && <p className="rounded-lg bg-white px-3 py-3 text-sm text-stone-500">이 날은 TOP 10 이 없어요. 매일 아침 8시 30분쯤 사무실 PC 가 골라 올려요{online ? "." : " (공유 장부로 로그인해야 보여요)."}</p>}
+            {pick && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex rounded-full bg-stone-200/70 p-0.5">
+                    {[
+                      ["", "전체"],
+                      ["none", "우리에게 없는 것만"],
+                    ].map(([k, t]) => (
+                      <button key={k || "all"} type="button" onClick={() => setOnly(k)} className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (only === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
+                        {t} <span className="font-normal opacity-60">{k ? top.filter((g) => !hasOurs(g)).length : top.length}</span>
+                      </button>
                     ))}
-                  </select>
-                )}
-                {!pick.photo && <span className="text-[11px] text-amber-700">오늘은 사진 묶음 없이 이름으로만 묶었어요</span>}
-              </div>
-
-              {shown.length ? (
-                <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                  {shown.map(({ g, n }) => (
-                    <Card key={g.key} g={g} n={n} />
-                  ))}
-                </div>
-              ) : (
-                <p className="rounded-lg bg-white px-3 py-3 text-sm text-stone-500">고른 조건에 맞는 묶음이 없어요.</p>
-              )}
-
-              {(pick.fresh || []).length > 0 && (
-                <div className="rounded-2xl border border-stone-200 bg-white p-3">
-                  <button type="button" onClick={() => setFresh(!fresh)} className="flex w-full items-center justify-between gap-2 text-left text-sm font-bold text-stone-900">
-                    <span>
-                      오늘 새로 뜬 것 <span className="font-normal text-stone-400">{pick.fresh.length} · TOP 10 밖이지만 2곳 이상에 새로 들어옴</span>
-                    </span>
-                    <ChevronDown size={15} className={"shrink-0 transition " + (fresh ? "rotate-180" : "")} />
-                  </button>
-                  {fresh && (
-                    <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
-                      {pick.fresh.map((g) => (
-                        <Card key={g.key} g={g} n="·" />
+                  </div>
+                  {cats.length > 1 && (
+                    <select value={cat} onChange={(e) => setCat(e.target.value)} className="rounded-full border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-600">
+                      <option value="">모든 품목</option>
+                      {cats.map((c) => (
+                        <option key={c} value={c}>
+                          {c} {top.filter((g) => catOf(g) === c).length}
+                        </option>
                       ))}
-                    </div>
+                    </select>
                   )}
+                  {!pick.photo && <span className="text-[11px] text-amber-700">오늘은 사진 묶음 없이 이름으로만 묶었어요</span>}
                 </div>
-              )}
 
-              <p className="text-[11px] leading-relaxed text-stone-500">
-                {bt?.ours?.hit != null && (
-                  <>
-                    지난 {bt.days}일을 되돌려 보면 이 방식으로 고른 TOP 10 중 <b className="text-stone-700">{pct(bt.ours.hit)}</b>가 4~7일 뒤에도 BEST 몰 수를 지켰어요(몰 수만으로 고르면 {pct(bt.pop?.hit)} · 전체 평균 {pct(bt.all?.hit)}).{" "}
-                  </>
+                {shown.length ? (
+                  <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                    {shown.map(({ g, n }) => (
+                      <Card key={g.key} g={g} n={n} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-lg bg-white px-3 py-3 text-sm text-stone-500">고른 조건에 맞는 묶음이 없어요.</p>
                 )}
-                점수 = 같이 올린 몰 수·새로 들어온 몰·3일 넘게 버틴 몰 + 날씨·가격대. 자체 제작(MADE) 상품은 뺐어요.
-                {(pick.notes || []).length > 0 && <span className="text-amber-700"> · {pick.notes.join(" · ")}</span>}
-              </p>
-            </>
-          )}
-        </>
-      )}
-    </section>
+
+                {(pick.fresh || []).length > 0 && (
+                  <div className="rounded-2xl border border-stone-200 bg-white p-3">
+                    <button type="button" onClick={() => setFresh(!fresh)} className="flex w-full items-center justify-between gap-2 text-left text-sm font-bold text-stone-900">
+                      <span>
+                        오늘 새로 뜬 것 <span className="font-normal text-stone-400">{pick.fresh.length} · TOP 10 밖이지만 2곳 이상에 새로 들어옴</span>
+                      </span>
+                      <ChevronDown size={15} className={"shrink-0 transition " + (fresh ? "rotate-180" : "")} />
+                    </button>
+                    {fresh && (
+                      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
+                        {pick.fresh.map((g) => (
+                          <Card key={g.key} g={g} n="·" />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <p className="text-[11px] leading-relaxed text-stone-500">
+                  {bt?.ours?.hit != null && (
+                    <>
+                      지난 {bt.days}일을 되돌려 보면 이 방식으로 고른 TOP 10 중 <b className="text-stone-700">{pct(bt.ours.hit)}</b>가 4~7일 뒤에도 BEST 몰 수를 지켰어요(몰 수만으로 고르면 {pct(bt.pop?.hit)} · 전체 평균 {pct(bt.all?.hit)}).{" "}
+                    </>
+                  )}
+                  점수 = 같이 올린 몰 수·새로 들어온 몰·3일 넘게 버틴 몰 + 날씨·가격대. 자체 제작(MADE) 상품은 뺐어요.
+                  {(pick.notes || []).length > 0 && <span className="text-amber-700"> · {pick.notes.join(" · ")}</span>}
+                </p>
+              </>
+            )}
+          </>
+        )}
+      </section>
+    </>
   );
 }
