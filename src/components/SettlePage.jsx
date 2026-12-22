@@ -4,7 +4,7 @@ import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { newId } from "../lib/id";
 import {
   ORDERS_KEY, RULES_KEY, CHANNELS, CH, BASIS, HOLIDAYS, plan, ahead, c24Month, bankByDay, compare, monthGrid, shiftMonth,
-  todayKey, md, mdw, weekday, isBiz, ruleText, plusDays,
+  todayKey, md, mdw, weekday, isBiz, addBiz, ruleText, plusDays, ACTUAL_KEY,
 } from "../lib/settle";
 import { INDEX_KEY, monthKey } from "../lib/finance";
 
@@ -39,11 +39,13 @@ function StackBar({ ch, total, className = "h-1.5" }) {
 function useSettle(online) {
   const [feed, setFeed] = useState(null);
   const [rules, setRules] = useState({});
+  const [actual, setActual] = useState(null); // 네이버 실제 정산
   const [bank, setBank] = useState({});
   const [hasBank, setHasBank] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [msg, setMsg] = useState("");
   const readFeed = useCallback(async () => setFeed(await loadKey(ORDERS_KEY, online, null)), [online]);
+  const readActual = useCallback(async () => setActual(await loadKey(ACTUAL_KEY, online, null)), [online]);
   const readRules = useCallback(async () => setRules((await loadKey(RULES_KEY, online, {})) || {}), [online]);
   const readBank = useCallback(async () => {
     // 재무 비서 통장 줄 — 최근 두 달만(예상 ↔ 실제 맞춰 보기)
@@ -56,17 +58,21 @@ function useSettle(online) {
   useEffect(() => {
     let alive = true;
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
-    Promise.all([readFeed(), readRules(), readBank().catch(() => {})])
+    Promise.all([readFeed(), readRules(), readActual().catch(() => {}), readBank().catch(() => {})])
       .catch(() => alive && setMsg("정산 자료를 불러오지 못했어요. 인터넷을 확인해 주세요."))
       .finally(() => alive && setLoaded(true));
     const off = onSettingsChange((k) => (k === RULES_KEY ? readRules() : k === ORDERS_KEY ? readFeed() : null));
     const stop = watchKeys([RULES_KEY, ORDERS_KEY], (k) => (k === RULES_KEY ? readRules() : readFeed()));
+    // 사무실 PC 가 쓴 값은 알림이 안 온다 → 화면을 다시 볼 때 새로 읽는다
+    const seen = () => document.visibilityState === "visible" && readActual().catch(() => {});
+    document.addEventListener("visibilitychange", seen);
     return () => {
       alive = false;
       off();
       stop();
+      document.removeEventListener("visibilitychange", seen);
     };
-  }, [readFeed, readRules, readBank]);
+  }, [readFeed, readRules, readBank, readActual]);
   const saveRules = async (fn) => {
     try {
       setRules(await changeKey(RULES_KEY, online, (v) => fn(v || {}), {}));
@@ -74,7 +80,7 @@ function useSettle(online) {
       setMsg(e.message || "규칙을 저장하지 못했어요.");
     }
   };
-  return { feed, rules, bank, hasBank, loaded, msg, setMsg, saveRules, readFeed };
+  return { feed, rules, actual, bank, hasBank, loaded, msg, setMsg, saveRules, readFeed };
 }
 
 export default function SettlePage({ online, onPage }) {
@@ -83,7 +89,7 @@ export default function SettlePage({ online, onPage }) {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [pick, setPick] = useState("");
   const [refresh, setRefresh] = useState(""); // "" | "queued" | 메시지
-  const p = useMemo(() => plan(S.feed, S.rules), [S.feed, S.rules]);
+  const p = useMemo(() => plan(S.feed, S.rules, S.actual, today), [S.feed, S.rules, S.actual, today]);
   const a = useMemo(() => ahead(p, today), [p, today]);
   // 자료 첫날 + 3주부터 — 그 전 날은 카카오처럼 늦게 들어오는 몫의 주문이 자료에 없어서 예상이 모자란다
   const since = S.feed?.from ? plusDays(S.feed.from, 21) : "";
@@ -135,6 +141,7 @@ export default function SettlePage({ online, onPage }) {
   }
 
   const nextBiz = isBiz(today, p.hol) ? today : null;
+  const nx = addBiz(today, 1, p.hol); // 다음 영업일
   return (
     <div>
       <Head
@@ -152,49 +159,51 @@ export default function SettlePage({ online, onPage }) {
       {S.msg && <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{S.msg}</p>}
       {refresh && refresh !== "queued" && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{refresh}</p>}
 
-      {/* 이 화면이 답하는 질문 — 언제 얼마 들어오나 */}
-      <section className="mb-3 grid gap-px overflow-hidden rounded-2xl border border-stone-200 bg-stone-200 sm:grid-cols-[1.25fr_1fr_1fr]">
-        <div className="bg-white px-5 py-4">
-          <span className="text-xs font-semibold text-stone-500">앞으로 통장에 들어올 돈</span>
-          <div className="mt-1 flex items-baseline gap-1 tabular-nums">
-            <b className="text-3xl font-bold tracking-tight text-stone-900">{won(a.total)}</b>
-            <span className="text-sm text-stone-500">원</span>
-          </div>
-          <p className="mt-1 text-xs text-stone-500">
-            수수료 빼고 · 이미 결제·발송된 주문만{a.est > 0 ? ` · 그중 ${won(a.est)}원은 자동 구매확정일로 센 것(더 빨리 올 수 있어요)` : ""}
-          </p>
-          {a.wallet > 0 && (
-            <p className="mt-1 text-xs text-stone-600">
-              <span className="inline-flex items-center gap-1">
-                <Dot k="npp" size={6} /> 따로 <b className="tabular-nums">{won(a.wallet)}원</b>
-              </span>
-              은 네이버 충전금으로 — 출금해야 통장에 와요
-            </p>
-          )}
-        </div>
-        <button type="button" onClick={() => a.next && setPick(a.next.day)} className="bg-white px-5 py-4 text-left hover:bg-stone-50">
-          <span className="text-xs font-semibold text-stone-500">{a.next ? (a.next.day === today ? "오늘 들어올 돈" : `다음 입금 · ${mdw(a.next.day)}`) : "다음 입금"}</span>
-          <div className="mt-1 flex items-baseline gap-1 tabular-nums">
-            <b className="text-2xl font-bold text-rose-700">{a.next ? won(a.next.net) : "-"}</b>
-            {a.next && <span className="text-sm text-stone-500">원</span>}
-          </div>
-          {a.next && (
-            <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-stone-500">
-              {CHANNELS.filter((c) => !c.wallet && a.next.ch[c.k]?.net).map((c) => (
-                <span key={c.k} className="inline-flex items-center gap-1">
-                  <Dot k={c.k} size={6} /> {c.name.replace("네이버페이 ", "네이버 ")} {man(a.next.ch[c.k].net)}
+      {/* 이 화면이 답하는 질문 — 오늘 · 내일 · 이번 주 얼마 들어오나 (12/23 세원: 요즘 자주 본다) */}
+      <section data-settle-top className="mb-3 overflow-hidden rounded-2xl border border-stone-200 bg-stone-200">
+        <div className="grid gap-px sm:grid-cols-[1.25fr_1fr_1fr]">
+          {[
+            [today, "오늘"],
+            [nx, nx === plusDays(today, 1) ? "내일" : "다음 영업일"],
+          ].map(([d, label], n) => {
+            const x = p.days[d];
+            return (
+              <button key={d} type="button" onClick={() => setPick(d)} className="bg-white px-5 py-4 text-left hover:bg-stone-50">
+                <span className="text-xs font-semibold text-stone-500">
+                  {label} · {mdw(d)}
+                  {x?.ch.npo?.guess && <span className="ml-1 rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-700">추정</span>}
                 </span>
-              ))}
-            </div>
-          )}
-          {!nextBiz && <p className="mt-1 text-[11px] text-stone-400">오늘({WDname(today)})은 정산이 안 들어와요</p>}
-        </button>
-        <div className="bg-stone-50 px-5 py-4">
-          <span className="text-xs font-semibold text-stone-500">이번 주 (~{md(a.sun)})</span>
-          <div className="mt-1 text-xl font-bold tabular-nums text-stone-900">{won(a.week)}원</div>
-          <span className="mt-2 block text-xs font-semibold text-stone-500">다음 주 ({md(plusDays(a.sun, 1))}~{md(a.nextSun)})</span>
-          <div className="text-base font-semibold tabular-nums text-stone-700">{won(a.nextWeek)}원</div>
+                <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                  <b className={"font-bold tracking-tight " + (n === 0 ? "text-3xl text-rose-700" : "text-2xl text-stone-900")}>{won(x?.net)}</b>
+                  <span className="text-sm text-stone-500">원</span>
+                </div>
+                {x && (
+                  <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-stone-500">
+                    {CHANNELS.filter((c) => !c.wallet && x.ch[c.k]?.net).map((c) => (
+                      <span key={c.k} className="inline-flex items-center gap-1">
+                        <Dot k={c.k} size={6} /> {c.name.replace("네이버페이 ", "네이버 ")} {man(x.ch[c.k].net)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {n === 0 && !nextBiz && <p className="mt-1 text-[11px] text-stone-400">오늘({WDname(today)})은 정산이 안 들어와요</p>}
+              </button>
+            );
+          })}
+          <div className="bg-stone-50 px-5 py-4">
+            <span className="text-xs font-semibold text-stone-500">이번 주 (~{md(a.sun)})</span>
+            <div className="mt-1 text-2xl font-bold tabular-nums text-stone-900">{won(a.week)}원</div>
+            <p className="mt-1.5 text-xs text-stone-500">
+              다음 주 ({md(plusDays(a.sun, 1))}~{md(a.nextSun)}) <b className="tabular-nums text-stone-700">{won(a.nextWeek)}원</b>
+            </p>
+          </div>
         </div>
+        <p className="mt-px bg-white px-5 py-2.5 text-xs text-stone-500">
+          앞으로 전부 <b className="tabular-nums text-stone-800">{won(a.total)}원</b> (수수료 빼고, 이미 결제·발송된 주문만)
+          {a.est > 0 && ` · 그중 ${won(a.est)}원은 자동 구매확정일로 센 것`}
+          {a.wallet > 0 && ` · 네이버 충전금으로 따로 ${won(a.wallet)}원`}
+          {p.actualAt && ` · 네이버 실제 정산 ${p.actualAt.replace("T", " ").slice(5, 16).replace("-", "/")} 기준`}
+        </p>
       </section>
 
       {a.waitN > 0 && (
@@ -252,7 +261,7 @@ export default function SettlePage({ online, onPage }) {
           <Legend byCh={a.byCh} />
         </div>
         <Calendar month={month} p={p} today={today} day={day} onPick={setPick} bank={S.bank} />
-        <p className="mt-2 text-[11px] text-stone-400">금액은 수수료 뺀 예상 입금 · 지난 날은 같은 규칙으로 센 값(통장 입금이 있으면 아래 '맞춰 보기')</p>
+        <p className="mt-2 text-[11px] text-stone-400">금액은 수수료 뺀 입금액 · 네이버 주문형은 오늘까지 네이버가 알려 준 실제 금액, 내일부터는 추정(통장 입금은 아래 '맞춰 보기')</p>
       </section>
 
       <DayDetail day={day} sel={sel} p={p} today={today} bank={S.bank[day]} />
@@ -358,6 +367,22 @@ function Calendar({ month, p, today, day, onPick, bank }) {
   );
 }
 
+/** 네이버페이 주문형 한 줄 — 빠른정산 + 일반정산이 통장에는 'Npay정산' 한 줄로 들어온다(12/23) */
+function NpoLine({ x, fee }) {
+  const a = x.actual;
+  return (
+    <>
+      {x.guess ? <b className="font-semibold text-amber-700">아직 추정</b> : <b className="font-semibold text-emerald-700">네이버 실제 금액</b>}
+      {a && (
+        <span className="tabular-nums">
+          {" "}· {x.guess ? `지금까지 확정 ${won(a.net)}원 = ` : ""}빠른정산 {won(a.fast)}원 + 일반정산 {won(a.normal)}원 · 수수료 {won(Math.abs(a.fee || 0))}원
+        </span>
+      )}
+      {x.guess && <span> · 발송했는데 아직 정산에 안 올라온 것까지 셈(수수료 {fee}%) — 네이버가 올리면 실제 금액으로 바뀌어요</span>}
+    </>
+  );
+}
+
 function DayDetail({ day, sel, p, today, bank }) {
   const biz = isBiz(day, p.hol);
   const fromText = (c) => {
@@ -394,11 +419,13 @@ function DayDetail({ day, sel, p, today, bank }) {
                   <Dot k={c.k} /> {c.name}
                 </span>
                 <span className="min-w-0 flex-1 text-xs text-stone-500">
+                  {x.actual !== undefined ? <NpoLine x={x} fee={r.fee} /> : <>
                   {BASIS[r.basis].short} {fromText(x)} 몫 · {ruleText(r)} · 수수료 {r.fee}% 빼고
                   {x.refund > 0 && <span className="text-rose-600"> · 취소 {won(x.refund)}원 차감</span>}
                   {x.owe > 0 && <span className="text-rose-600"> · 취소가 더 많아 0원 — 모자란 {won(x.owe)}원은 나중 정산에서 빠지거나 카드로 결제될 수 있어요</span>}
                   {c.wallet && <span className="text-stone-600"> · 통장이 아니라 네이버 충전금으로 들어가요(출금하면 다음 영업일 통장)</span>}
                   {x.est > 0 && <span className="text-amber-700"> · 자동 구매확정으로 셈(더 빨리 올 수 있어요)</span>}
+                  </>}
                 </span>
                 <span className="text-right">
                   <b className="tabular-nums text-stone-900">{won(x.net)}원</b>

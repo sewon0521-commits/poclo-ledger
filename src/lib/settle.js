@@ -17,6 +17,7 @@
 
 export const ORDERS_KEY = "settle_orders";
 export const RULES_KEY = "settle_rules";
+export const ACTUAL_KEY = "settle_actual"; // 네이버 실제 정산(사무실 PC npay_settle.py — 새벽 1시 + 아침 8:30)
 
 // 은행·PG 가 쉬는 날(주말 빼고). 대체공휴일 포함. 날짜가 바뀌면 화면 '쉬는 날'에서 더한다.
 export const HOLIDAYS = [
@@ -39,7 +40,7 @@ export const CHANNELS = [
     name: "네이버페이 주문형",
     bank: "Npay정산",
     color: "#2a78d6",
-    rule: { basis: "ship", n: 1, fee: 3.6 },
+    rule: { basis: "ship", n: 1, fee: 2.64 },
     note: "빠른정산 — 발송(택배 집화) 다음 영업일에 100%. 반품이 들어오면 그다음 영업일 정산에서 빠져요. 택배 집화가 안 잡힌 주문은 구매확정 + 1영업일로 와요.",
     official: [
       { q: "집화처리일의 다음날 바로 100% 정산 받을 수 있는 무료 서비스입니다. (영업일 기준)", url: "https://help.admin.pay.naver.com/faq/content.help?faqId=14148" },
@@ -186,7 +187,7 @@ export function settleOf(row, rule, hol) {
  * days: {day: {day, net, gross, n, ch:{k:{net, gross, n, est, refund, from:Set(기준일)}}}}
  * wait: {k:{gross, net, n}} — 발송 전(주문형)
  */
-export function plan(feed, savedRules) {
+export function plan(feed, savedRules, actual, today) {
   const rules = rulesOf(savedRules);
   const hol = holidaySet(savedRules);
   const days = {};
@@ -219,6 +220,7 @@ export function plan(feed, savedRules) {
       }
     }
   }
+  applyActual(days, actual, rules.npo, today, hol);
   // 취소가 더 많은 날은 그 채널 0원(마이너스는 다음 정산에서 바로 안 빠짐 — 11/8 화면 확인: 토스는 '잔액 −34,850' 으로 남기고
   // 11/11 예정액은 그대로, 네이버는 '마이너스 충전금'으로 두거나 카드로 결제). 그래서 넘기지 않고 owe 로 알리기만 한다.
   for (const d of Object.values(days)) {
@@ -234,7 +236,7 @@ export function plan(feed, savedRules) {
       d.gross += c.gross;
     }
   }
-  return { days, wait, rules, hol };
+  return { days, wait, rules, hol, actualAt: (actual && actual.updated) || "" };
 }
 
 /** 앞으로 들어올 돈 요약 — today 부터(오늘 포함) */
@@ -315,3 +317,41 @@ export const shiftMonth = (m, n) => {
   const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
+
+/**
+ * 네이버페이 주문형은 네이버가 알려 준 실제 정산 금액이 먼저(12/23).
+ * 우리 추정은 '카페24 발송일 + 1영업일'인데 네이버는 '택배 집화일 + 1영업일'이라 하루씩 밀린다(12/22 화면 ↔ 실제가 크게 달랐음).
+ * 오늘까지 = 실제 금액으로 덮고, 발송했는데 아직 정산에 안 올라온 몫(추정 − 실제)은 다음 영업일로 넘겨 '추정'으로 센다.
+ */
+function applyActual(days, actual, rule, today, hol) {
+  const npo = (actual && actual.npo) || {};
+  const keys = Object.keys(npo).sort();
+  if (!keys.length || !today || !rule) return;
+  const slot = (day) => {
+    const d = (days[day] = days[day] || { day, net: 0, gross: 0, n: 0, ch: {} });
+    return (d.ch.npo = d.ch.npo || { net: 0, gross: 0, n: 0, est: 0, refund: 0, from: {} });
+  };
+  const all = [...new Set([...keys, ...Object.keys(days).filter((d) => d >= keys[0] && days[d].ch.npo)])].sort();
+  const recent = plusDays(today, -10); // 오래된 어긋남은 안 넘긴다
+  let carry = 0; // 발송했는데 네이버가 아직 정산에 안 올린 금액(수수료 빼기 전)
+  for (const day of all) {
+    if (day > today) continue;
+    const a = npo[day];
+    const est = days[day]?.ch.npo?.gross || 0;
+    carry = day < recent ? 0 : Math.max(0, carry + est - (a ? a.base : 0));
+    if (a) Object.assign(slot(day), { net: a.net, gross: a.base, est: 0, refund: 0, guess: false, actual: a });
+    else {
+      delete days[day].ch.npo;
+      if (!Object.keys(days[day].ch).length) delete days[day];
+    }
+  }
+  const nx = addBiz(today, 1, hol);
+  for (const day of new Set([nx, ...all.filter((d) => d > today)])) {
+    const a = npo[day] || null;
+    const more = day === nx ? carry : 0;
+    if (!a && !more && !days[day]?.ch.npo) continue;
+    const c = slot(day);
+    const gross = c.gross + more;
+    Object.assign(c, { gross: Math.max(gross, a ? a.base : 0), net: Math.max(net(gross, rule.fee), a ? a.net : 0), guess: true, actual: a });
+  }
+}
