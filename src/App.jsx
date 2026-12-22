@@ -46,6 +46,8 @@ import Soon from "./components/Soon";
 import JournalPage, { JournalQuick } from "./components/JournalPage";
 import SubsPage from "./components/SubsPage";
 import SettlePage from "./components/SettlePage";
+import ConfirmPage from "./components/ConfirmPage";
+import { useConfirm } from "./lib/useConfirm";
 import ManualPage from "./components/ManualPage";
 import EventsPage from "./components/EventsPage";
 import ReportPage from "./components/ReportPage";
@@ -84,14 +86,17 @@ export default function App() {
   const { vendors, tx } = L;
 
   const S = useSales(L.session, tx);
+  // 12/23 오늘 볼 것 — 메뉴 숫자와 화면이 같은 값을 쓴다
+  const CQ = useConfirm(L.mode === "remote" && !!L.session);
 
   // 11/11 사무실 PC 의 CS 알림(poclo-cafe24/pc_notify.py)을 누르면 …/#cs 로 열린다 → 바로 CS 관리(11/30부터 큰 갈래)
   // 12/2 밤 자동 발주 알림(poclo-cafe24/ez_order.py)은 …/#so → SO+ 발주 변환
-  const HASH_PAGE = { "#cs": "cs", "#so": "soOrder" };
+  // 12/23 …/#confirm 은 오늘 볼 것
+  const HASH_PAGE = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm" };
   const [page, setPage] = useState(() => HASH_PAGE[window.location.hash] || "home");
   useEffect(() => {
     const toCs = () => {
-      const to = { "#cs": "cs", "#so": "soOrder" }[window.location.hash];
+      const to = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm" }[window.location.hash];
       if (!to) return;
       setPage(to);
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -558,6 +563,8 @@ pg === "home" ? (
                 <ManualPage online={L.mode === "remote" && !!L.session} />
               ) : pg === "settle" ? (
                 <SettlePage online={L.mode === "remote" && !!L.session} onPage={go} />
+              ) : pg === "confirm" ? (
+                <ConfirmPage q={CQ} />
               ) : pg === "subs" ? (
                 <SubsPage online={L.mode === "remote" && !!L.session} />
               ) : pg === "journal" ? (
@@ -657,18 +664,19 @@ pg === "home" ? (
 
   return (
     <div className="flex min-h-screen bg-stone-50 text-stone-800">
-      <Sidebar page={page} onPage={goMain} onSide={wide ? openSide : undefined} sidePage={showSplit ? split.page : ""} open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <Sidebar page={page} onPage={goMain} onSide={wide ? openSide : undefined} sidePage={showSplit ? split.page : ""} open={menuOpen} onClose={() => setMenuOpen(false)} counts={{ confirm: CQ.count }} />
 
       <div className="min-w-0 flex-1">
         <header className="flex items-center gap-3 border-b border-stone-200 bg-white px-4 py-3 md:hidden">
-          <button type="button" onClick={() => setMenuOpen(true)} aria-label="메뉴" className="p-1">
+          <button type="button" onClick={() => setMenuOpen(true)} aria-label={CQ.count ? `메뉴 · 오늘 볼 것 ${CQ.count}개` : "메뉴"} className="relative p-1">
             <Menu size={22} />
+            {CQ.count > 0 && <span className="absolute -top-1 -right-2 rounded-full bg-rose-600 px-1.5 text-[11px] leading-[18px] font-bold text-white tabular-nums ring-2 ring-white">{CQ.count > 99 ? "99+" : CQ.count}</span>}
           </button>
           <span className="font-bold text-stone-900">포클로ERP</span>
         </header>
 
         {/* 계정 아카이브는 날짜 타임라인·격자라 넓게 쓴다 · SO+ 발주 변환은 PC 전용이라 표가 옆으로 안 밀리게 더 넓게(11/4) */}
-        <main className={"mx-auto px-4 py-6 sm:px-6 " + (page === "accounts" || page === "stories" || page === "stock" || page === "orders" || page === "orderCalc" || page.startsWith("finance") || page === "cs" || page === "delay" ? "max-w-6xl" : page === "settle" || page === "manual" ? "max-w-5xl" : page === "events" ? "max-w-7xl" : page === "home" || page === "soOrder" || page === "shootDrop" ? "max-w-[96rem]" : page === "reports" || page === "tracker" || page === "mallEvents" || page === "creatives" || page === "contentTracker" ? "max-w-[96rem]" : "max-w-4xl")}>
+        <main className={"mx-auto px-4 py-6 sm:px-6 " + (page === "accounts" || page === "stories" || page === "stock" || page === "orders" || page === "orderCalc" || page.startsWith("finance") || page === "cs" || page === "delay" ? "max-w-6xl" : page === "settle" || page === "manual" || page === "confirm" ? "max-w-5xl" : page === "events" ? "max-w-7xl" : page === "home" || page === "soOrder" || page === "shootDrop" ? "max-w-[96rem]" : page === "reports" || page === "tracker" || page === "mallEvents" || page === "creatives" || page === "contentTracker" ? "max-w-[96rem]" : "max-w-4xl")}>
           <div className="mb-4 flex items-center justify-end gap-2">
             {/* 11/10 세원 "넥스트팩처럼 알림이랑 언제 업데이트됐는지" — 답할 CS 문의 · 세원 할 일 */}
             {(L.mode !== "remote" || L.session) && <NotifyBell online={L.mode === "remote" && !!L.session} onPage={goMain} />}

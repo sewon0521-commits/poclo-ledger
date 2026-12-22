@@ -40,6 +40,7 @@ import {
   HandCoins,
   SlidersHorizontal,
   Headset,
+  CheckCheck,
 } from "lucide-react";
 
 export const SECTIONS = [
@@ -47,7 +48,17 @@ export const SECTIONS = [
     key: "home",
     label: "홈",
     icon: Home,
-    groups: [{ group: "기본", items: [{ key: "home", label: "홈", icon: Home }] }],
+    groups: [
+      {
+        group: "기본",
+        items: [
+          { key: "home", label: "홈", icon: Home },
+          // 12/23 세원 "컨펌 한 화면은 어디에 만드는거야? erp? ㅇㅇ 진행해줘바바" — 다른 창들이 만든 사진·영상·질문을 카드로 보고 OK/고칠 말만 (components/ConfirmPage.jsx)
+          //   폰은 메뉴를 열면 바로 보이게 홈 갈래에 둔다. 안 본 카드 수가 메뉴에 붙는다(Sidebar counts)
+          { key: "confirm", label: "오늘 볼 것", icon: CheckCheck },
+        ],
+      },
+    ],
   },
   {
     // 10/19 세원: "쇼만마 커리큘럼은 그대로, 우리 쇼핑몰로 채우고 UI 는 우리 것. 보고는 ERP 안에" (위키 topics/보고-체계-설계.md)
