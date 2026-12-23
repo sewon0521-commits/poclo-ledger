@@ -12,7 +12,7 @@ import CancelBatch from "./CancelBatch";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
-import { NP_REASONS, npBooked, npBookedText } from "../lib/returns";
+import { NP_REASONS, npBooked, npBookedText, npFail, npJobFor } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -1086,18 +1086,35 @@ function ReturnBox({ v, D, pcOn }) {
   const npDone = v.npPickup && v.npPickup.claim === info?.claim ? v.npPickup : null;
   // 12/22 이미 넥스트팩에 들어가 있으면 버튼 대신 그 상태만(두 번 접수 막기 — 수거비가 또 붙는다)
   const [npRows, setNpRows] = useState(null);
+  // 12/23 맡긴 뒤 어떻게 됐는지(np_pickup)도 읽는다 — 실패해도 카드엔 초록 '맡김'만 남고 단추가 없어서 다시 못 눌렀다
+  const [npJobs, setNpJobs] = useState(null);
   const canPick = info?.doneKind === "return";
   useEffect(() => {
     if (!canPick) return;
     let on = true;
-    loadKey("np_returns", D.online, { rows: [] }).then((x) => on && setNpRows(x?.rows || []), () => on && setNpRows([]));
+    const load = () => {
+      loadKey("np_returns", D.online, { rows: [] }).then((x) => on && setNpRows(x?.rows || []), () => {});
+      loadKey("np_pickup", D.online, { items: [] }).then((x) => on && setNpJobs(x || {}), () => {});
+    };
+    load();
+    const keys = ["np_returns", "np_pickup"];
+    const off1 = onSettingsChange((k) => keys.includes(k) && load());
+    const off2 = watchKeys(keys, load, 8000);
     return () => {
       on = false;
+      off1();
+      off2();
     };
   }, [canPick, D.online]);
   const bookedIn = (rows) =>
     npBooked({ kind: "R", order: v.orderNo, name: v.customer || "", at: info?.doneAt || info?.at, items: (info?.doneItems || []).map((i) => ({ n: i.name, o: i.option })) }, rows || []);
   const booked = canPick ? bookedIn(npRows) : null;
+  const npJob = canPick ? npJobFor(npJobs, `${v.orderNo}:R:${info.claim}`, npDone?.id) : null;
+  const npBad = booked ? null : npFail(npJob);
+  const npBusy = ["queued", "running"].includes(npJob?.status);
+  const npSent = npJob ? npBusy || npJob.status === "done" : !!npDone; // 일감을 못 찾으면(오래돼 지워짐) 카드에 적힌 '맡김' 그대로
+  // 접수 끝난 뒤 다시 읽었더니 아직 접수할 수 있는 상품이 남은 주문 — 이때만 접수 칸과 빨간 글을 다시 보여 준다
+  const more = !!info?.done && info.ok && tms(info.at) > tms(info.doneAt) && (info.items || []).some((i) => i.can);
   const pickup = async () => {
     const [np, npNow] = await Promise.all([loadKey("np_pickup", D.online, { items: [] }), loadKey("np_returns", D.online, { rows: [] })]);
     setNpRows(npNow?.rows || []);
@@ -1108,10 +1125,10 @@ function ReturnBox({ v, D, pcOn }) {
     const at = new Date().toISOString();
     const id = newId("np");
     const item = { id, rid: `${v.orderNo}:R:${info.claim}`, order: v.orderNo, name: v.customer || "", kind: "return", items, reason: npReasonOf(info.doneReasonKey), memo: `CS 반품 접수 ${info.claim}`, at, status: "queued" };
-    await changeKey("np_pickup", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []).slice(-80), item] }), { items: [] });
+    setNpJobs(await changeKey("np_pickup", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []).slice(-80), item] }), { items: [] }));
     await changeKey("cs_queue", D.online, (x) => ({ ...(x || {}), items: [...((x || {}).items || []), { id, kind: "np_pickup", at }] }), { items: [] });
     await D.saveItem({ id: v.id, npPickup: { id, claim: info.claim, at, live } });
-    setNpMsg(live ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 CS 관리 › 반품·교환에 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(반품·교환 칸에서 실제 신청을 켜야 돼요).");
+    setNpMsg(live ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 여기에 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(반품·교환 칸에서 실제 신청을 켜야 돼요).");
   };
   const busy = waiting || oldPc;
   return (
@@ -1161,14 +1178,25 @@ function ReturnBox({ v, D, pcOn }) {
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               {booked ? (
                 <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">넥스트팩에 들어가 있어요 · {npBookedText(booked)}</span>
-              ) : npDone ? (
-                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">넥스트팩 수거 {npDone.live ? "맡김" : "미리보기 맡김"} {when(npDone.at)}</span>
+              ) : npSent ? (
+                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-800">
+                  {npJob?.status === "done" ? `넥스트팩 수거 신청됨 ${when(npJob.doneAt || npJob.at)}` : `넥스트팩 수거 ${npJob || npDone.live ? "맡김" : "미리보기 맡김"} ${when((npJob || npDone).at)}`}
+                </span>
               ) : (
-                <button type="button" onClick={pickup} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
-                  넥스트팩 수거 접수
-                </button>
+                <>
+                  {npBad ? (
+                    <p title={npBad.raw} className="w-full rounded-lg bg-rose-50 px-2.5 py-1.5 text-rose-700 ring-1 ring-rose-200">
+                      <b>{npBad.head}</b> — {npBad.text}
+                    </p>
+                  ) : (
+                    npRows && npJobs && <span className="font-semibold text-amber-800">택배 수거는 아직 신청 전</span>
+                  )}
+                  <button type="button" onClick={pickup} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
+                    {npBad ? "수거 다시 신청" : "넥스트팩 수거 접수"}
+                  </button>
+                </>
               )}
-              {npMsg && <span className="text-emerald-800">{npMsg}</span>}
+              {npMsg && (!npJob || npBusy) && <span className="text-emerald-800">{npMsg}</span>}
             </div>
           )}
         </div>
@@ -1178,10 +1206,13 @@ function ReturnBox({ v, D, pcOn }) {
           <div>
             <OrderLink no={info.orderNo} /> · {info.place} · 결제 {(info.pays || []).join("+")}
           </div>
-          {!info.ok && info.why && <p className="font-semibold text-rose-700">⚠ {info.why}</p>}
+          {/* 12/23 세원 "반품이 된 건지 헷갈려" — 접수 끝난 주문을 또 누르면 초록 '접수 완료' 밑에 빨간 '접수 못 함'이 같이 떴다 */}
+          {info.done && !more
+            ? ((!info.ok && info.why) || info.error) && <p className="text-stone-500">카페24 {info.doneKind === "exchange" ? "교환" : "반품"}은 이미 접수됐어요 — 또 접수하지 않아도 돼요.</p>
+            : !info.ok && info.why && <p className="font-semibold text-rose-700">⚠ {info.why}</p>}
           {info.warn && <p className="text-amber-800">⚠ {info.warn}</p>}
-          {info.error && <p className="font-semibold text-rose-700">접수 못 함: {info.error}</p>}
-          {info.ok && (info.items || []).some((i) => i.can) && <ReturnForm key={info.at + info.want} info={info} v={v} busy={busy} onSubmit={create} onReread={() => read(info.want)} />}
+          {info.error && (!info.done || more) && <p className="font-semibold text-rose-700">{more ? "남은 상품 접수 못 함" : "접수 못 함"}: {info.error}</p>}
+          {info.ok && (!info.done || more) && (info.items || []).some((i) => i.can) && <ReturnForm key={info.at + info.want} info={info} v={v} busy={busy} onSubmit={create} onReread={() => read(info.want)} />}
         </div>
       )}
     </section>

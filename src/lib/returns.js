@@ -450,6 +450,24 @@ export function jobsByReturn(v) {
   return out;
 }
 
+/** CS 카드의 접수 한 건(줄 id = 주문:R|E:클레임)에 맡긴 마지막 수거 일감 — 카드가 적어 둔 id 또는 반품·교환 표에서 맡긴 것 */
+export function npJobFor(v, rid, id) {
+  return (v?.items || []).filter((j) => j.rid === rid || (id && j.id === id)).reduce((a, j) => (a && String(a.at) > String(j.at) ? a : j), null);
+}
+
+const TECH = /exception|error|selector|timeout|locator|https?:|undefined/i;
+/**
+ * 수거 신청이 실패한 일감 → 화면 글 {head, text, raw} (실패가 아니면 null). 12/23 세원이 'DOMException' 을 보고 됐는지 몰랐다
+ *   → 영어 오류는 쉬운 말로 바꾸고 원문(raw)은 title·회색 글로만. 신청 단추를 누른 뒤 목록에서 못 본 것은 '안 됨'이 아니라 '확인 필요'.
+ */
+export function npFail(job) {
+  if (job?.status !== "error") return null;
+  const raw = String(job.error || "").trim();
+  if (/신청은 눌렀는데/.test(raw)) return { head: "수거 신청 확인 필요", text: "신청은 눌렀는데 넥스트팩 목록에 안 보여요. 넥스트팩에 들어갔는지 먼저 봐 주세요", raw };
+  const text = raw.replace(/\s*\([^가-힣]*(?:exception|error|selector|timeout|https?:)[\s\S]*$/i, ""); // '… 다시 눌러 주세요 (DOMException)' 의 괄호
+  return { head: "수거 신청 안 됨", text: !text || TECH.test(text) || !/[가-힣]/.test(text) ? "사무실 PC가 넥스트팩 화면에서 멈췄어요. 잠시 뒤 다시 눌러 주세요" : text, raw };
+}
+
 export function returnSummary(list) {
   const open = list.filter((x) => x.stage !== "done");
   const by = (k) => list.filter((x) => x.stage === k).length;

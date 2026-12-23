@@ -4,7 +4,7 @@ import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
-import { c24JobsByReturn, C24_CS, returnRows, returnSummary, exchStock, draftOf, draftBlank, draftBlanks, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
+import { c24JobsByReturn, C24_CS, returnRows, returnSummary, exchStock, draftOf, draftBlank, draftBlanks, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npFail, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -300,7 +300,8 @@ const NEXT = {
 };
 function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
   const waitText = x.stage === "done" ? `${md(x.since)} 끝` : `${md(x.since)}부터 평일 ${x.waited}일째`;
-  const staleWhy = x.stale ? (x.np?.state === "redo" ? "넥스트팩 다시 신청 필요" : x.job?.status === "error" ? "넥스트팩 접수 실패" : STALE[x.stage] != null ? `오래 멈춤 — 기준 ${STALE[x.stage]}일` : "오래 멈춤") : "";
+  const bad = x.stage === "req" && !x.np ? npFail(x.job) : null; // 12/23 수거 신청이 안 된 줄 — 이유를 쉬운 말로(lib/returns npFail)
+  const staleWhy = x.stale ? (x.np?.state === "redo" ? "넥스트팩 다시 신청 필요" : bad ? bad.head : x.job?.status === "error" ? "넥스트팩 접수 실패" : STALE[x.stage] != null ? `오래 멈춤 — 기준 ${STALE[x.stage]}일` : "오래 멈춤") : "";
   return (
     <li className={"rounded-xl border border-l-4 border-stone-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] " + (x.stale ? "border-l-rose-500" : BAR[x.stage] || "border-l-stone-300")}>
       <div className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-start sm:gap-4">
@@ -335,7 +336,13 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-1.5 sm:w-56 sm:items-end">
-          <p className={"text-xs sm:text-right " + (x.needNp ? "font-semibold text-amber-800" : "text-stone-500")}>{NEXT[x.stage] || x.how}</p>
+          {bad ? (
+            <p title={bad.raw} className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700 ring-1 ring-rose-200">
+              <b>{bad.head}</b> — {bad.text}
+            </p>
+          ) : (
+            <p className={"text-xs sm:text-right " + (x.needNp ? "font-semibold text-amber-800" : "text-stone-500")}>{NEXT[x.stage] || x.how}</p>
+          )}
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <Actions x={x} mark={mark} onPickup={onPickup} rf={c24?.refund} />
           </div>
@@ -389,7 +396,8 @@ function NpChip({ x }) {
     );
   }
   // 11/30 넥스트팩 반품 내역에 이 주문이 보이면(x.np) 접수된 것 — PC 가 신청 직후 목록에서 못 봐 '실패'로 적었어도 안 띄운다(11/29 김화영 주문)
-  if (x.job && !(x.np && ["done", "error"].includes(x.job.status))) {
+  // 12/23 아직 '회수 접수 필요'인 줄의 실패는 단추 위 빨간 글이 대신한다(같은 말 두 번 안 뜨게)
+  if (x.job && !(x.np && ["done", "error"].includes(x.job.status)) && !(x.stage === "req" && x.job.status === "error")) {
     const [label, tone] = x.job.status === "done" && x.job.already ? ["넥스트팩에 이미 들어가 있었어요", JOB.done[1]] : JOB[x.job.status] || [x.job.status, "bg-stone-100 text-stone-600"];
     out.push(
       <span key="job" title={x.job.error || ""} className={"rounded-full px-2 py-0.5 text-[11px] font-semibold " + tone}>
@@ -412,7 +420,7 @@ function Actions({ x, mark, onPickup, rf }) {
           </button>
         )}
         <button type="button" disabled={busy} onClick={onPickup} className="flex items-center gap-1 rounded-lg bg-rose-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50">
-          <Truck size={12} /> {busy ? "넥스트팩 접수 맡김" : "넥스트팩 수거 접수"}
+          <Truck size={12} /> {busy ? "넥스트팩 접수 맡김" : !x.np && x.job?.status === "error" ? "수거 다시 신청" : "넥스트팩 수거 접수"}
         </button>
       </>
     );
@@ -985,8 +993,9 @@ function Judge({ x, mark, stock, tpl, send }) {
               <div className="mt-1 rounded-lg bg-white p-2 ring-1 ring-stone-200">
                 <p className="text-stone-700">
                   ERP 버튼 {md(x.job.at)} · {JOB[x.job.status]?.[0] || x.job.status}
-                  {x.job.error && <span className="text-rose-700"> — {x.job.error}</span>}
+                  {x.job.error && <span className="text-rose-700"> — {npFail(x.job)?.text || x.job.error}</span>}
                 </p>
+                {npFail(x.job) && npFail(x.job).raw !== npFail(x.job).text && <p className="mt-0.5 text-[11px] break-all text-stone-400">원문: {npFail(x.job).raw.slice(0, 160)}</p>}
                 {pv && (
                   <ul className="mt-1 space-y-0.5 text-stone-600">
                     <li>
