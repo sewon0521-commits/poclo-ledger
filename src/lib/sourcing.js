@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { dayKey, shiftDay } from "./journal";
+import { onReturn } from "./poll";
 import { loadKey } from "./shoot";
 
 export const KEYS = { reels: "sourcing_reels", accounts: "sourcing_accounts" };
@@ -39,9 +40,7 @@ export function useSourcingReels(online) {
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     load();
-    const v = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", v);
-    return () => document.removeEventListener("visibilitychange", v);
+    return onReturn(load, 60000);
   }, [load]);
   return { data, loaded };
 }

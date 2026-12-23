@@ -15,6 +15,7 @@
 import { isRemote, supabase } from "./supabase";
 import { DATED, safeSet } from "./localCache";
 import { newId } from "./id";
+import { pollEvery } from "./poll";
 import { guessMeasureCat } from "./measure";
 
 export const DEFAULT_TAGS = {
@@ -88,9 +89,12 @@ export function onSettingsChange(cb) {
 export function watchKeys(keys, cb, every = 4000) {
   if (!isRemote) return () => {};
   let stop = false;
+  // 앞 확인의 답이 와야 다음을 보낸다 — 서버가 느릴 때 4초마다 쌓여 통째로 멈췄다 (12/23, lib/poll.js)
   const tick = async () => {
     if (stop || document.visibilityState !== "visible") return;
-    const { data } = await supabase.from("settings").select("key, updated_at").in("key", keys);
+    const { data, error } = await supabase.from("settings").select("key, updated_at").in("key", keys);
+    if (stop) return;
+    if (error) throw error;
     for (const r of data || []) {
       if (seen[r.key] && r.updated_at && !same(r.updated_at, seen[r.key])) {
         seen[r.key] = r.updated_at;
@@ -98,10 +102,10 @@ export function watchKeys(keys, cb, every = 4000) {
       } else if (!seen[r.key]) seen[r.key] = r.updated_at;
     }
   };
-  const t = setInterval(() => tick().catch(() => {}), every);
+  const off = pollEvery(tick, every);
   return () => {
     stop = true;
-    clearInterval(t);
+    off();
   };
 }
 const same = (a, b) => a && b && Date.parse(a) === Date.parse(b);

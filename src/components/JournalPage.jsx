@@ -26,6 +26,7 @@ import {
   Info,
 } from "lucide-react";
 import { photoUrls } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { PHOTO_URLS, localPhoto, addPhoto, photoUrlOf } from "../lib/notePhotos";
 import { Viewer } from "./ShootBits";
 import { clipImages, filesOf } from "../lib/pasteImages";
@@ -2436,13 +2437,13 @@ export default function JournalPage({ online }) {
     // 서버에서 받아오는 일이라 여기가 맞다
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     load();
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      setToday(dayKey());
-      load();
+    const day = () => document.visibilityState === "visible" && setToday(dayKey());
+    document.addEventListener("visibilitychange", day);
+    const back = onReturn(load, 20000);
+    return () => {
+      document.removeEventListener("visibilitychange", day);
+      back();
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
 
   const data = all[who] || { days: {}, todos: [] };

@@ -11,6 +11,7 @@ import { isRemote, supabase } from "./supabase";
 import { changeKey, loadKey } from "./shoot";
 import { makeCtx } from "./costs";
 import { safeSet } from "./localCache";
+import { oneAtATime, onReturn, settleThen } from "./poll";
 import { DEFAULT_COSTS, EMPTY_DAY } from "./sales";
 import { SEED_DAYS, SEED_MONTHLY } from "./seed";
 
@@ -229,26 +230,28 @@ export function useSales(session, tx) {
     }
     // 서버에서 받아오는 동안만 — 바깥 시스템과 맞추는 일이라 여기가 맞다
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
-    load();
+    const all = oneAtATime(load);
+    all();
+    // 매출 숫자가 바뀌면 매출 표만 다시 읽는다 — 예전엔 광고비가 갱신될 때마다 릴스·캐러셀까지 통째로 받았다 (12/23)
+    const days = settleThen(
+      oneAtATime(async () => {
+        const { data, error } = await supabase.from("sales_daily").select("*").order("date");
+        if (!error && data?.length) setRows(data.map(toRow).sort(byDate));
+      }),
+      1000,
+    );
     const ch = supabase
       .channel("sales")
-      .on("postgres_changes", { event: "*", schema: "public", table: "sales_daily" }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "sales_daily" }, days)
       .subscribe();
     // settings(삼촌비·판매가 목록)는 실시간 알림이 없다. 탭을 다시 볼 때 한 번 읽어
     // 상대가 담은 것이 보이게 한다.
-    // 창을 오갈 때마다(확인 창을 닫을 때도) 불리므로 15초에 한 번까지만 읽는다.
+    // 창을 오갈 때마다(확인 창을 닫을 때도) 불리므로 1분에 한 번까지만 읽는다(12/23 — 15초도 창을 자주 오가면 서버가 못 버텼다).
     // 매번 읽으면 모든 표가 통째로 다시 그려져서 화면이 버벅인다.
-    let last = Date.now();
-    const onVisible = () => {
-      if (document.visibilityState !== "visible" || Date.now() - last < 15000) return;
-      last = Date.now();
-      load();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
+    const off = onReturn(all, 60000);
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
+      days.cancel();
+      off();
       supabase.removeChannel(ch);
     };
   }, [online, load, loadCosts]);

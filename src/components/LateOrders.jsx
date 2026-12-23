@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, Copy, Check, ExternalLink, RefreshCw, MessageSquareText, Truck, X, Send, AlertTriangle } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { pollEvery } from "../lib/poll";
 import { orderAdminUrl, when } from "../lib/cs";
 import SplitFirst from "./SplitFirst";
 import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice } from "../lib/late";
@@ -210,12 +211,11 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
   const reload = D.reload;
   useEffect(() => {
     if (!ezBusy) return;
-    const t = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+    return pollEvery(() => {
+      if (document.visibilityState !== "visible") return null;
       setNow(Date.now());
-      ["ez_stock", "cs_queue", "stock"].forEach((k) => reload(k).catch(() => {}));
+      return Promise.all(["ez_stock", "cs_queue", "stock"].map((k) => reload(k)));
     }, 6000);
-    return () => clearInterval(t);
   }, [ezBusy, reload]);
   const askStock = async () => {
     const job = { id: newId("q"), kind: "ez_stock", at: new Date().toISOString() };

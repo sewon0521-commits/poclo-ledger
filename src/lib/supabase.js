@@ -46,8 +46,27 @@ const authStorage = {
 
 if (isRemote) trimLocal();
 
+// 읽기는 45초까지만 기다린다 (12/23) — 서버가 멈추면 90초~10분씩 매달린 요청이 쌓여 서버가 못 돌아왔고, 화면은 도는 표시만 떴다.
+// 쓰기(저장)는 끊지 않는다 — 서버에 들어갔는지 알 수 없게 되기 때문.
+const READ_MS = 45000;
+const patientFetch = (input, init = {}) => {
+  const url = typeof input === "string" ? input : input?.url || String(input);
+  if ((init.method || "GET").toUpperCase() !== "GET" || !url.includes("/rest/v1/")) return fetch(input, init);
+  const c = new AbortController();
+  const outer = init.signal;
+  const cut = () => c.abort(outer?.reason);
+  if (outer?.aborted) cut();
+  else outer?.addEventListener("abort", cut, { once: true });
+  const t = setTimeout(() => c.abort(), READ_MS); // AbortError 여야 라이브러리가 세 번 더 보내지 않는다
+  return fetch(input, { ...init, signal: c.signal }).finally(() => {
+    clearTimeout(t);
+    outer?.removeEventListener("abort", cut);
+  });
+};
+
 export const supabase = isRemote
   ? createClient(url, anonKey, {
       auth: { persistSession: true, autoRefreshToken: true, storage: authStorage },
+      global: { fetch: patientFetch },
     })
   : null;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send, Loader2, Plus, Search, X, Copy, Check, RefreshCw, Wand2, AlertTriangle, ExternalLink, Trash2, Undo2, ImagePlus, Settings2, CircleCheck, Inbox, Package } from "lucide-react";
 import { loadKey, loadLatest, changeKey, upsert, remove, onSettingsChange, watchKeys } from "../lib/shoot";
+import { onReturn, pollEvery } from "../lib/poll";
 import { CHANNELS, channelOf, canSend, pcState, PC_CHANNELS, stockFor, learnRow, pickExamples, LEARN_MAX, etaFor, etaText, codeOf, TYPES, STATUS, TABS, inTab, finalText, openBlanks, blankOverlaps, bakeFills, closingOf, closerChips, npayLate, REVIEW_QUICK, isReview, reviewFlag, answerRow, answersFor, voiceFor, ANSWERS_MAX, staleDone, archiveKey, productUrl, orderAdminUrl, withDefaults, when, fixType, recentReplies, repliedTo, delaysFor } from "../lib/cs";
 import DelayPage from "./DelayPage";
 import LateOrders from "./LateOrders";
@@ -248,16 +249,16 @@ function useCs(online) {
       }
     };
     tick();
-    const t = setInterval(tick, 15000);
-    const vis = () => !document.hidden && (tick(), loadInbox());
-    document.addEventListener("visibilitychange", vis);
+    const offTick = pollEvery(tick, 15000);
+    // 문의 전체(0.8MB)라 20초에 한 번 — 그 사이 바뀐 건 아래 watchKeys 가 4초 안에 (12/23)
+    const back = onReturn(() => (tick(), loadInbox()), 20000);
     // 11/17 세원 "최신화가 바로바로" — 다른 ERP 화면(지원·폰)이 고친 문의도 바로: 방송 + 화면이 보일 때 4초마다 updated_at 만
     const off1 = onSettingsChange((k) => k === "cs_inbox" && loadInbox());
     const off2 = watchKeys(["cs_inbox"], () => loadInbox(), 4000);
     return () => {
       alive = false;
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", vis);
+      offTick();
+      back();
       off1();
       off2();
     };

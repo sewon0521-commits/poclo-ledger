@@ -10,8 +10,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isRemote, supabase } from "./supabase";
 import * as remote from "./remote";
+import { oneAtATime } from "./poll";
 import { loadAll, saveVendors, saveTx, makeVendor, makeTx } from "./store";
 import * as localPhotos from "./photos";
+
+const NO_LEDGER = "서버가 답하지 않아 장부를 아직 못 불러왔어요. 새로고침하지 말고 잠깐 두면 30초마다 저절로 다시 불러와요.";
 
 // 이 기기에 로그인 기록이 남아 있나 — 값(토큰)은 안 읽고 있는지만 본다
 const RETRY_KEY = "poclo_auth_retry";
@@ -72,19 +75,31 @@ export function useLedger() {
   // 한 번만 띄우고, 그다음 갱신은 조용히 갈아끼운다.
   const loadedOnce = useRef(false);
 
-  const reload = useCallback(async () => {
-    try {
-      if (!loadedOnce.current) setLoading(true);
-      const data = await remote.fetchAll();
-      setVendors(data.vendors);
-      setTx(data.tx);
-      loadedOnce.current = true;
-    } catch (err) {
-      setNotice("장부를 불러오지 못했어요. 인터넷을 확인하고 새로고침해 주세요.");
-      console.error(err);
-    } finally {
-      setLoading(false);
+  // 한 번에 하나만 받고, 처음부터 못 받았으면 30초 뒤 저절로 다시 — 새로고침을 거듭하면 멈춘 서버가 더 못 돌아온다 (12/23)
+  const job = useRef(null);
+  const reload = useCallback(() => {
+    if (!job.current) {
+      let retry = null;
+      job.current = oneAtATime(async () => {
+        clearTimeout(retry);
+        try {
+          if (!loadedOnce.current) setLoading(true);
+          const data = await remote.fetchAll();
+          setVendors(data.vendors);
+          setTx(data.tx);
+          if (!loadedOnce.current) setNotice((n) => (n === NO_LEDGER ? "" : n));
+          loadedOnce.current = true;
+        } catch (err) {
+          console.error(err);
+          if (loadedOnce.current) return; // 보던 숫자가 그대로 있다 — 다음 확인 때 받는다
+          setNotice(NO_LEDGER);
+          retry = setTimeout(() => job.current(), 30000);
+        } finally {
+          setLoading(false);
+        }
+      });
     }
+    return job.current();
   }, []);
 
   useEffect(() => {

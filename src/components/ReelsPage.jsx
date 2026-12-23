@@ -32,6 +32,7 @@ import BaseScript, { ClosenessPick } from "./BaseScript";
 import AngleBox from "./AngleBox";
 import { emptyLook } from "../lib/looks";
 import { newId } from "../lib/id";
+import { pollEvery } from "../lib/poll";
 import {
   seedFolders,
   folderIdOf,
@@ -1613,8 +1614,7 @@ export default function ReelsPage({
   // 분석기 일감·상태를 몇 초마다 가볍게 읽는다 (이 화면이 떠 있는 동안만)
   useEffect(() => {
     onPoll();
-    const t = setInterval(onPoll, 4000);
-    return () => clearInterval(t);
+    return pollEvery(onPoll, 4000);
   }, [onPoll]);
 
   const shown = useMemo(() => {

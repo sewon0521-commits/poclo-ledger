@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { changeKey, loadLatest, onSettingsChange, watchKeys } from "./shoot";
+import { onReturn } from "./poll";
 import { KEY, EMPTY, openCount } from "./confirmQueue";
 
 /**
@@ -21,12 +22,11 @@ export function useConfirm(online) {
     load();
     const off = onSettingsChange((k, at) => k === KEY && load(at));
     const stop = watchKeys([KEY], (_, at) => load(at), 30000);
-    const vis = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", vis);
+    const back = onReturn(() => load(), 30000);
     return () => {
       off();
       stop();
-      document.removeEventListener("visibilitychange", vis);
+      back();
     };
   }, [load]);
 

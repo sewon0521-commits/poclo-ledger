@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CircleDashed, Upload, X, Loader2, ChevronLeft, ChevronRight, Maximize2, Pencil, Search, ExternalLink, MoreHorizontal, Trash2, Plus, Layers, ImagePlus } from "lucide-react";
 import { loadKey, changeKey, upsert, remove, onSettingsChange, FIELD } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { signedUrls } from "../lib/refClips";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { todayISO, dayLabel } from "../lib/calc";
@@ -568,12 +569,11 @@ export default function StoriesPage({ online, accounts = [] }) {
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     load();
-    const v = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", v);
+    const back = onReturn(load, 30000);
     // 같이 쓰는 사람이 넣거나 고치면 그 키만 다시 읽는다
     const off = onSettingsChange((k) => (k === SHOPS_KEY ? loadShops() : k === STORIES_KEY ? loadItems() : null)?.catch(() => {}));
     return () => {
-      document.removeEventListener("visibilitychange", v);
+      back();
       off();
     };
   }, [load, loadShops, loadItems]);

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, Headset, AlertOctagon, ExternalLink } from "lucide-react";
 import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { channelOf, inTab } from "../lib/cs";
 import { useOps } from "./OpsAlerts";
 import { pushState, enablePush, disablePush } from "../lib/push";
@@ -104,13 +105,12 @@ export default function NotifyBell({ online, onPage }) {
     load();
     const off1 = onSettingsChange((k) => k === "cs_inbox" && load());
     const off2 = watchKeys(["cs_inbox"], load, 30000);
-    const vis = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", vis);
+    const back = onReturn(load, 60000);
     return () => {
       alive = false;
       off1();
       off2();
-      document.removeEventListener("visibilitychange", vis);
+      back();
     };
   }, [online]);
 

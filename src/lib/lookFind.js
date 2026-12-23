@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { isRemote, supabase } from "./supabase";
+import { onReturn } from "./poll";
 import { newId } from "./id";
 import { loadKey, changeKey, putPhoto, onSettingsChange, watchKeys } from "./shoot";
 import { workerAlive } from "./reels";
@@ -49,12 +50,11 @@ export function useLookFinds(online) {
     load();
     const off = onSettingsChange((k) => k === KEY && load());
     const stop = watchKeys([KEY], load);
-    const v = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", v);
+    const back = onReturn(load, 60000);
     return () => {
       off();
       stop();
-      document.removeEventListener("visibilitychange", v);
+      back();
     };
   }, [load]);
   useEffect(() => {

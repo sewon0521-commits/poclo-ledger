@@ -7,6 +7,7 @@
 
 import { supabase } from "./supabase";
 import { makeVendor, makeTx } from "./store";
+import { onReturn, settleThen } from "./poll";
 
 const vendorFromRow = (r) =>
   makeVendor({
@@ -187,23 +188,26 @@ export async function moveTxVendor(fromId, toId) {
  * 그게 더 단순하고 틀릴 일이 없다.
  */
 export function subscribe(onChange, onStatus) {
+  // 12/23: 상품을 여러 개 담으면 거래처가 줄줄이 저장돼 그때마다 장부 전체를 받았다 → 1초 잠잠해지면 한 번만
+  const changed = settleThen(onChange, 1000);
+  let on = false;
   const channel = supabase
     .channel("poclo-ledger")
-    .on("postgres_changes", { event: "*", schema: "public", table: "vendors" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "transactions" }, onChange)
-    .subscribe((status) => onStatus?.(status));
+    .on("postgres_changes", { event: "*", schema: "public", table: "vendors" }, changed)
+    .on("postgres_changes", { event: "*", schema: "public", table: "transactions" }, changed)
+    .subscribe((status) => {
+      on = status === "SUBSCRIBED";
+      onStatus?.(status);
+    });
 
   // 실시간이 조용히 끊겨도 화면에는 아무 표시가 없다. 그러면 상대가 고친 게 안 보이는데
   // 이유를 알 수가 없다. 그래서 (1) 상태를 밖으로 알리고 (2) 탭을 다시 볼 때 한 번 읽는다.
-  const onVisible = () => {
-    if (document.visibilityState === "visible") onChange();
-  };
-  document.addEventListener("visibilitychange", onVisible);
-  window.addEventListener("focus", onVisible);
+  // 12/23: 창을 오갈 때마다(탭 보기 + 창 누르기로 두 번씩) 전체를 받아 서버가 멈췄다 → 실시간이 살아 있으면 1분, 끊겼으면 10초에 한 번까지만
+  const off = onReturn(onChange, () => (on ? 60000 : 10000));
 
   return () => {
-    document.removeEventListener("visibilitychange", onVisible);
-    window.removeEventListener("focus", onVisible);
+    changed.cancel();
+    off();
     supabase.removeChannel(channel);
   };
 }

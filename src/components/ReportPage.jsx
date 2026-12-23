@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ChevronDown, Sparkles, Megaphone, CalendarDays, AlertTriangle, TrendingUp } from "lucide-react";
 import { loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { dayKey, PEOPLE, loadJournal, routinesOn } from "../lib/journal";
 import { SPANS, rangeOf, rangeLabel, vsLabel, spanStats, productRows, adCountsIn, addDays } from "../lib/reportPeriod";
 import { won } from "../lib/sales";
@@ -597,11 +598,10 @@ export default function ReportPage({ online, rows }) {
         .then((v) => alive && setJournals(v))
         .catch(() => {});
     load();
-    const vis = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", vis);
+    const back = onReturn(load, 60000);
     return () => {
       alive = false;
-      document.removeEventListener("visibilitychange", vis);
+      back();
     };
   }, [online]);
   const [day, setDay] = useState("");

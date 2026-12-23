@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, ClipboardPaste, FileSpreadsheet, Loader2, Minus, Plus, Trash2, X } from "lucide-react";
 import { won } from "../lib/sales";
 import { loadKey, onSettingsChange, watchKeys, FIELD } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { queueChange, withPending, saveMark } from "../lib/saveQueue";
 import { fileToCsv, fileFromDrop } from "../lib/tabular";
 import { newId } from "../lib/id";
@@ -80,9 +81,7 @@ function useStock(online) {
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     load();
-    const v = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", v);
-    return () => document.removeEventListener("visibilitychange", v);
+    return onReturn(load, 60000);
   }, [load]);
 
   // 다른 쪽(지원·다른 기기)이 고치면 바로

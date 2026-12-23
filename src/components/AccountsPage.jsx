@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Radar, Loader2, RotateCw, Trash2, X, ExternalLink, Play, Layers, Info, SlidersHorizontal, Check, TrendingUp } from "lucide-react";
 import { newId } from "../lib/id";
+import { pollEvery } from "../lib/poll";
 import { WorkerStatus, SlideViewer } from "./ContentBits";
 import { GrowthTab, GrowthCompare, growthLine } from "./AccountGrowth";
 import { Empty } from "./ui";
@@ -748,8 +749,7 @@ export default function AccountsPage({
 
   useEffect(() => {
     onPoll();
-    const t = setInterval(onPoll, 4000);
-    return () => clearInterval(t);
+    return pollEvery(onPoll, 4000);
   }, [onPoll]);
 
   const sorted = useMemo(() => [...accounts].sort((a, b) => (a.addedAt || "").localeCompare(b.addedAt || "")), [accounts]);

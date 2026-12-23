@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertOctagon, Check, CheckCircle2, ExternalLink, Play, RefreshCw } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { pollEvery } from "../lib/poll";
 import { opsDown, doneRow, NO_DONE } from "../lib/ops";
 import { JOBS_KEY, resumeJob } from "../lib/sinmaJobs";
 
@@ -70,11 +71,7 @@ function useRetry(online, data) {
   // 기다리는 동안만 3초마다 작은 두 키를 다시 읽는다
   useEffect(() => {
     if (!busy) return;
-    const t = setInterval(() => {
-      loadW();
-      loadOps();
-    }, 3000);
-    return () => clearInterval(t);
+    return pollEvery(() => Promise.all([loadW(), loadOps()]), 3000);
   }, [busy, loadW, loadOps]);
 
   useEffect(() => {

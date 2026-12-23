@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PackageOpen, ChevronDown } from "lucide-react";
 import { changeKey, loadKey } from "../lib/shoot";
+import { pollEvery } from "../lib/poll";
 import { newId } from "../lib/id";
 import { orderAdminUrl, when } from "../lib/cs";
 import { splitFirstRows, plainName, md, NOTICE_DAYS } from "../lib/late";
@@ -59,20 +60,19 @@ export default function SplitFirst({ online, live, inbound, stock, worker, today
   // PC 가 적는 진행은 알림이 안 와서 직접 다시 읽는다 — 하는 중엔 5초, 아니면 1분
   useEffect(() => {
     let alive = true;
-    const read = () => {
-      loadKey("cs_split_batch", online, {}).then((v) => alive && (setRun(v || {}), setNow(Date.now()))).catch(() => {});
+    const read = () => Promise.all([
+      loadKey("cs_split_batch", online, {}).then((v) => alive && (setRun(v || {}), setNow(Date.now()))),
       loadKey("cs_queue", online, { items: [] })
         .then((v) => {
           const j = (v?.items || []).find((x) => x.kind === "split_batch");
           if (alive && j) setAsked((a) => (a?.id === j.id ? a : { id: j.id, at: Date.parse(j.at) || Date.now() }));
-        })
-        .catch(() => {});
-    };
-    read();
-    const t = setInterval(read, busy ? 5000 : 60000);
+        }),
+    ]);
+    read().catch(() => {});
+    const off = pollEvery(read, busy ? 5000 : 60000);
     return () => {
       alive = false;
-      clearInterval(t);
+      off();
     };
   }, [online, busy]);
 

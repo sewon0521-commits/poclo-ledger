@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Loader2, ImagePlus, Trash2, Pencil, Check, CalendarDays, FolderInput, Store, Crop, Search, Copy, Palette, Columns2 } from "lucide-react";
 import { DEFAULT_TAGS, FIELD, md, loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, codiAuto, codiName, codiFileName, codiItems, codiOpts, autoOpt, codiNoOpt } from "../lib/shoot";
+import { onReturn } from "../lib/poll";
 import { CutFilter, CutPicker, CutEditor } from "./CutBits";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead, Chips, Photo, Viewer } from "./ShootBits";
@@ -147,9 +148,7 @@ function useData(online) {
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     load();
-    const v = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", v);
-    return () => document.removeEventListener("visibilitychange", v);
+    return onReturn(load, 60000); // 촬영 자료 전체(2MB↑)라 1분에 한 번 — 그 사이 바뀐 건 아래 watchKeys 가 4초 안에 (12/23)
   }, [load]);
 
   // 둘이 같이 쓰기 (10/14 세원: "지원이랑 샘플 포장하는데 포장 완료나 거래처 반납을 한 명이 누르면 다른 쪽이 바로 보이게")

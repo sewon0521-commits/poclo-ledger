@@ -42,6 +42,7 @@ import { Empty } from "./ui";
 import { FolderBar, CategoryEditor, FolderPicker } from "./FolderBits";
 import { folderIdOf, withChildren, ordered } from "../lib/reelFolders";
 import { loadKey, changeKey } from "../lib/shoot";
+import { pollEvery } from "../lib/poll";
 
 // 캐러셀 폴더 (10/3 세원: "캐러셀도 릴스처럼 카테고리 나눌 수 있게") — settings 'carousel_folders' {items:[{id,name,parent}], typesAdded}
 // 처음엔 흔한 갈래 셋 + 4유형을 깔아 둔다(카테고리 편집에서 고치고 지운다, lib/carousel withTypeFolders)
@@ -1298,8 +1299,7 @@ export default function CarouselPage({
 
   useEffect(() => {
     onPoll();
-    const t = setInterval(onPoll, 4000);
-    return () => clearInterval(t);
+    return pollEvery(onPoll, 4000);
   }, [onPoll]);
 
   const key = (c) => `${c.id}:${c.thumbAt || ""}`;
