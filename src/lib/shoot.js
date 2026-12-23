@@ -16,6 +16,7 @@ import { isRemote, supabase } from "./supabase";
 import { DATED, safeSet } from "./localCache";
 import { newId } from "./id";
 import { pollEvery } from "./poll";
+import { copyOf, loadRows, pushRows, seedRows, SPLIT } from "./rowStore";
 import { guessMeasureCat } from "./measure";
 
 export const DEFAULT_TAGS = {
@@ -118,6 +119,34 @@ export async function loadKey(key, online, fallback = { items: [] }) {
 const got = {};
 const later = (a, b) => !!a && (!b || Date.parse(a) > Date.parse(b));
 
+// 한 줄씩 저장하는 목록의 이 기기 사본 (12/24) — 화면을 열 때 사본에서 시작해 그 뒤에 바뀐 줄만 받는다.
+// 2MB 라 저장할 때마다 쓰지 않고 잠잠해지면 한 번(창을 닫을 때도)
+const seeded = new Set();
+function seedFrom(key) {
+  if (seeded.has(key)) return;
+  seeded.add(key);
+  try {
+    seedRows(key, JSON.parse(localStorage.getItem(local(key)) || "null"));
+  } catch {
+    /* 사본이 없거나 깨졌으면 전부 받는다 */
+  }
+}
+const copyLater = {};
+const writeCopy = (key) => {
+  clearTimeout(copyLater[key]);
+  delete copyLater[key];
+  const c = copyOf(key);
+  if (c) safeSet(local(key), JSON.stringify(c));
+};
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => Object.keys(copyLater).forEach(writeCopy));
+function rowsIn(key, r) {
+  if (later(r.at, seen[key]) || !seen[key]) seen[key] = r.at;
+  if (later(r.at, got[key])) got[key] = r.at;
+  clearTimeout(copyLater[key]);
+  copyLater[key] = setTimeout(() => writeCopy(key), 3000);
+  return r.value;
+}
+
 /** loadKey 와 같은데 { value, older, at } — older 면 이미 더 새 값을 갖고 있으니(늦게 온 답) 화면에 넣지 말 것 */
 async function loadKeyAt(key, online, fallback = { items: [] }) {
   if (!(isRemote && online)) {
@@ -126,6 +155,12 @@ async function loadKeyAt(key, online, fallback = { items: [] }) {
     } catch {
       return { value: fallback, older: false, at: null };
     }
+  }
+  if (SPLIT.has(key)) {
+    // 한 줄씩 저장하는 목록 — 바뀐 줄만 받는다 (12/24, lib/rowStore.js). 서버가 아직 옛 방식이면 null → 아래 옛 방식
+    seedFrom(key);
+    const r = await loadRows(supabase, key);
+    if (r) return { value: rowsIn(key, r), older: false, at: r.at };
   }
   const { data, error } = await supabase.from("settings").select("value, updated_at").eq("key", key).maybeSingle();
   if (error) throw error;
@@ -196,6 +231,15 @@ export async function changeKey(key, online, change, fallback = { items: [] }, o
     const next = change(await loadKey(key, online, fallback));
     keep(next);
     return next;
+  }
+  if (SPLIT.has(key)) {
+    seedFrom(key);
+    const r = await pushRows(supabase, key, change, opt);
+    if (r) {
+      const v = rowsIn(key, r);
+      announce(key, r.at);
+      return v;
+    }
   }
   for (let round = 0; round < 6; round++) {
     const { data, error } = await supabase.from("settings").select("value, updated_at").eq("key", key).maybeSingle();
