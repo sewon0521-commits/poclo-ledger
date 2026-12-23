@@ -5291,3 +5291,18 @@ PC 카톡 매크로는 운영정책 위반이라 계정이 제한될 수 있어 
 - 세원 "트렌드를 먼저 분석하고 어떤 제품을 소싱하면 좋을지". 화면 `TrackerTrend.jsx`(TrackerPick 위), 계산은 사무실 PC `poclo-cafe24/사입트래커/tracker_trend.py` → settings `tracker_pick_<날짜>` 의 `trend`·`buy` 칸(없는 날은 감춤).
 - 같은 몰끼리 최근 3일 평균과 2주 전 3일 평균을 상품 이름 낱말로 비교. 판매량이 아니라 BEST 에 오른 개수다. 기온은 안 본다(세원 11/29).
 - [이번 소싱 목표에 넣기]는 그 회차 goal 끝에 한 줄만 더한다. 신마 찾기는 세원이 누른다.
+
+### 12/23~24 — 서버 멈춤과 뿌리 해결 (상품을 한 줄씩 저장)
+
+세원: "컨트롤 쉬프트R 누르면 로딩이 계속 되거나 그러네" → "서버 맛 간 원인이랑 방어하는 방법" → "ㅇㅇ 진행해."
+- **원인**: Supabase 서버가 가장 작은 NANO(메모리 0.43GB)인데 약 1.2GB 가 필요해 늘 스왑 중이었다(멈출 때 CPU 2~4% · 디스크 대기 60~84%). 19시부터 상품 175개 담기 + 창마다 장부 전체 다시 받기(시간당 877번) + 상품 목록 2.1MB 통째 저장이 겹쳐 21:40 에 멈춤. 12/23 23:43 세원이 **SMALL(2GB)** 로 올림(월 약 $30).
+- **요청 줄이기**(3816117): `lib/poll.js` — 반복 확인은 앞 답이 온 뒤에만, 느리면 간격 두 배(최대 1분) · 전체 다시 받기는 1분에 한 번 · 읽기 45초에 끊기.
+- **작업 보호**(58dddf2): `lib/unsaved.js`(저장 안 된 칸을 이 기기에) · `saveQueue` `keep`(될 때까지 다시) · 촬영 화면 [살려서 저장].
+- ⭐ **상품 = 한 줄씩**(d74eb56, 12/24 00:26 옮김): 표 `list_rows`(list · id · pos · value · gone · updated_at), 함수 `rows_load`(p_since 뒤에 바뀐 줄만) · `rows_save`(바뀐 줄만, 읽은 뒤 누가 썼으면 거절 → 받아서 다시 적용, 같은 이름표면 두 번 안 넣음, 한 번에 60개·20% 넘게 지우면 막음). SQL = `supabase/list_rows.sql`, 옮기기·되돌리기 = `list_rows_옮기기.sql`.
+  settings `shoot_items` 는 이제 **머리**({"split": true, gen, tags})뿐 — updated_at 은 그대로 '마지막으로 바뀐 시각'이라 watchKeys 가 그대로 돈다. 옛 값 통째는 settings `shoot_items_before_split`.
+  앱은 `lib/rowStore.js` 하나, 부르는 쪽(`loadKey`·`loadLatest`·`changeKey`)은 예전 그대로 {items}. 이 기기 사본에서 시작해 바뀐 줄만 받는다. **다른 큰 목록(cs_inbox · shoot_desc · reels)도 나누려면** `SPLIT` 에 키 더하기 + 트리거 `guard_split` 의 키 목록 + 옮기기 SQL + PC `split_rows.SPLIT`.
+  ⛔ settings 의 shoot_items 에 {items} 를 직접 쓰면 서버가 막는다("새로고침한 뒤 다시"). 새로고침 안 한 옛 창은 목록이 비어 보이고 저장이 막힌다.
+  PC(poclo-cafe24)는 `split_rows.py` 가 통신 부품 네 곳(Sb._req · daily.get/post · daily_report.http)에서 통역 — 기존 도구는 안 고쳐도 된다. 주간 백업 `erp_backup.py` 에 list_rows 더함.
+  시험: 동시 저장 300판·13,848번 사라짐 0 · 진짜 서버 저장 한 번 약 0.05초(전 2.2초) · 화면 두 창(옛 방식 → 켜 둔 채 옮김 → 새로고침 → 서버 멈춤 → 되살아남) 통과.
+- **서버 감시**: PC `server_watch.py`(PocloReels 안) — 1분마다, 5번 중 4번 2초↑면 PC·폰 알림. 12/23 기록으로 돌리면 19:18 에 울림. 기록 `_server_watch.txt`.
+- 같은 날: 늦는 주문 자동 계산(4b46a12, 이지어드민 재고 `ez_stock.py`) · 반품 카드 문구·다시 신청(96b7685, `np_returns.py`).
