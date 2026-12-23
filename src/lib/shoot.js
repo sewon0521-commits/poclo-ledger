@@ -180,7 +180,8 @@ export function loadLatest(key, online, fallback = { items: [] }, at = null) {
 }
 
 /** 서버 최신을 읽어 change(value) 로 바꿔 쓴다 (둘이 동시에 고쳐도 서로 안 지워지게 — 위 '둘이 같이 쓰기') */
-export async function changeKey(key, online, change, fallback = { items: [] }) {
+// opt.mine = Set — 답을 못 받은 쓰기의 시각들. 다시 읽었더니 그 시각이면 그 쓰기는 들어간 것이라 또 적용하지 않는다 (12/23, lib/saveQueue 다시 보내기)
+export async function changeKey(key, online, change, fallback = { items: [] }, opt = {}) {
   // 이 기기 저장 모드면 이게 진짜 장부라 그대로 쓰고, 공유 장부면 사본이라 자리가 없으면 안 남긴다(로그인 자리를 지키려고 — lib/localCache.js)
   const keep = (next) => {
     if (!(isRemote && online)) {
@@ -199,6 +200,13 @@ export async function changeKey(key, online, change, fallback = { items: [] }) {
   for (let round = 0; round < 6; round++) {
     const { data, error } = await supabase.from("settings").select("value, updated_at").eq("key", key).maybeSingle();
     if (error) throw error;
+    if (data && opt.mine && [...opt.mine].some((t) => same(t, data.updated_at))) {
+      seen[key] = data.updated_at;
+      got[key] = data.updated_at;
+      keep(data.value);
+      announce(key, data.updated_at);
+      return data.value;
+    }
     const next = change(data?.value || fallback);
     const at = new Date().toISOString();
     let ok = false;
@@ -209,7 +217,10 @@ export async function changeKey(key, online, change, fallback = { items: [] }) {
     } else {
       // 읽은 뒤로 아무도 안 썼을 때만 쓴다
       const { data: rows, error: e } = await supabase.from("settings").update({ value: next, updated_at: at }).eq("key", key).eq("updated_at", data.updated_at).select("key");
-      if (e) throw e;
+      if (e) {
+        opt.mine?.add(at);
+        throw e;
+      }
       ok = (rows || []).length > 0;
     }
     if (ok) {

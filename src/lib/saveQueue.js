@@ -15,6 +15,15 @@ import { useEffect, useState } from "react";
 import { changeKey } from "./shoot";
 
 const Q = {}; // key → { waiting: [{fn, done, fail}], inflight: [...], run: Promise|null }
+
+// 서버가 답하지 않아서 못 쓴 것은 버리지 않고 될 때까지 다시 보낸다 (12/23 — 서버가 20분 멈춘 동안 누른 게 전부 버려졌다).
+// 권한·칸 없음처럼 다시 보내도 안 될 오류(code 가 있다)는 예전처럼 바로 알린다.
+const AGAIN = new Set(["57014", "57P01", "57P03", "53300", "PGRST000", "PGRST001", "PGRST002", "PGRST003", "PGRST301", "PGRST303"]); // 301·303 = 로그인 시간이 지남 — 서버가 돌아오면 라이브러리가 새로 받는다
+export const canRetry = (e) => !(e instanceof TypeError || e instanceof ReferenceError) && (!e?.code || AGAIN.has(e.code));
+const WAIT = [3000, 6000, 12000, 20000, 30000]; // 그 뒤로는 30초마다
+let stuck = 0; // 다시 보내는 중인 키 수
+/** 이 키에 아직 서버에 안 들어간 변경이 있나 */
+export const hasPending = (key) => !!(Q[key] && (Q[key].inflight.length || Q[key].waiting.length));
 const listeners = new Set();
 
 // 저장 표시 (10/27 세원: "반납·결제 예정도 계속 되돌아와") — 변경을 넣을 때·저장이 끝날 때마다 하나씩 올린다.
@@ -27,7 +36,7 @@ export const saveMark = (key) => marks[key] || 0;
 export const pendingCount = () => Object.values(Q).reduce((n, q) => n + q.waiting.length + q.inflight.length, 0);
 const notify = () => {
   const n = pendingCount();
-  listeners.forEach((f) => f(n));
+  listeners.forEach((f) => f(n, stuck > 0));
 };
 
 const applyAll = (fns, v) =>
@@ -47,8 +56,10 @@ export function withPending(key, value) {
 }
 
 /** 변경을 줄에 넣는다 → 서버에 쓰고 난 값으로 끝난다(실패하면 그 오류로) */
-export function queueChange(key, online, fn, fallback) {
+// opt.keep = 서버가 답하지 않으면 버리지 않고 될 때까지 다시 보낸다(촬영 화면)
+export function queueChange(key, online, fn, fallback, opt = {}) {
   const q = (Q[key] ||= { waiting: [], inflight: [], run: null });
+  if (opt.keep) q.keep = true;
   const p = new Promise((done, fail) => q.waiting.push({ fn, done, fail }));
   bump(key);
   notify();
@@ -58,18 +69,39 @@ export function queueChange(key, online, fn, fallback) {
 
 async function drain(key, online, fallback) {
   const q = Q[key];
+  const mine = new Set();
+  let miss = 0;
   try {
     while (q.waiting.length) {
-      q.inflight = q.waiting;
-      q.waiting = [];
+      const n = q.only || q.waiting.length;
+      q.only = 0;
+      q.inflight = q.waiting.slice(0, n);
+      q.waiting = q.waiting.slice(n);
       const batch = q.inflight;
       try {
-        const next = await changeKey(key, online, (v) => applyAll(batch.map((x) => x.fn), v), fallback);
+        const next = await changeKey(key, online, (v) => applyAll(batch.map((x) => x.fn), v), fallback, { mine });
+        if (miss) stuck--;
+        miss = 0;
+        mine.clear();
         q.inflight = [];
         bump(key);
         notify();
         batch.forEach((x) => x.done(next));
       } catch (e) {
+        if (q.keep && canRetry(e)) {
+          // 같은 묶음 그대로 다시(들어갔는지 모르는 쓰기를 가려내려면 묶음이 같아야 한다) — 그새 누른 건 다음 묶음으로
+          if (!miss) stuck++;
+          const w = WAIT[Math.min(miss++, WAIT.length - 1)];
+          notify();
+          await new Promise((r) => setTimeout(r, w));
+          q.waiting = [...batch, ...q.waiting];
+          q.inflight = [];
+          q.only = batch.length;
+          continue;
+        }
+        if (miss) stuck--;
+        miss = 0;
+        mine.clear();
         q.inflight = [];
         bump(key);
         notify();
@@ -97,4 +129,15 @@ export function usePending() {
     return () => listeners.delete(setN);
   }, []);
   return n;
+}
+
+/** 서버가 답하지 않아 다시 보내는 중인가 (표시용) */
+export function useStuck() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const f = (n, s) => setOn(!!s && n > 0);
+    listeners.add(f);
+    return () => listeners.delete(f);
+  }, []);
+  return on;
 }

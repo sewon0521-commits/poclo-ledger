@@ -14,7 +14,8 @@ import ShootDays from "./ShootDays";
 import ModelRefsPage from "./ModelRefsPage";
 import DropBoard from "./DropBoard";
 import { clipImages, filesOf } from "../lib/pasteImages";
-import { queueChange, withPending, usePending, saveMark } from "../lib/saveQueue";
+import { queueChange, withPending, usePending, useStuck, saveMark, hasPending } from "../lib/saveQueue";
+import { noteUnsaved, clearUnsaved, adoptUnsaved, beatUnsaved, leftovers, applyDiff } from "../lib/unsaved";
 import { folderIdOf, withChildren, pathName, ordered } from "../lib/reelFolders";
 import { ReelKitCtx } from "../lib/refClips";
 
@@ -234,14 +235,17 @@ function useData(online) {
   const save = (key, set) => async (fn) => {
     set((cur) => {
       try {
-        return fn({ items: cur }).items || cur;
+        const next = fn({ items: cur }).items || cur;
+        if (online && next !== cur) noteUnsaved(key, cur, next); // 저장이 끝날 때까지 바뀐 칸을 이 기기에 (12/23, lib/unsaved)
+        return next;
       } catch {
         return cur;
       }
     });
     tell(key, { fn });
     try {
-      const next = await queueChange(key, online, fn);
+      const next = await queueChange(key, online, fn, undefined, { keep: true });
+      if (!hasPending(key)) clearUnsaved(key);
       const items = withPending(key, next).items || [];
       set(items);
       tell(key, { items });
@@ -1871,9 +1875,50 @@ function ListView({ d, online, vendors, onVendor, dealt, only = "", onOther, ope
   );
 }
 
+// 서버가 멈췄을 때 저장 못 하고 남은 변경 — 새로고침한 뒤에도 살린다 (12/23, lib/unsaved)
+const SAVE_KEYS = ["shoot_items", "shoot_codis", "shoot_refs", "sample_refusals"];
+const SAVE_NAME = { shoot_items: "상품", shoot_codis: "코디", shoot_refs: "레퍼런스", sample_refusals: "샘플 거절" };
+function Leftover({ d }) {
+  const [list, setList] = useState(() => leftovers(SAVE_KEYS, hasPending));
+  if (!list.length || !d.loaded) return null;
+  const how = { shoot_items: d.saveItems, shoot_codis: d.saveCodis, shoot_refs: d.saveRefs, sample_refusals: d.saveRefusals };
+  const drop = () => {
+    list.forEach((x) => clearUnsaved(x.key, x.name));
+    setList([]);
+  };
+  const keep = () => {
+    list.forEach((x) => {
+      adoptUnsaved(x);
+      how[x.key](applyDiff(x.items));
+    });
+    setList([]);
+  };
+  const at = new Date(list[0].at);
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <span className="min-w-0 flex-1">
+        {at.getMonth() + 1}/{at.getDate()} {String(at.getHours()).padStart(2, "0")}:{String(at.getMinutes()).padStart(2, "0")}부터 저장하지 못한 변경이 남아 있어요 — {list.map((x) => `${SAVE_NAME[x.key]} ${x.n}개`).join(" · ")}
+      </span>
+      <button type="button" onClick={keep} className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white">
+        살려서 저장
+      </button>
+      <button type="button" onClick={() => window.confirm("저장하지 못한 변경을 버릴까요? 되돌릴 수 없어요.") && drop()} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs">
+        버리기
+      </button>
+    </div>
+  );
+}
+
 export default function ShootPage({ view, online, vendors = [], onVendor, dealt, reelKit, onOther, openPages = [] }) {
   const d = useData(online);
   const saving = usePending();
+  const stuck = useStuck();
+  // 저장이 밀린 동안 '이 탭이 아직 보내는 중'이라고 적어 둔다
+  useEffect(() => {
+    if (!saving) return undefined;
+    const t = setInterval(() => SAVE_KEYS.forEach(beatUnsaved), 30000);
+    return () => clearInterval(t);
+  }, [saving]);
   // 10/29 스타일링 창이 릴스 기획 라이브러리에서 참고 영상을 고른다 (RefClips.jsx)
   return (
     <ReelKitCtx.Provider value={reelKit || null}>
@@ -1881,9 +1926,10 @@ export default function ShootPage({ view, online, vendors = [], onVendor, dealt,
       {/* 서버 저장이 남아 있으면 작게 (10/27 — 저장은 뒤에서 하니, 끝나기 전에 새로고침·창 닫기 하지 않게. 그땐 브라우저도 한 번 묻는다) */}
       {saving > 0 && (
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-stone-900/85 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg md:left-auto md:right-24 md:translate-x-0">
-          <Loader2 size={12} className="animate-spin" /> 저장 중{saving > 1 ? ` · ${saving}개` : ""}
+          <Loader2 size={12} className="animate-spin" /> {stuck ? `서버가 답하지 않아 ${saving}개가 저장을 기다려요 — 저절로 다시 보내니 이 창을 닫지 마세요` : `저장 중${saving > 1 ? ` · ${saving}개` : ""}`}
         </div>
       )}
+      {online && <Leftover d={d} />}
       {d.msg && (
         <p className="mb-3 flex items-center justify-between rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
           {d.msg}
