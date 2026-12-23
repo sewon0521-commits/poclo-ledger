@@ -387,5 +387,15 @@ export function putRow(w, row, why, at = new Date().toISOString(), by = "ERP") {
   return { ...(w || {}), items: [...next, row], hist: [{ id: `h${Date.now().toString(36)}`, at, by, why, before: [{ id: row.id, row: cur }] }, ...(w?.hist || [])].slice(0, HIST_MAX) };
 }
 
+// 날짜를 바꾸면 메모에 적힌 예전 날짜('밤 입고 → 11/20 출고' · '12/08~10 출고 예정')는 지운다 — 손님 글이 메모의 날짜를 먼저 읽어서(scheduleText) 새 날짜와 엇갈린다. 되돌리기로 돌아옴
+export const clearOldDay = (cur) => (/\d{1,2}\s*\/\s*\d{1,2}/.test(cur?.memo || "") ? { memo: "" } : {});
+
+/** 늦는 주문 화면에서 적은 입고일(12/23) — 상품+색 하나 {code, color, name}. 그 색만 적는다('모든 색' 줄은 그대로). keep = 다른 사이즈 재고 때문에 자동 정리가 바로 지우지 않게 */
+export function putEtaDay(w, { code, color, name }, day, to = "", keep = false) {
+  const cur = (w?.items || []).find((x) => !isAuto(x) && x.code === code && (x.option || "") === color) || null;
+  const what = `${name || code}${color ? ` ${color}` : ""} — ${to > day ? `${md(day)}~${md(to)}` : mdw(day)} 입고`;
+  return editLines(w, [{ code, color, manual: cur }], (l, c) => ({ status: "date", date: day, dateTo: to > day ? to : "", ...clearOldDay(c), ...(keep ? { keep: true } : {}) }), what);
+}
+
 /** +N일 — 지금 날짜가 오늘 이후면 거기서, 지났거나 없으면 오늘에서 */
 export const bumpDate = (cur, n, today) => addDays(cur && cur >= today ? cur : today, n);

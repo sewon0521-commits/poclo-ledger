@@ -10,7 +10,7 @@
 //   inbound_eta · stock             옵션별 거래처 입고 예정 · 넥스트팩 재고
 import { weekdaysAfter, cleanName } from "./orderTrack";
 import { etaFor, scheduleText, codeOf, channelOf, DELAY_TEMPLATE, fillDelay } from "./cs";
-import { etaTo, etaSpan } from "./eta";
+import { colorsOf, etaTo, etaSpan } from "./eta";
 
 export const UNSHIP = ["N10", "N20", "N21", "N22"];
 export const LIST_DAYS = 2; // 결제 다음 날부터 평일 2일↑ = 목록에 (방향성 11/20 — 안내 기준보다 하루 먼저 보이게)
@@ -284,7 +284,9 @@ export function promisedOf(text, today) {
 
 /** 늦는 상품 한 줄 묶음 열쇠 — 상품(고유네임) + 색(옵션 첫 칸). 상품명 뒤 '(12/9~10 순차 출고)' 꼬리표가 달라도 같은 묶음 */
 export const colorOf = (o) => String(o || "").split(",")[0].trim();
-export const groupKeyOf = (l) => `${l.eta?.code || l.n}|${colorOf(l.o)}`;
+/** 묶을 색 — 재고를 나눠 준 결과가 있으면(lib/shipToday, 12/23) 모자란 색, 없으면 옵션 첫 칸 */
+export const waitColorOf = (l) => l.eta?.lack ?? colorOf(l.o);
+export const groupKeyOf = (l) => `${l.eta?.code || l.n}|${waitColorOf(l)}`;
 const TAG_RE = /\s*\(([^)]*(?:순차\s*출고|리오더)[^)]*)\)/;
 /** 상품명에서 '(… 순차 출고)' 꼬리표를 뗀 이름 · 꼬리표 글('12/9~10 순차 출고' — 손님이 보고 산 일정) */
 export const plainName = (n) => String(n || "").replace(TAG_RE, "").trim();
@@ -329,7 +331,7 @@ export function lateStages(list, today) {
     for (const x of rows) {
       const lead = [...x.wait].sort((a, b) => (cnt[groupKeyOf(b)] || 0) - (cnt[groupKeyOf(a)] || 0))[0] || null;
       const key = lead ? groupKeyOf(lead) : "|재고 있음";
-      if (!groups.has(key)) groups.set(key, { key, name: lead ? plainName(lead.n) : "재고는 있는데 아직 안 나간 주문", color: lead ? colorOf(lead.o) : "", line: lead, rows: [] });
+      if (!groups.has(key)) groups.set(key, { key, name: lead ? plainName(lead.n) : "재고는 있는데 아직 안 나간 주문", color: lead ? waitColorOf(lead) : "", line: lead, rows: [] });
       groups.get(key).rows.push({ ...x, lead });
     }
     out[st] = [...groups.values()]
@@ -419,7 +421,9 @@ export const NOTICE_KINDS = [
 ];
 /** 상품 한 줄 → '투톤 후리스 나그랑 티(네이비)' (머리표·꼬리표 뗌) */
 export const itemLabel = (l) => {
-  const c = colorOf(l?.o);
+  // 1+1 은 색이 둘 — 못 나가는 줄은 재고가 모자란 색만(l.lack, shipToday), 나가는 줄은 고른 색 다. 첫 색만 적으면 늦는 게 다른 색일 때 손님 글이 틀림(12/23)
+  const lack = [...new Set((l?.lack || []).map((s) => s.color).filter(Boolean))];
+  const c = (lack.length ? lack : colorsOf(l?.o)).join("·");
   return `${plainName(l?.n || "")}${c ? `(${c})` : ""}`;
 };
 /** 칸 채우기 — 값이 빈 칸은 '(칸)' 그대로 남겨 빨갛게(보내기 막힘) */

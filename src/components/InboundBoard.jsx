@@ -4,7 +4,7 @@ import { changeKey } from "../lib/shoot";
 import { when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { isAuto, etaTo } from "../lib/eta";
-import { editLines, undoHist, dropRows, putRow, bumpDate, weekdayOn, mdw, mdwSpan, vendorEdit, vendorClear } from "../lib/inbound";
+import { editLines, undoHist, dropRows, putRow, bumpDate, clearOldDay, weekdayOn, mdw, mdwSpan, vendorEdit, vendorClear } from "../lib/inbound";
 import { VendorChip, VendorFix } from "./InboundVendor";
 import { useInboundData, useInboundPlan, stockAge } from "../lib/useInbound";
 
@@ -43,8 +43,6 @@ const idOf = (l) => l.manual?.id || `${l.code}|${l.color}`;
 const uniq = (ls) => [...new Map(ls.map((l) => [idOf(l), l])).values()];
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 const nameOf = (l) => `${l.name || l.code}${l.manual && !l.manual.option ? " 모든 색" : l.color ? ` ${l.color}` : ""}`;
-// 날짜를 바꾸면 메모에 적힌 예전 날짜('밤 입고 → 11/20 출고' · '12/08~10 출고 예정')는 지운다 — 손님 글이 메모의 날짜를 먼저 읽어서(scheduleText) 새 날짜와 엇갈린다. 되돌리기로 돌아옴
-const clearOldDay = (cur) => (/\d{1,2}\s*\/\s*\d{1,2}/.test(cur?.memo || "") ? { memo: "" } : {});
 const F = "rounded-lg border border-stone-200 px-2 py-1 text-xs outline-none focus:border-rose-600";
 
 /** +N일 — 세원이 적은 날(지났으면 오늘) 또는 추정에서, 주말이면 월요일 */

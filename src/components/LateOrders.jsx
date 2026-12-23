@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, Copy, Check, ExternalLink, RefreshCw, MessageSquareText, Truck, X, Send, AlertTriangle } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { orderAdminUrl, when } from "../lib/cs";
 import SplitFirst from "./SplitFirst";
-import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice, itemLabel } from "../lib/late";
+import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice } from "../lib/late";
+import { shipPlan, withShip, etaAsks, stockBusy } from "../lib/shipToday";
+import { autoDraft, defaultKind, draftKey, isNpay, noticeVals, pcBlock, queueSends, sendBusy, sendJobs } from "../lib/lateDraft";
+import { stockOf } from "../lib/eta";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
 import { Sheet, SheetHead } from "./ShootBits";
 import LateStages from "./LateStages";
 import { useInboundPlan } from "../lib/useInbound";
-import { vendorEdit, vendorClear } from "../lib/inbound";
+import { vendorEdit, vendorClear, putEtaDay } from "../lib/inbound";
+import { StockBar, ShipTabs, EtaAsk, SendBar, SendSheet } from "./LateShip";
 
 // 12/4 세원 "늦는 주문 화면 일단 변경 진행해봐 지금보다 나은지 한번 보고 진행하자" — 단계별 보기(새) / 예전 표, 기기마다 기억
 const VIEW_KEY = "poclo_late_view";
@@ -25,7 +29,8 @@ const readView = () => {
  * CS 관리 › 늦는 주문 (lib/late.js 머리말 — 11/20 세원 "늦는 주문이 흩어져 있음").
  * 주문 하나에 한 줄: 주문일·며칠째 · 상품·옵션(늦는 옵션) · 입고·출고 예정 · 채널 · 네이버 발송기한 · 손님 안내 여부.
  * 안내 안 한 줄엔 [안내 초안](세원 틀만). 보내기는 없다 — 복사해서 세원이 보내고 '보냈어요', 또는 그 주문의 답할 문의 카드에 초안으로.
- * 네이버페이 주문형은 아래 '네이버페이 발송지연' 칸에서 처리(상세사유가 손님 안내).
+ * 네이버페이 주문형은 아래 '네이버페이 발송지연' 칸에서 처리(상세사유가 손님 안내) — 카페24 문자는 만들지 않는다(12/20 세원).
+ * 12/23 이지어드민 재고를 오래 기다린 주문부터 나눠 줘 오늘 나갈지 계산하고(lib/shipToday) 1차·2차 안내 글을 저절로 만들어 둔다(lib/lateDraft). 보내기는 세원이 고른 것만([고른 N건 보내기]).
  */
 
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
@@ -66,8 +71,9 @@ async function copyText(text) {
 
 /** 이 화면이 읽는 자료 — 화면이 떠 있는 동안 바뀐 키만 다시 */
 // 12/4 delay_drafts = 세원이 고친 안내 글(주문 'o:주문번호' · 묶음 'g:고유네임|색') · delay_send = [보내기] 일감과 결과 · cs_worker = 사무실 PC 가 [보내기]를 아는지(caps delaySend)
-const KEYS = ["orders_track_live", "npay_delay", "delay_sms", "delay_sent_manual", "inbound_eta", "stock", "delay_drafts", "delay_send", "cs_worker", "supply_watch"];
-const EMPTY = { stock: null, delay_drafts: { items: {} }, cs_worker: {} };
+const KEYS = ["orders_track_live", "npay_delay", "delay_sms", "delay_sent_manual", "inbound_eta", "stock", "delay_drafts", "delay_send", "cs_worker", "supply_watch", "ez_stock", "cs_queue", "settle_rules"];
+// 12/23 ez_stock = 이지어드민 재고 읽기 상태(사무실 PC) · cs_queue = 재고 읽기를 맡겼는지 · settle_rules = 세원이 더한 쉬는 날
+const EMPTY = { stock: null, delay_drafts: { items: {} }, cs_worker: {}, ez_stock: null, settle_rules: null };
 function useLateData(online) {
   const [d, setD] = useState({});
   const [done, setDone] = useState([]);
@@ -81,15 +87,21 @@ function useLateData(online) {
     const k1 = `cs_done_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
     const k2 = `cs_done_${prev.getFullYear()}${String(prev.getMonth() + 1).padStart(2, "0")}`;
     Promise.all([k1, k2].map((k) => loadKey(k, online, { items: [] }).catch(() => ({ items: [] })))).then((vs) => alive && setDone(vs.flatMap((v) => v.items || [])));
-    const off1 = onSettingsChange((k) => KEYS.includes(k) && load(k));
-    const offs = KEYS.map((k) => watchKeys([k], () => load(k), 20000));
+    const again = (k) => {
+      if (!KEYS.includes(k)) return;
+      load(k);
+      if (k === "ez_stock") load("stock"); // 재고 읽기가 끝났으면 재고도 바로
+    };
+    const off1 = onSettingsChange(again);
+    const off2 = watchKeys(KEYS, again, 20000);
     return () => {
       alive = false;
       off1();
-      offs.forEach((f) => f());
+      off2();
     };
   }, [online]);
-  return { ...d, done, reload: (k) => loadKey(k, online, k in EMPTY ? EMPTY[k] : { items: [] }).then((v) => setD((s) => ({ ...s, [k]: v }))) };
+  const reload = useCallback((k) => loadKey(k, online, k in EMPTY ? EMPTY[k] : { items: [] }).then((v) => setD((s) => ({ ...s, [k]: v }))), [online]);
+  return { ...d, done, reload };
 }
 
 export default function LateOrders({ online, inbox = [], saveCard, openCard, tx = [], vendors = [] }) {
@@ -145,12 +157,90 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
       /* 무시 */
     }
   };
-  const stages = useMemo(() => lateStages(list, today), [list, today]);
+  // 12/23 재고 나눠 주기 — 출고 전 주문 전부에 오래된 순으로. 그 결과로 '되는/늦는'을 정하고 안내 글을 만든다
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
+  const holidays = D.settle_rules?.holidays;
+  const plan = useMemo(() => (live && D.stock !== undefined ? shipPlan({ rows: live.rows || [], stock: D.stock, today, now, holidays: holidays || [] }) : null), [live, D.stock, today, now, holidays]);
+  const shipList = useMemo(() => withShip(list, plan, { inbound, today }), [list, plan, inbound, today]);
+  const stages = useMemo(() => lateStages(shipList, today), [shipList, today]);
+  const [only, setOnly] = useState(""); // 오늘 다 나감 · 일부만 · 못 나감 거르기
+  const seenStages = useMemo(() => (only ? lateStages(shipList.filter((x) => x.ship.verdict === only), today) : stages), [only, shipList, stages, today]);
+  const savedDrafts = D.delay_drafts?.items;
+  const drafts = useMemo(() => {
+    const busy = sendBusy(D.delay_send, today);
+    return [...stages.first, ...stages.second].flatMap((g) => g.rows).map((x) => ({ x, d: autoDraft(x, { drafts: savedDrafts || {}, busy, today }) }));
+  }, [stages, D.delay_send, savedDrafts, today]);
+  const draftMap = useMemo(() => new Map(drafts.map((o) => [o.x.id, o.d])), [drafts]);
+  const asks = useMemo(() => etaAsks(drafts.map((o) => o.x), plainName, shipList), [drafts, shipList]);
+  const [picks, setPicks] = useState({}); // 손댄 주문만 {주문번호: true/false} — 나머지는 초안의 기본(추정·확인할 것이 있으면 꺼짐)
+  const pickOn = (id) => {
+    const d = draftMap.get(id);
+    return !!d && !d.skip && !d.block.length && (picks[id] ?? d.on);
+  };
+  const chosen = drafts.filter((o) => pickOn(o.x.id));
+  const [sending, setSending] = useState(null); // 확인 창 — 연 때의 고른 주문
+  const ship = {
+    plan,
+    filtered: !!only,
+    draftOf: (id) => draftMap.get(id) || null,
+    on: pickOn,
+    pick: (id) => setPicks((s) => ({ ...s, [id]: !pickOn(id) })),
+    pickMany: (ids, v) => setPicks((s) => ({ ...s, ...Object.fromEntries(ids.map((id) => [id, v])) })),
+  };
+  const saveEta = async (a, day, to) => {
+    setVBusy(true);
+    try {
+      const keep = stockOf(D.stock, a.code, a.color).ok; // 다른 사이즈 재고 때문에 '입고됨'으로 보고 바로 지우지 않게
+      await changeKey("inbound_eta", online, (w) => putEtaDay(w, a, day, to, keep), { items: [] });
+      await D.reload("inbound_eta");
+      setMsg(`${a.name}${a.color ? ` ${a.color}` : ""} 입고일을 적었어요 · 기다리는 주문 ${a.orders}건에 들어갔어요. 입고 예정 탭 '바뀐 것'에서 되돌릴 수 있어요.`);
+    } catch (err) {
+      setMsg(err?.message || "입고일을 저장 못 했어요 · 한 번 더 눌러 주세요.");
+    } finally {
+      setVBusy(false);
+    }
+  };
+  // 이지어드민 재고 새로 읽기 — 사무실 PC 에 맡긴다(같은 일감이 있으면 또 넣지 않음)
+  const [askedAt, setAskedAt] = useState(0);
+  const ezBusy = stockBusy(D.ez_stock, (D.cs_queue?.items || []).some((x) => x.kind === "ez_stock"), askedAt, now);
+  const reload = D.reload;
+  useEffect(() => {
+    if (!ezBusy) return;
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setNow(Date.now());
+      ["ez_stock", "cs_queue", "stock"].forEach((k) => reload(k).catch(() => {}));
+    }, 6000);
+    return () => clearInterval(t);
+  }, [ezBusy, reload]);
+  const askStock = async () => {
+    const job = { id: newId("q"), kind: "ez_stock", at: new Date().toISOString() };
+    try {
+      await changeKey(
+        "cs_queue",
+        online,
+        (v) => {
+          const items = (v || {}).items || [];
+          return items.some((x) => x.kind === "ez_stock") ? { ...(v || {}), items } : { ...(v || {}), items: [...items, job] };
+        },
+        { items: [] },
+      );
+      setAskedAt(Date.now());
+      setNow(Date.now());
+      await D.reload("cs_queue");
+    } catch (e) {
+      setMsg(`맡기지 못했어요 · 다시 눌러 주세요. (${e?.message || e})`);
+    }
+  };
   const urgent = useMemo(() => npayUrgent(D.npay_delay, today), [D.npay_delay, today]);
   // 단계별 보기의 [안내 초안] — 주문 하나({row}) 또는 늦는 상품 묶음({group}: 같은 초안을 묶음 주문 전부에)
   const draftFrom = (a) => {
     if (a.row) return setDraftOf(a.split ? { ...a.row, __split: true } : a.row);
-    const g = a.group;
+    const g = { ...a.group, rows: a.group.rows.filter((x) => !isNpay(x)) }; // 네이버페이 주문엔 문자를 안 보낸다
     setDraftOf({ id: `group:${g.key}`, gkey: g.key, title: `${g.name}${g.color ? " " + g.color : ""}`, head: `${g.name}${g.color ? `(${g.color})` : ""}`, stage: g.rows[0]?.stage, rows: g.rows, lines: g.line ? [g.line] : [], sched: g.line?.eta.sched || "", mixed: g.rows.every((x) => x.mixed), open: [], room: null });
   };
   const shown = list.filter((x) => hitFilter(x, filter));
@@ -174,6 +264,7 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
 
   return (
     <>
+    <StockBar plan={plan} stock={D.stock} ez={D.ez_stock} worker={D.cs_worker} busy={ezBusy} onAsk={askStock} now={now} />
     {live && inbound && D.stock !== undefined && <SplitFirst online={online} live={live} inbound={inbound} stock={D.stock} worker={D.cs_worker} today={today} />}
     <section className="rounded-2xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2">
@@ -223,7 +314,20 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
         <>
           {msg && <p className="mx-4 mb-2 rounded-lg bg-stone-100 px-3 py-1.5 text-xs text-stone-700">{msg}</p>}
           <SendResults v={D.delay_send} />
-          {!live ? <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p> : <LateStages stages={stages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} watch={D.supply_watch?.items || []} vend={vend} />}
+          {!live ? (
+            <p className="px-4 pb-4 text-sm text-stone-400">불러오는 중…</p>
+          ) : (
+            <>
+              {plan?.known && (
+                <>
+                  <ShipTabs list={shipList} plan={plan} value={only} onChange={setOnly} />
+                  <EtaAsk asks={asks} today={today} busy={vBusy} onSave={saveEta} />
+                  <SendBar drafts={drafts} chosen={chosen} onOpen={() => setSending(chosen)} />
+                </>
+              )}
+              <LateStages stages={seenStages} urgent={urgent} onDraft={draftFrom} openCard={openCard} dropManual={dropManual} watch={D.supply_watch?.items || []} vend={vend} ship={ship} />
+            </>
+          )}
         </>
       ) : (
       <>
@@ -262,9 +366,26 @@ export default function LateOrders({ online, inbox = [], saveCard, openCard, tx 
       )}
       </>
       )}
+      {sending && (
+        <SendSheet
+          list={sending}
+          online={online}
+          worker={D.cs_worker}
+          plan={plan}
+          today={today}
+          now={now}
+          onClose={() => setSending(null)}
+          onSent={(t) => {
+            setMsg(t);
+            D.reload("delay_send");
+          }}
+        />
+      )}
       {draftOf && (
         <DraftSheet
-          row={draftOf.rows || draftOf.stage ? draftOf : list.find((x) => x.id === draftOf.id) || draftOf}
+          row={draftOf.rows || draftOf.stage ? draftOf : shipList.find((x) => x.id === draftOf.id) || draftOf}
+          today={today}
+          now={now}
           splitFirst={!!draftOf.__split}
           inbox={inbox}
           online={online}
@@ -448,7 +569,20 @@ function SendResults({ v }) {
     }
   });
   const [now] = useState(() => Date.now());
-  const list = (v?.items || []).filter((x) => !seen.has(x.id) && now - new Date(x.at || 0).getTime() < 12 * 3600e3).slice(-5).reverse();
+  // 12/23 한꺼번에 보내기는 글마다 일감이 따로라 batch 로 묶어 한 줄로 보인다
+  const sums = new Map();
+  for (const x of v?.items || []) {
+    const id = x.batch || x.id;
+    if (seen.has(id) || now - new Date(x.at || 0).getTime() >= 12 * 3600e3) continue;
+    const o = sums.get(id);
+    if (!o) {
+      sums.set(id, { ...x, id });
+      continue;
+    }
+    const live = [o, x].find((y) => ["queued", "running"].includes(y.status));
+    sums.set(id, { ...o, orders: [...(o.orders || []), ...(x.orders || [])], results: [...(o.results || []), ...(x.results || [])], status: live ? live.status : [o, x].some((y) => y.status === "error") ? "error" : "done", error: [...new Set([o.error, x.error].filter(Boolean))].join("; ") });
+  }
+  const list = [...sums.values()].slice(-5).reverse();
   if (!list.length) return null;
   const hide = (id) =>
     setSeen((s) => {
@@ -505,27 +639,7 @@ function headLine(row) {
   return `[포클로] ${plainName(l.n)}${c ? `(${c})` : ""} 배송 안내드려요!`;
 }
 const BLANK_RE = new RegExp(`(${BLANK_SRC})`);
-/** 12/4 문구 칸에 넣을 값 — 묶음은 묶음 상품, 주문 하나는 늦는 상품('·' 로 잇기, skill) · 입고일은 ERP 입고 예정(지났으면 비움 → 빨강) */
-function noticeVals(row) {
-  const un = (row.lines || []).filter((l) => !l.ship);
-  const ready = row.ready || un.filter((l) => l.eta?.stockOk);
-  const wait = row.wait || un.filter((l) => !l.eta?.stockOk);
-  const lead = row.rows ? row.lines?.[0] : row.lead || wait[0] || un[0];
-  const head = row.head || [...new Set((wait.length ? wait : un).map(itemLabel))].join("·");
-  // 늦는 상품이 여럿이면 전부 입고일이 있어야 — 하나라도 비었거나 지났으면 막고(세원에게), 다 있으면 가장 늦은 날
-  const ws = (row.rows ? [lead] : wait.length ? wait : [lead]).filter(Boolean);
-  const bad = ws.filter((l) => !l.eta?.inDay || l.eta.inPast);
-  const latest = ws.filter((l) => l.eta?.inDay && !l.eta.inPast).sort((a, b) => String(a.eta.inBy).localeCompare(String(b.eta.inBy))).pop();
-  const inRaw = bad.length ? bad.map((l) => `${itemLabel(l)} ${l.eta?.inDay ? `${l.eta.inDay} 지남` : "비어 있음"}`).join(", ") : latest?.eta.inDay || "";
-  // 12/6 추정(자동) 날짜가 섞였나 — 초안 창에 '추정'으로 보여 세원이 확인하고 보내게(막지는 않음)
-  const inEst = !bad.length && ws.some((l) => l.eta?.est);
-  return { head, item: head, late: [...new Set(wait.map(itemLabel))].join(", "), ready: [...new Set(ready.map(itemLabel))].join(", "), inDay: bad.length ? "" : latest?.eta.inDay || "", inRaw, inBad: bad.length > 0 || !ws.length, inEst, hasReady: ready.length > 0 && wait.length > 0 };
-}
-const defaultKind = (row, v) => ((row.stage || row.rows?.[0]?.stage) === "second" ? "second" : !row.rows && v.hasReady ? "split" : "wait");
-const draftKey = (row) => (row.rows ? `g:${row.gkey}` : `o:${row.id}`);
-const minutesSince = (iso) => (Date.now() - new Date(iso || 0).getTime()) / 60000;
-
-function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, drafts = {}, worker = {}, onDraftSaved, splitFirst = false }) {
+function DraftSheet({ row, today, now, inbox, online, onClose, saveCard, openCard, onSent, drafts = {}, worker = {}, onDraftSaved, splitFirst = false }) {
   const key = draftKey(row);
   const saved = drafts[key]?.text || null;
   const vals = useMemo(() => noticeVals(row), [row]);
@@ -572,13 +686,13 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
   };
   // 묶음에서 보낼 주문 고르기(기본 전부)
   const [pick, setPick] = useState(() => new Set((row.rows || [row]).map((t) => t.id)));
-  const pcOn = !!worker?.at && minutesSince(worker.at) < 3;
-  const canSend = (worker?.caps || []).includes("delaySend");
+  const npayBlock = !row.rows && isNpay(row) ? "네이버페이 주문은 문자를 보내지 않아요. 아래 '네이버페이 발송지연' 칸에서 처리해 주세요" : ""; // 12/20 세원
   // 12/4 세원 확정: 입고일이 ERP 입고 예정에 비었거나 지났으면 보내지 않는다(1차 ①②) — 입고 예정을 먼저 고친다
   const inBlock = ["split", "wait"].includes(kind) && vals.inBad ? `입고일 확인 필요 — 입고 예정에 적어 주세요 (${vals.inRaw || "비어 있음"})` : "";
   const [hapo, setHapo] = useState(false); // [먼저 보내기] — 이지어드민 합포 제외를 세원·지원이 했는지(skill: 이지어드민은 사람이 누름)
   const hapoBlock = kind === "split" && !row.rows && !hapo ? "이지어드민에서 합포 제외를 먼저 하고 '합포 제외 했어요'를 켜 주세요" : "";
-  const sendBlock = blank ? "빈칸을 채워야 보낼 수 있어요" : inBlock ? inBlock : hapoBlock ? hapoBlock : !pick.size ? "보낼 주문을 골라 주세요" : !canSend ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 보내져요" : !pcOn ? "사무실 PC가 꺼져 있어요" : "";
+  const sendBlock = npayBlock || (blank ? "빈칸을 채워야 보낼 수 있어요" : inBlock || hapoBlock || (!pick.size ? "보낼 주문을 골라 주세요" : pcBlock(worker, now)));
+  const jobIds = useRef(new Map()); // 글 → 일감 번호 — 실패해 다시 눌러도 같은 번호
   const send = async () => {
     if (sendBlock) return;
     const orders = (row.rows || [row]).filter((t) => pick.has(t.id));
@@ -586,12 +700,8 @@ function DraftSheet({ row, inbox, online, onClose, saveCard, openCard, onSent, d
     if (!window.confirm(ask)) return;
     setBusy(true);
     try {
-      const id = newId("dsend");
-      const at = new Date().toISOString();
-      const item = { id, orders: orders.map((t) => t.id), text, title: "[포클로] 배송 안내", by: "ERP", at, status: "queued", key };
-      await changeKey("delay_send", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []).slice(-60), item] }), { items: [] });
-      await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "delay_send", at }] }), { items: [] });
-      onSent(`문자 ${orders.length}건 보내기를 사무실 PC에 맡겼어요 — 1분쯤 뒤 결과가 위에 떠요.`);
+      const r = await queueSends(online, sendJobs(orders.map((t) => ({ id: t.id, text, key })), { ids: jobIds.current }), today);
+      onSent(r.sent ? `문자 ${r.sent}건 보내기를 사무실 PC에 맡겼어요 — 1분쯤 뒤 결과가 위에 떠요.${r.skipped ? ` 이미 맡겼거나 오늘 보낸 ${r.skipped}건은 뺐어요.` : ""}` : "이미 맡겼거나 오늘 문자를 보낸 주문이라 다시 보내지 않았어요.");
       onClose();
     } catch (e) {
       window.alert("맡기지 못했어요 — " + (e?.message || "다시 눌러 주세요"));

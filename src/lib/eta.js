@@ -9,7 +9,9 @@ export const codeOf = (name) => (String(name || "").replace(/^\s*(\[[^\]]*\]\s*)
  *   '네이비' → [네이비] · '백멜란지, 1+1 할인!=그레이' → [백멜란지, 그레이] · '그레이, 1+1 할인!=선택안함' → [그레이]
  *   '블랙, 사이즈=XL, 기모여부=기모 X' → [블랙] · '' → ['']
  */
-export function colorsOf(opt) {
+export const colorsOf = (opt) => [...new Set(piecesOf(opt))];
+/** 한 벌에 드는 장마다 색 — 1+1 로 같은 색을 고르면 두 번('블랙, 1+1 할인!=블랙' → [블랙, 블랙]). 12/23 재고 나눠 주기(lib/shipToday)가 장수를 셀 때 */
+export function piecesOf(opt) {
   const parts = String(opt || "")
     .split(",")
     .map((s) => s.trim())
@@ -20,13 +22,13 @@ export function colorsOf(opt) {
     const m = p.match(/1\+1[^=]*=\s*(.+)$/);
     if (m && !/선택\s*안\s*함/.test(m[1])) out.push(m[1].trim());
   }
-  return [...new Set(out.length ? out : [""])];
+  return out.length ? out : [""];
 }
 /** '블랙, 사이즈=XL' → 'XL' */
 export const sizeOf = (opt) => ((String(opt || "").match(/사이즈\s*=\s*([^,]+)/) || [])[1] || "").trim();
 
 /** 넥스트팩 옵션 '블랙-XL-기모 X' → 색 '블랙' */
-const optColor = (o) => String(o || "").split("-")[0].trim();
+export const optColor = (o) => String(o || "").split("-")[0].trim();
 const nameHas = (name, code) => !!code && (codeOf(name) === code || ` ${String(name || "")} `.includes(` ${code} `));
 
 /**
@@ -73,6 +75,7 @@ export function pickRow(inbound, code, color = "") {
   const rows = (inbound?.items || []).filter((x) => x.code && x.code === code);
   const hitColor = (x) => x.option && (x.option === color || (!!color && String(color).includes(x.option)));
   return (
+    rows.find((x) => !isAuto(x) && x.option && x.option === color) || // 12/23 똑같은 색 줄이 먼저('네이비' 줄이 '멜란지그레이(네이비)' 줄을 가리지 않게)
     rows.find((x) => !isAuto(x) && hitColor(x)) || rows.find((x) => !isAuto(x) && !x.option) || rows.find((x) => isAuto(x) && hitColor(x)) || rows.find((x) => isAuto(x) && !x.option) || null
   );
 }

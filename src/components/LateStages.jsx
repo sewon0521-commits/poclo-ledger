@@ -4,12 +4,15 @@ import { orderAdminUrl, when } from "../lib/cs";
 import { md, plainName, SECOND_DAYS, NOTICE_DAYS, BOARD_DAYS } from "../lib/late";
 import { watchHit } from "../lib/supplyWatch";
 import { VendorChip, VendorFix } from "./InboundVendor";
+import { DraftLine, VerdictChip } from "./LateShip";
+import { isNpay } from "../lib/lateDraft";
 
 /**
  * CS 관리 › 늦는 주문 — 단계별 보기 (12/4 세원 "가독성이 떨어지고 한눈에 안 보인다", 포클로_방향성 창 전달 · lib/late.js lateStages 머리말).
  * 위에서 아래로 할 일 순서: 네이버 발송기한 급한 것(빨간 줄) → 오늘 1차 문자 → 2차 문자 → 안내함·입고 대기(접힘).
  * 칸 안은 늦는 상품(상품+색)마다 묶고 머리에 입고 예정일 — 오래됐거나 지난 값이면 '입고일 확인 필요'(날짜를 지어내지 않음).
  * 12/7 묶음 머리 거래처 단추 — 입고 예정과 같은 거래처 고치기(모든 색 / 이 색만, LateOrders 의 vend).
+ * 12/23 ship = 이지어드민 재고를 나눠 준 결과(lib/shipToday)와 저절로 만든 초안(lib/lateDraft) — 주문마다 판정 칩 · 보낼 주문 체크. 전부 나가는 주문은 '안내 필요 없음'으로 접는다.
  * 보내기는 여기서 안 한다: [안내 초안](세원 틀) → 복사해 세원이 보내고 '보냈어요' · 네이버페이는 아래 '네이버페이 발송지연' 칸에서 세원 [처리].
  */
 
@@ -75,8 +78,10 @@ const STAGES = [
   },
 ];
 
-export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [], vend = null }) {
+export default function LateStages({ stages, urgent = [], onDraft, openCard, dropManual, watch = [], vend = null, ship = null }) {
   const [restOpen, setRestOpen] = useState(false);
+  const [goOpen, setGoOpen] = useState({}); // 단계마다 '안내 필요 없음' 펼침
+  const known = !!ship?.plan?.known;
   // 12/4 '먼저 보낼 수 있는 주문'(넥스트팩 재고가 있는 상품 + 늦는 상품이 섞인 1차 주문)만 보기
   const [onlySplit, setOnlySplit] = useState(false);
   const canSplit = (x) => x.ready?.length > 0 && x.wait?.length > 0;
@@ -90,10 +95,14 @@ export default function LateStages({ stages, urgent = [], onDraft, openCard, dro
       {urgent.length > 0 && <UrgentNpay list={urgent} />}
       {STAGES.map((s) => {
         const all = stages[s.key] || [];
-        const groups = s.key === "first" && onlySplit ? all.map((g) => ({ ...g, rows: g.rows.filter(canSplit) })).filter((g) => g.rows.length) : all;
+        // 재고를 다 받은 주문은 안내가 필요 없다 — 따로 접어 둔다(늦는 상품이 없는 묶음 = line 없음)
+        const goGroup = known && s.key !== "rest" ? all.find((g) => !g.line) : null;
+        const list = goGroup ? all.filter((g) => g !== goGroup) : all;
+        const groups = s.key === "first" && onlySplit ? list.map((g) => ({ ...g, rows: g.rows.filter(canSplit) })).filter((g) => g.rows.length) : list;
         const n = stages.counts?.[s.key] || 0;
         const fold = s.key === "rest";
-        const open = !fold || restOpen;
+        const open = !fold || restOpen || !!ship?.filtered; // 거르는 중이면 접힌 칸도 펼친다
+        const goRows = goGroup && (goOpen[s.key] || (ship.filtered && !groups.length));
         return (
           <section key={s.key} className={"overflow-hidden rounded-2xl border " + s.box}>
             <button
@@ -125,12 +134,30 @@ export default function LateStages({ stages, urgent = [], onDraft, openCard, dro
               (groups.length ? (
                 <div className="space-y-2.5 bg-white p-2.5 sm:p-3">
                   {groups.map((g) => (
-                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} watch={watch} vend={vend} />
+                    <Group key={g.key} g={g} stage={s.key} onDraft={onDraft} openCard={openCard} dropManual={dropManual} watch={watch} vend={vend} ship={ship} />
                   ))}
                 </div>
-              ) : (
-                <p className="bg-white px-4 py-3 text-sm text-stone-500">{s.key === "first" ? "오늘 1차로 보낼 주문이 없어요." : s.key === "second" ? "2차로 보낼 주문이 없어요." : "없어요."}</p>
+              ) : goGroup ? null : (
+                <p className="bg-white px-4 py-3 text-sm text-stone-500">{ship?.filtered ? "여기에 해당하는 주문이 없어요." : s.key === "first" ? "오늘 1차로 보낼 주문이 없어요." : s.key === "second" ? "2차로 보낼 주문이 없어요." : "없어요."}</p>
               ))}
+            {goGroup && (
+              <div className="border-t border-stone-100 bg-white">
+                <button type="button" aria-expanded={!!goRows} onClick={() => setGoOpen((v) => ({ ...v, [s.key]: !goRows }))} className="flex w-full items-center gap-1.5 px-4 py-2.5 text-left text-sm text-stone-600 hover:bg-stone-50">
+                  <Check size={14} className="shrink-0 text-emerald-700" />
+                  <span>
+                    안내 필요 없음 · {ship.plan.isToday ? "오늘 나감" : "다음 출고일에 나감"} <b className="tabular-nums">{goGroup.rows.length}건</b>
+                  </span>
+                  <ChevronDown size={14} className={"ml-auto shrink-0 " + (goRows ? "rotate-180" : "")} />
+                </button>
+                {goRows && (
+                  <ul className="divide-y divide-stone-100 border-t border-stone-100">
+                    {goGroup.rows.map((x) => (
+                      <Row key={x.id} x={x} stage={s.key} onDraft={(o = {}) => onDraft({ row: x, ...o })} openCard={openCard} dropManual={dropManual} watch={watch} ship={ship} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </section>
         );
       })}
@@ -170,13 +197,17 @@ function UrgentNpay({ list }) {
   );
 }
 
-function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
+function Group({ g, stage, onDraft, openCard, dropManual, watch, vend, ship }) {
   const [copied, setCopied] = useState(false);
   const [vOpen, setVOpen] = useState(false);
   const vl = vend?.lineOf(g) || null; // 입고 예정 줄(같은 상품+색) — 거래처·고친 거래처
   const e = g.line?.eta;
   const sched = e ? e.sched || (e.tone === "ok" ? "" : e.label) : "";
-  const canDraft = stage !== "rest" || g.rows.some((x) => ["need", "watch", "board"].includes(x.state) || x.stale);
+  // 묶음 초안은 문자라 네이버페이 주문은 빼고 센다(12/20 세원 — 네이버는 발송지연만)
+  const sms = g.rows.filter((x) => !isNpay(x));
+  const canDraft = sms.length > 1 && (stage !== "rest" || sms.some((x) => ["need", "watch", "board"].includes(x.state) || x.stale));
+  const able = g.rows.filter((x) => ship?.draftOf(x.id)?.block?.length === 0).map((x) => x.id); // 보낼 수 있는 초안
+  const allOn = able.length > 0 && able.every((id) => ship.on(id));
   const copyIds = async () => {
     const ok = await copyText(g.rows.map((x) => x.id).join(String.fromCharCode(10)));
     setCopied(ok);
@@ -185,7 +216,7 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
   return (
     <div className="rounded-xl border border-stone-200">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5 border-b border-stone-100 px-3 py-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-bold text-stone-900">{g.name}</span>
             {g.color && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{g.color}</span>}
@@ -216,11 +247,16 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
             })()}
           </div>
         </div>
-        <div className="flex shrink-0 gap-1.5">
+        <div className="flex max-w-full flex-wrap gap-1.5">
+          {able.length > 1 && (
+            <button type="button" aria-pressed={allOn} onClick={() => ship.pickMany(able, !allOn)} className="rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold text-stone-600 hover:border-stone-300">
+              {allOn ? "모두 풀기" : `${able.length}건 고르기`}
+            </button>
+          )}
           <button type="button" onClick={copyIds} className="flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold text-stone-600 hover:border-stone-300" title="카페24 문자 보낼 때 주문번호를 한 번에">
             {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "복사했어요" : `주문번호 ${g.rows.length}개 복사`}
           </button>
-          {canDraft && g.rows.length > 1 && (
+          {canDraft && (
             <button type="button" onClick={() => onDraft({ group: g })} className="flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">
               <MessageSquareText size={12} /> 묶음 초안
             </button>
@@ -242,7 +278,7 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
       )}
       <ul className="divide-y divide-stone-100">
         {g.rows.map((x) => (
-          <Row key={x.id} x={x} stage={stage} onDraft={(o = {}) => onDraft({ row: x, ...o })} openCard={openCard} dropManual={dropManual} watch={watch} />
+          <Row key={x.id} x={x} stage={stage} onDraft={(o = {}) => onDraft({ row: x, ...o })} openCard={openCard} dropManual={dropManual} watch={watch} ship={ship} />
         ))}
       </ul>
     </div>
@@ -250,33 +286,42 @@ function Group({ g, stage, onDraft, openCard, dropManual, watch, vend }) {
 }
 
 function RestChip({ x }) {
-  if (x.state === "done") {
-    const onlyNpay = x.place === "네이버페이" && x.contacts.filter((c) => c.kind === "notice").every((c) => /발송지연/.test(c.via));
+  // 12/23 네이버페이 '카페24 문자 기록 없음' 칩은 뺌 — 12/20 세원부터 네이버는 발송지연(톡톡)만, 카페24 문자는 안 보낸다
+  if (x.state === "done")
     return (
-      <>
-        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800" title={x.notice.note}>
-          {x.notice.by === "ERP 보내기" ? `${md(x.notice.on)} ${hm(x.notice.on)} 문자 보냄` : `${x.notice.via} ${md(x.notice.on)} 안내함`}
-        </span>
-        {onlyNpay && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800" title="세원 규칙: 네이버 발송지연 건 날 카페24 문자도">카페24 문자 기록 없음</span>}
-      </>
+      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800" title={x.notice.note}>
+        {x.notice.by === "ERP 보내기" ? `${md(x.notice.on)} ${hm(x.notice.on)} 문자 보냄` : `${x.notice.via} ${md(x.notice.on)} 안내함`}
+      </span>
     );
-  }
   if (x.state === "planned") return <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">{x.planned.via} · {x.planned.note}</span>;
   if (x.state === "board") return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600" title="상품명 리오더 꼬리표(순차 출고)를 보고 산 주문 — 세원 11/11">리오더 안내 보고 주문 · {md(x.boardUntil)} 지나면 1차</span>;
   return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600">아직 평일 {x.days}일째</span>;
 }
 
-function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
+/** 못 나가는 상품 뒤 글 — '입고 12/28, 앞에 3장' (1+1 이면 모자란 색도) */
+function lackText(l) {
+  const e = l.eta;
+  const day = e.inDay ? (e.inPast ? "입고일 지남" : `입고 ${e.inDay}${e.est ? " 추정" : ""}`) : "입고일 모름";
+  const who = l.go?.opts.length > 1 || l.o.includes("1+1") ? `${l.go.short.map((o) => o.color).filter(Boolean).join("·")} ` : "";
+  return `${who}${day}${l.go?.ahead ? `, 앞에 ${l.go.ahead}장` : ""}`;
+}
+
+function Row({ x, stage, onDraft, openCard, dropManual, watch = [], ship = null }) {
   const [open, setOpen] = useState(false);
   const np = x.np;
-  const naver = x.place === "네이버페이";
-  const npayTodo = naver && np && !np.done && !np.sched;
+  const naver = isNpay(x);
+  const plan = ship?.plan;
+  const known = !!x.ship && x.ship.verdict !== "unknown";
+  const d = ship?.draftOf(x.id) || null;
+  const pickable = !!d && !d.skip && !d.block.length;
+  const npayTodo = naver && (np ? !np.done && !np.sched : stage !== "rest");
   const contacts = x.contacts.filter((c) => c.kind !== "room");
-  const canDraft = stage !== "rest" || ["need", "watch", "board"].includes(x.state) || !!x.stale;
+  const canDraft = !naver && (stage !== "rest" || ["need", "watch", "board"].includes(x.state) || !!x.stale); // 네이버페이는 문자를 만들지 않는다
   const shipped = x.lines.filter((l) => l.ship);
   return (
     <li className="px-3 py-2">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
+        {pickable && <input type="checkbox" checked={ship.on(x.id)} onChange={() => ship.pick(x.id)} aria-label={`${x.id} 안내 문자 보낼 주문`} className="mt-0.5 h-5 w-5 shrink-0 accent-rose-700" />}
         <div className="min-w-0 flex-1 space-y-1">
           {/* 주문 */}
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
@@ -292,6 +337,7 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
               {x.id}
             </a>
             <span className={"rounded-md px-1.5 py-px text-[11px] font-semibold ring-1 ring-inset " + (PLACE_TONE[x.place] || PLACE_TONE.카페24)}>{x.place === "네이버페이" ? "네이버" : x.place}</span>
+            {known && <VerdictChip ship={x.ship} plan={plan} />}
             {np &&
               (np.done ? (
                 <span className="text-[11px] text-emerald-700">발송지연 처리함</span>
@@ -306,7 +352,7 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
             {x.ready.length > 0 && (
               <span className="flex flex-wrap items-center gap-1">
-                <span className="font-semibold text-emerald-700">먼저 보낼 수 있음</span>
+                <span className="font-semibold text-emerald-700">{known ? "나감" : "먼저 보낼 수 있음"}</span>
                 {x.ready.map((l, i) => (
                   <span key={i} className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-emerald-900 ring-1 ring-emerald-200 ring-inset">
                     {plainName(l.n)} {l.o && <b className="font-semibold">{l.o.split(",")[0]}</b>}
@@ -317,12 +363,12 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
             )}
             {x.wait.length > 0 && (
               <span className="flex flex-wrap items-center gap-1">
-                <span className="font-semibold text-rose-700">늦는 상품</span>
+                <span className="font-semibold text-rose-700">{known ? "못 나감" : "늦는 상품"}</span>
                 {x.wait.map((l, i) => (
                   <span key={i} className={"rounded-md px-1.5 py-0.5 ring-1 ring-inset " + (x.lead && l === x.lead ? "bg-rose-50 text-rose-900 ring-rose-200" : "bg-white text-stone-700 ring-stone-200")} title={l.eta.check || l.eta.label}>
                     {plainName(l.n)} {l.o && <b className="font-semibold">{l.o.split(",")[0]}</b>}
                     {l.q > 1 ? ` ×${l.q}` : ""}
-                    {l !== x.lead && <span className="ml-1 text-[10px] text-stone-500">{l.eta.check ? "입고일 확인 필요" : l.eta.sched || l.eta.label}</span>}
+                    {l.go ? <span className="ml-1 text-[11px] text-stone-500 tabular-nums">({lackText(l)})</span> : l !== x.lead && <span className="ml-1 text-[10px] text-stone-500">{l.eta.check ? "입고일 확인 필요" : l.eta.sched || l.eta.label}</span>}
                   </span>
                 ))}
               </span>
@@ -336,6 +382,7 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
           })()}
           {/* 안내 */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {d && <DraftLine x={x} d={d} plan={plan} />}
             {stage === "second" && x.firstNotice && (
               <span className="text-[11px] text-stone-600">
                 1차 <b className="font-semibold">{x.firstNotice.via}</b> {md(x.firstNotice.on)}
@@ -356,13 +403,13 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
           </div>
         </div>
         {/* 버튼 */}
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <div className="flex shrink-0 flex-col items-end gap-1 max-sm:w-full max-sm:flex-row max-sm:justify-end">
           {npayTodo && (
             <button type="button" onClick={goNpay} className="flex items-center gap-1 rounded-lg border border-green-300 px-2.5 py-1.5 text-xs font-semibold text-green-800 hover:bg-green-50">
               <Truck size={12} /> 발송지연 칸
             </button>
           )}
-          {stage === "first" && x.ready.length > 0 && x.wait.length > 0 && (
+          {stage === "first" && !naver && x.ready.length > 0 && x.wait.length > 0 && (
             <button type="button" onClick={() => onDraft({ split: true })} title="되는 상품 먼저 — 이지어드민 합포 제외(세원·지원) 뒤 문구 ① 보내기" className="flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
               <Truck size={12} /> 먼저 보내기
             </button>
@@ -371,7 +418,7 @@ function Row({ x, stage, onDraft, openCard, dropManual, watch = [] }) {
             <button
               type="button"
               onClick={() => onDraft()}
-              className={"flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (stage === "rest" ? "border border-stone-200 text-stone-600 hover:border-rose-300" : "bg-rose-700 text-white hover:bg-rose-800")}
+              className={"flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold " + (stage === "rest" || d?.skip ? "border border-stone-200 text-stone-600 hover:border-rose-300" : ship ? "border border-rose-200 text-rose-700 hover:bg-rose-50" : "bg-rose-700 text-white hover:bg-rose-800")}
             >
               <MessageSquareText size={12} /> 안내 초안
             </button>
