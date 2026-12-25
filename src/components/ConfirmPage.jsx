@@ -165,6 +165,32 @@ function Media({ card, srcOf, pick, onPick, onBig }) {
   );
 }
 
+/** 견줘 볼 신마 사진 — 올린 사진 바로 아래 작은 줄. 누르면 크게, 옆으로 밀어 넘긴다 */
+function Refs({ refs, onOpen }) {
+  const [bad, setBad] = useState({});
+  const shown = refs.urls.map((u, i) => [u, i]).filter(([u]) => !bad[u]);
+  if (!shown.length) return null;
+  return (
+    <div className="mt-4 rounded-xl bg-stone-100 px-3 pt-2.5 pb-3" data-refs>
+      <p className="mb-2 flex items-baseline gap-2 text-sm">
+        <b className="text-stone-800">
+          {refs.label} {refs.urls.length}장
+        </b>
+        <span className="text-stone-500">누르면 크게 보여요</span>
+      </p>
+      <ul className="-mx-3 flex snap-x scroll-px-3 gap-2 overflow-x-auto px-3">
+        {shown.map(([u, i]) => (
+          <li key={u} className="w-[30%] max-w-40 shrink-0 snap-start @3xl:w-28">
+            <button type="button" onClick={() => onOpen(i)} aria-label={`${refs.label} ${i + 1}번 크게 보기`} className="block w-full cursor-zoom-in overflow-hidden rounded-lg bg-white">
+              <img src={u} alt="" loading="lazy" onError={() => setBad((b) => ({ ...b, [u]: true }))} className="block aspect-[3/4] w-full object-cover" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** 어디에 올라가는지 — 손님에게 보이는 카드는 눈에 띄게, 비었으면 노랗게 */
 function Where({ card }) {
   if (card.public && !card.where)
@@ -195,7 +221,7 @@ function Where({ card }) {
   );
 }
 
-function Card({ card, srcOf, now, busy, onAnswer, onBig }) {
+function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
   const [pick, setPick] = useState("");
   const [option, setOption] = useState("");
   const [text, setText] = useState("");
@@ -230,6 +256,7 @@ function Card({ card, srcOf, now, busy, onAnswer, onBig }) {
         {card.media.length > 0 && (
           <div className="min-w-0 @3xl:col-start-1 @3xl:row-span-2 @3xl:row-start-1">
             <Media card={card} srcOf={srcOf} pick={pick} onPick={setPick} onBig={(m) => onBig(card, m)} />
+            {card.refs && <Refs refs={card.refs} onOpen={(i) => onRef(card, i)} />}
           </div>
         )}
 
@@ -391,6 +418,7 @@ export default function ConfirmPage({ q }) {
     const same = card.media.filter((x) => x.type === m.type && srcOf(x));
     setBig({ type: m.type, at: Math.max(0, same.findIndex((x) => x.id === m.id)), list: same.map((x) => ({ src: srcOf(x), title: x.label || card.title })) });
   };
+  const onRef = (card, i) => setBig({ type: "image", at: i, list: card.refs.urls.map((src) => ({ src })) });
   const closeBig = useCallback(() => setBig(null), []);
 
   const justLine = lastCard && (
@@ -428,7 +456,7 @@ export default function ConfirmPage({ q }) {
         {open.map((c) => (
           <div key={c.id} className="flex flex-col gap-4">
             {lastBefore === c.id && justLine}
-            <Card card={c} srcOf={srcOf} now={now} busy={busy} onAnswer={onAnswer} onBig={onBig} />
+            <Card card={c} srcOf={srcOf} now={now} busy={busy} onAnswer={onAnswer} onBig={onBig} onRef={onRef} />
           </div>
         ))}
         {!lastBefore && justLine}

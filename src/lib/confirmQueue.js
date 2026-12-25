@@ -3,11 +3,15 @@
 // 저장: settings confirm_queue = {items:[card]}
 //   card = {id, kind, title, line, where, public, from, at,
 //           media:[{id, type:"image"|"video", url | photo(ERP 사진 보관 이름), label, w, h}], choose, options:[{id, label}],
+//           refs:{label, photos:[신마 사진]} — 견줘 볼 사진(12/26 세원 "디테일 컷 확인할때 신마 사진들도 띄워서 보여줘. 폰으로 볼때 촬영 탭으로 왔다갔다해야돼서").
+//             photos = ERP 상품(shoot_items)의 photos 그대로('~images/…' 또는 https 주소). confirm_card.py add --item 이 넣는다,
 //           status:"open"|"ok"|"fix"|"answered", answer:{pick, option, text, at, by}, taken}
 //   카드는 다른 창이 poclo-cafe24/confirm_card.py 로 넣고(add) 답을 읽어 간다(answers → take). 14일 지난 카드를 지우는 것도 그쪽(사진 파일까지 지워야 해서).
 // ⛔ 이 화면은 답을 적기만 한다 — 카페24·인스타에 올리는 일은 없다. OK 는 그 카드 하나에만(전체 OK 없음).
 // ⛔ 손님에게 보이는 카드(public)는 어디에 올라가는지(where)가 비면 OK 가 안 된다(answerCard 에서도 막는다).
 // 아래 바꾸기 함수는 changeKey 가 여러 번 부를 수 있어 순수하게 둔다. 저장된 카드에 모르는 칸이 있으면 그대로 남긴다.
+import { photoUrl } from "./sinsang";
+
 export const KEY = "confirm_queue";
 export const EMPTY = { items: [] };
 export const QUESTION = "질문";
@@ -34,6 +38,7 @@ export function normCard(x) {
   const options = list(x.options)
     .map((o, i) => (typeof o === "string" ? { id: `o${i + 1}`, label: str(o) } : { id: str(o?.id) || `o${i + 1}`, label: str(o?.label) }))
     .filter((o) => o.label);
+  const refs = list(x.refs?.photos).map((p) => str(photoUrl(p))).filter((u) => u.startsWith("https://"));
   const a = x.answer && typeof x.answer === "object" ? x.answer : null;
   return {
     id: str(x.id),
@@ -47,6 +52,7 @@ export function normCard(x) {
     media,
     choose: !!x.choose && str(x.kind) !== QUESTION,
     options,
+    refs: refs.length ? { label: str(x.refs.label) || "신마 사진", urls: refs } : null,
     status: STATUS.includes(x.status) ? x.status : "open",
     answer: a && { pick: str(a.pick), option: str(a.option), text: str(a.text), at: str(a.at), by: str(a.by) },
     taken: str(x.taken),
