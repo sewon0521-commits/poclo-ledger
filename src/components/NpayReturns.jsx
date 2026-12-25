@@ -4,7 +4,7 @@ import { loadKey, changeKey, onSettingsChange, watchKeys, photoUrls } from "../l
 import { BigSlides } from "./ContentBits";
 import { when } from "../lib/cs";
 import { newId } from "../lib/id";
-import { npMatch } from "../lib/returns";
+import { firstShip, npMatch } from "../lib/returns";
 
 /**
  * CS 관리 › 반품·교환 맨 위 — 네이버페이 반품 수거완료 확인 (11/28 세원 방향성 창).
@@ -38,12 +38,17 @@ const feeHowShort = (h) => String(h || "").replace(/\s*\(.*\)\s*$/, "").trim();
 const isDeduct = (r) => /공제/.test(r.feeHow || "");
 /** 반품비를 손님이 판매자에게 따로 보내는 방식(공제가 아님) */
 const isDirect = (r) => !!r.fee && /송금|직접|계좌|입금/.test(r.feeHow || "");
-/** 환불 예정(대략) — 주문 금액에서 공제 반품비·기타 반품비를 뺀다 */
+/**
+ * 환불 예정(대략) — 상품 금액에서 공제 반품비·기타 반품비를 뺀다.
+ * 12/25 네이버 건별 정산내역으로 확인: 7만 원 미만 전체 반품은 처음 낸 배송비 3,000원도 돌려주고 왕복 7,000원을 뺀다(반품비 7,000 = 전체 반품일 때만).
+ *   처음 낸 배송비(shipBack)는 returns_live 같은 주문에서(withShip) — 무료배송 주문·부분 반품은 0.
+ */
 function refundOf(r) {
   if (!r.amount) return null;
   const fee = isDeduct(r) ? Number(r.feeBilled ?? r.fee ?? 0) : 0;
   const etc = Number(r.etcFee || 0);
-  return { total: r.amount - fee - etc, fee, etc };
+  const ship = fee === 7000 ? Number(r.shipBack || 0) : 0;
+  return { total: r.amount + ship - fee - etc, fee, etc, ship };
 }
 /** 넥스트팩 양품화 완료 — 상태 글에 '양품'이 있고 불량·보류가 아님 ('수거완료'·'반품완료'만으로는 아님) */
 const npYang = (np) => !!np && /양품/.test(np.stat || "") && !/불량|보류/.test(np.stat || "") && np.grade !== "bad" && np.grade !== "hold";
@@ -56,6 +61,12 @@ function npBlock(r) {
   if (np.grade === "bad" || /불량/.test(st)) return `넥스트팩 ${st} — 불량 판정이라 단추를 꺼 뒀어요(넥스트팩·손님과 먼저 정리)`;
   if (np.grade === "hold" || /보류/.test(st)) return `넥스트팩 ${st} — 보류예요, 양품 되면 켜져요`;
   return `넥스트팩 ${st} — 아직 양품화 전이에요, 양품 되면 켜져요`;
+}
+/** 처음 낸 배송비를 네이버가 돌려주나 — 카페24 같은 주문(mno)이 배송비를 냈고 전체 반품(남는 상품 0)일 때만 */
+function withShip(r, liveRows) {
+  const o = String(r.orderNo || "");
+  const live = o && liveRows.find((x) => x.kind === "R" && String(x.mno || "") === o);
+  return live && !(Number(live.keep) > 0) ? { ...r, shipBack: firstShip(live) } : r;
 }
 /**
  * 12/4 넥스트팩 줄을 PC 가 못 맞췄으면(np 없음) 화면에서 한 번 더 — 11/28 새 '반품 내역' 뒤로 PC 가 줄을 잘못 읽어(주문번호 없음 · 상품 '이름반품')
@@ -163,7 +174,7 @@ export default function NpayReturns({ online }) {
     if (!keySig) return;
     photoUrls(keySig.split(","), online).then(setPurls).catch(() => {});
   }, [keySig, online]);
-  const rows = [...(v?.rows || [])].map((r) => withNp(r, npv?.rows || [], live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
+  const rows = [...(v?.rows || [])].map((r) => withShip(withNp(r, npv?.rows || [], live?.rows || []), live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
   const sec = { ok: [], check: [], pickup: [], done: [] };
   for (const r of rows) sec[sectionOf(r)].push(r);
   sec.done.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
@@ -345,7 +356,7 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
     `사유 ${r.reason || "없음"}`,
     `반품비 ${r.fee ? won(r.feeBilled ?? r.fee) : "0원"}${r.feeHow ? ` ${feeHowShort(r.feeHow)}` : ""}`,
     `넥스트팩 ${np ? `${np.stat || ""}${npOk && !/양품/.test(np.stat || "") ? "·양품" : ""}${np.on ? `(${md(np.on)})` : ""}` : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}`,
-    refund ? `환불 예정 약 ${won(refund.total)}${refund.fee || refund.etc ? ` (주문 ${won(r.amount)}${refund.fee ? ` − 반품비 ${won(refund.fee)}` : ""}${refund.etc ? ` − 기타 ${won(refund.etc)}` : ""})` : ""}` : "",
+    refund ? `환불 예정 약 ${won(refund.total)}${refund.fee || refund.etc ? ` (상품 ${won(r.amount)}${refund.ship ? ` + 처음 배송비 ${won(refund.ship)}` : ""}${refund.fee ? ` − 반품비 ${won(refund.fee)}` : ""}${refund.etc ? ` − 기타 ${won(refund.etc)}` : ""})` : ""}` : "",
   ].filter(Boolean);
   return (
     <li className={"rounded-xl border border-l-4 border-stone-200 bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] " + (BAR[r.verdict] || BAR.pickup)}>

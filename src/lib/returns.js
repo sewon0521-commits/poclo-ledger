@@ -140,6 +140,23 @@ const claimAmount = (r) => (r.items || []).reduce((s, it) => s + (Number(it.p) |
  */
 export const FREE_SHIP = 70000;
 export const RETURN_ADDR = "경기도 남양주시 진건읍 배양리 513-1, 2층";
+/** 주문 때 낸 배송비 — 카페24 배송비 칸은 '반품 처리'를 하면 반품 배송비가 더해져서(3,000 → 7,000) 그만큼 뺀다 (12/25) */
+export const firstShip = (r) => Math.max(0, (Number(r.fee) || 0) - (Number(r.retFee) || 0));
+/**
+ * 카페24 '반품 처리'에서 환불액에서 뺄 돈 — 12/25 세원 "환불하러 가기 누를때마다 이 사람이 70000원 이상 샀는지 주문번호를 눌러보면서 확인하고 있거든? 이거 그냥 얼마 빼면 되는지 바로 보이게"
+ *  주문 때 배송비를 냈으면 4,000 · 무료배송이었으면 7,000 · 불량·오배송 0. deduct 가 null 이면 사람이 볼 것(check).
+ */
+export function deductOf(r, cls, remote = r.remote) {
+  const c = cls || r.cls || "change";
+  if (c !== "change") return { deduct: 0, why: `${CLS[c] || c} — 배송비는 포클로가 내요`, check: "" };
+  const ship = firstShip(r);
+  const keep = Number(r.keep) || 0;
+  const total = Number(r.total) || 0;
+  if (remote) return { deduct: null, why: "", check: "도서·산간 주문이라 배송비가 달라요" };
+  if (ship > 0) return { deduct: 4000, why: `주문 때 배송비 ${won(ship)}을 냈어요 (${won(total)} 구매)`, check: "" };
+  if (keep >= FREE_SHIP) return { deduct: null, why: "", check: `무료배송 주문인데 남는 상품이 ${won(keep)} — 무료배송이 그대로라 4,000원일 수도 있어요` };
+  return { deduct: 7000, why: `무료배송으로 받았어요 (${won(total)} 구매${keep > 0 ? ` · 반품 뒤 ${won(keep)} 남음` : ""})`, check: "" };
+}
 export function feeOf(r, cls) {
   const c = cls || r.cls || "change";
   const notes = [];
@@ -163,6 +180,10 @@ export function feeOf(r, cls) {
         amount = 4000;
         why = `7만 원 미만(${won(total)}) 전체 반품 — 반품 배송비 4,000원`;
       }
+    } else if (firstShip(r) > 0) {
+      // 12/25 처음 배송비를 낸 주문의 부분 반품은 4,000(처음 3,000 + 4,000 = 왕복 7,000) — 세원이 실제로 이렇게 뺀다
+      amount = 4000;
+      why = `부분 반품(${won(claim)}) · 주문 때 배송비 ${won(firstShip(r))}을 냈어요 — 반품 배송비 4,000원`;
     } else {
       amount = 7000;
       why = `부분 반품(${won(claim)}) · 남은 금액 ${won(keep)} — 7,000원`;
@@ -275,7 +296,13 @@ export function payWay(x, method = "") {
   const refund = (x.items || []).reduce((s, it) => s + (Number(it.pay) || 0), 0);
   const after = refund > 0 ? refund - x.fee.amount : 0;
   if (x.kind === "E") return { mode: "exch", label: "교환 배송비 따로 받기", text: `교환은 빼 줄 환불금이 없어요 — 왕복 ${won(x.fee.amount)} 받는 방법은 세원이 정해요${name ? ` (결제: ${name})` : ""}` };
-  if (x.channel === "네이버페이") return { mode: "naver", label: "네이버페이에서 차감", text: `반품 배송비 ${won(x.fee.amount)}은 네이버페이가 환불금에서 빼요 — 문자 필요 없음` };
+  if (x.channel === "네이버페이")
+    return {
+      mode: "naver",
+      label: "네이버페이에서 차감",
+      // 12/25 정산내역 확인 — 7만 미만 전체 반품은 네이버가 처음 배송비 3,000원을 돌려주고 왕복 7,000원을 한 번에 뺀다
+      text: x.fee.amount === 4000 && !(Number(x.keep) > 0) ? "네이버페이 화면엔 7,000원으로 나와요 — 처음 낸 배송비 3,000원을 같이 돌려줘서 손님이 더 내는 돈은 4,000원이에요" : `반품 배송비 ${won(x.fee.amount)}은 네이버페이가 환불금에서 빼요 — 문자 필요 없음`,
+    };
   if (BANK.test(pm) || /무통장|계좌|가상계좌/.test(name))
     return {
       mode: "sms",
@@ -310,20 +337,17 @@ export function c24Of(x) {
   }
   if (x.cc && /^R(1\d|2\d)$/.test(x.s || "")) {
     const g = x.np?.grade || "";
-    const keep = Number(x.keep) || 0;
     let deduct = null;
     let why = "";
     let check = "";
+    const d = x.deduct;
     if (x.cls !== "change") check = `${CLS[x.cls] || x.cls} 사유 — 차감 없이(포클로 부담) 세원이 카페24에서`;
     else if (g === "bad" || g === "hold") check = `넥스트팩 ${x.np?.stat || "불량·보류"} — 세원 확인 필요`;
     else if (x.remote) check = "도서·산간 주문 — 배송비가 달라서 세원 확인 필요";
-    else if (x.shipPaid > 0) {
-      deduct = 4000;
-      why = `주문 때 배송비 ${won(x.shipPaid)}를 냈어요 → 반품 배송비 4,000원`;
-    } else if (keep >= FREE_SHIP) check = `무료배송 주문인데 남는 상품이 ${won(keep)} — 무료배송이 그대로라 4,000원일 수도 있어요(세원 확인)`;
+    else if (d.deduct == null) check = `${d.check}(세원 확인)`;
     else {
-      deduct = 7000;
-      why = keep > 0 ? `무료배송 주문 · 부분 반품(남는 상품 ${won(keep)}) → 왕복 7,000원` : "무료배송 주문 반품 → 왕복 7,000원";
+      deduct = d.deduct;
+      why = `${d.why} → ${won(d.deduct)}`;
     }
     out.process = { ready: g === "good" && npGood(x.np), stat: x.np?.stat || "", deduct, why, check }; // 12/4 '수거완료'(PC 는 good)는 양품 아님
   }
@@ -355,9 +379,9 @@ export function refundOf(x) {
   const pvTotal = x.c24Job?.refund?.preview?.total;
   const amount = step3 ? (pvTotal != null ? pvTotal : null) : paid > 0 ? paid - deduct : null;
   const how = step2
-    ? `카페24 '반품 처리'에서 ${deduct ? `환불액에서 ${won(deduct)} 차감 → ` : ""}[확인] → 주문상세에서 결제 취소`
+    ? `카페24 '반품 처리'에서 ${deduct ? `환불액에서 ${won(deduct)} 차감 → ` : ""}[확인]${(x.pm || []).every((q) => REFUND_PAY_OK.includes(q)) && x.pay?.mode !== "sms" ? "까지만 하면 돼요 — 환불은 맨 위 '환불 마무리'에서" : " → 환불은 직접(계좌 입금)"}`
     : step3
-      ? `반품 처리는 됐어요 — [환불 처리]로 수거완료 → 환불(카드 결제 취소)까지, 아니면 카페24에서 직접${pvTotal == null ? " · 금액은 미리보기에서(쿠폰 회수·반품 배송비 반영)" : ""}`
+      ? `반품 처리는 됐어요 — 맨 위 [환불 마무리]에서 한 번에, 또는 아래에서 이 건만${pvTotal == null ? " · 금액은 미리보기에서(쿠폰 회수·반품 배송비 반영)" : ""}`
       : "반품 처리는 됐어요 — 카페24 주문상세에서 결제 취소(신용카드 전체·부분취소)";
   const cash = x.pay?.mode === "sms" ? "계좌 결제라 현금 환불(손님 계좌로 입금) + 문자 안내" : "";
   return { url, step2, paid, deduct, check, amount, how, cash, go: goOk, auto: step3 ? autoRefund(x, good) : null };
@@ -369,15 +393,47 @@ export function refundOf(x) {
  * 반품처리중(R3x) 카페24 카드 결제 줄만. 넥스트팩 '양품'이 아니면 꺼짐(N페이 반품 단추와 같은 기준). 무통장·적립금·선불금 섞이면 꺼짐(세원이 직접).
  * 누르면 먼저 미리보기(사무실 PC 가 카페24 반품 API 만 읽음) → 확인 창(총 환불액) → 세원이 한 번 더 눌러야 실제 처리.
  */
-export const REFUND_PAY_OK = ["card", "coupon"]; // returns_live pm — coupon 은 할인이라 괜찮음
+export const REFUND_PAY_OK = ["card", "prepaid", "coupon"]; // returns_live pm — coupon 은 할인이라 괜찮음 · 12/25 prepaid(선불금 = 카카오·토스 등 간편결제)도(카드와 섞이면 PC 가 멈춤)
 function autoRefund(x, good) {
   const other = (x.pm || []).filter((p) => !REFUND_PAY_OK.includes(p));
   const block = !good
     ? `넥스트팩 ${x.np?.stat || "양품 확인 전"} — 양품이 되면 켜져요`
     : other.length || x.pay?.mode === "sms"
-      ? `카드 결제만 해요 — ${x.pmName || other.join(", ") || "계좌 결제"} 주문은 세원이 카페24에서 직접`
+      ? `카드·간편결제만 해요 — ${x.pmName || other.join(", ") || "계좌 결제"} 주문은 세원이 카페24에서 직접`
       : "";
   return { ok: !block, block };
+}
+
+/**
+ * '환불 마무리' 칸 (12/25 세원 "확인 누르면 내가 그 이후에 하나씩 수거완료 누르고 하나씩 환불완료 눌러주는게 너무 번거로워서 이것도 자동화") —
+ *   카페24 '반품 처리'(차감 → 확인)까지 끝난 자사몰 반품을 모아 한 번에 수거완료 → 환불완료(결제 취소). 금액은 사무실 PC(refund_watch.py)가 1분마다 읽어 둔다.
+ *   돈이 나가는 일이라 세원이 확인 창에서 누른 줄만 한다. 줄마다 PC 가 누르기 직전에 금액·수단을 다시 맞춰 보고 다르면 그 줄만 멈춘다.
+ * state: wait(금액 읽는 중) · ready · differ(뺀 배송비가 규칙과 다름) · stop(직접) · busy · done · error
+ */
+const PREVIEW_OLD = 60 * 60000; // PC 가 20분마다 다시 읽는다 · 2시간 넘은 금액으로는 PC 가 안 한다(여러 건이면 뒤 줄이 늦게 돌아서 1시간)
+export function refundQueue(list, c24, nowMs = Date.now()) {
+  const jobs = (c24?.items || []).filter((j) => j.kind === "refund" && j.claim);
+  const rows = [];
+  for (const x of list) {
+    const mine = jobs.filter((j) => j.claim === x.cc);
+    const live = mine.filter((j) => j.step === "live").sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+    const recent = live && nowMs - Date.parse(live.endAt || live.at) < 30 * 60000;
+    if (!x.refund?.auto && !(recent && live.status !== "error")) continue;
+    const pvJob = mine.filter((j) => j.status === "preview" && j.preview).sort((a, b) => String(b.preview.at).localeCompare(String(a.preview.at)))[0] || null;
+    const pv = pvJob && nowMs - Date.parse(pvJob.preview.at) < PREVIEW_OLD ? pvJob.preview : null;
+    const cut = pv ? Math.abs(Number(pv.returnShip) || 0) : null;
+    const want = x.deduct?.deduct;
+    const base = { x, live, pv, cut, want, total: pv?.total ?? null };
+    if (live && ["queued", "running"].includes(live.status)) rows.push({ ...base, state: "busy", total: live.expect?.total ?? base.total });
+    else if (live?.status === "done") rows.push({ ...base, state: "done", total: live.expect?.total ?? base.total, text: live.note || "" });
+    else if (x.refund.auto.block) rows.push({ ...base, state: "stop", text: x.refund.auto.block });
+    else if (pv?.stops?.length) rows.push({ ...base, state: "stop", text: pv.stops.join(" · ") });
+    else if (!pv) rows.push({ ...base, state: "wait", text: live?.status === "error" ? live.error : "" });
+    else if (live?.status === "error") rows.push({ ...base, state: "error", text: live.error || "멈췄어요" });
+    else if (want == null || cut !== want) rows.push({ ...base, state: "differ", text: want == null ? `카페24에서 ${won(cut)} 뺐어요 — ${x.deduct?.check || "확인해 주세요"}` : `카페24에서 ${won(cut)} 뺐는데 규칙으로는 ${won(want)}이에요 — ${x.deduct.why}` });
+    else rows.push({ ...base, state: "ready" });
+  }
+  return rows;
 }
 
 /** 반품 줄마다 카페24 버튼 일감(c24_return) — {accept, process} 각각 마지막 것 */
@@ -415,7 +471,8 @@ export function decorate(r, mark = {}, today, ctx = {}) {
     stale: (limit != null && waited > limit) || np?.state === "redo" || (job?.status === "error" && !np), // 12/4 접수 실패로 적혔어도 넥스트팩 내역에 있으면 들어간 것(11/29 김화영)
     channel: placeOf(r.place),
     fee: feeOf(r, cls),
-    shipPaid: Number(r.fee) || 0, // 주문 때 낸 배송비(카페24) — fee 는 위에서 반품 배송비 판단으로 덮인다
+    shipPaid: firstShip(r), // 주문 때 낸 배송비(카페24) — fee 는 위에서 반품 배송비 판단으로 덮인다
+    deduct: r.kind === "R" ? deductOf(r, cls) : null, // 12/25 카페24에서 환불액에서 뺄 돈
     w7: r.kind === "C" ? null : within7(r),
     needNp: (r.kind === "R" || r.kind === "E") && st.stage === "req",
   };

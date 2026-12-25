@@ -143,6 +143,7 @@ function orderText(o) {
       x.items && `상품 ${[].concat(x.items).slice(0, 6).join(", ")}`,
       x.invoice && `송장 ${x.invoice}`,
       x.shippedOn && `출고 ${x.shippedOn}`,
+      x.money && `금액 ${String(x.money).slice(0, 400)}`, // 12/25 반품비 문의에 그 주문 금액으로 답하게(cs_worker.money_text)
     ]
       .filter(Boolean)
       .join(" · "),
