@@ -3,6 +3,7 @@
 // 저장: settings confirm_queue = {items:[card]}
 //   card = {id, kind, title, line, where, public, from, at,
 //           media:[{id, type:"image"|"video", url | photo(ERP 사진 보관 이름), label, w, h}], choose, options:[{id, label}],
+//           srcs:[{id, photo|url, label, w, h}] + media[].from:["s1"] = 그 컷을 만들 때 본 사진(12/27 세원). 카드의 from(넣은 창 이름)과는 다른 것
 //           refs:{label, photos:[신마 사진]} — 견줘 볼 사진(12/26 세원 "디테일 컷 확인할때 신마 사진들도 띄워서 보여줘. 폰으로 볼때 촬영 탭으로 왔다갔다해야돼서").
 //             photos = ERP 상품(shoot_items)의 photos 그대로('~images/…' 또는 https 주소). confirm_card.py add --item 이 넣는다,
 //           status:"open"|"ok"|"fix"|"answered", answer:{pick, option, text, at, by}, taken}
@@ -24,6 +25,11 @@ const list = (v) => (Array.isArray(v) ? v : []);
 
 /** 저장된 카드 하나 → 화면이 믿고 쓰는 모양 */
 export function normCard(x) {
+  const srcs = Object.fromEntries(
+    list(x.srcs)
+      .filter((s) => s && str(s.id) && (str(s.url) || str(s.photo)))
+      .map((s) => [str(s.id), { id: str(s.id), type: "image", url: str(s.url), photo: str(s.photo), label: str(s.label), w: Number(s.w) || 0, h: Number(s.h) || 0 }]),
+  );
   const media = list(x.media)
     .filter((m) => m && (str(m.url) || str(m.photo)))
     .map((m, i) => ({
@@ -34,6 +40,8 @@ export function normCard(x) {
       label: str(m.label),
       w: Number(m.w) || 0,
       h: Number(m.h) || 0,
+      // 그 컷을 만들 때 본 사진 — 컷마다 새 객체라 크게 보기 자리를 객체로 찾는다
+      from: list(m.from).map((id) => srcs[str(id)]).filter(Boolean).map((s) => ({ ...s })),
     }));
   const options = list(x.options)
     .map((o, i) => (typeof o === "string" ? { id: `o${i + 1}`, label: str(o) } : { id: str(o?.id) || `o${i + 1}`, label: str(o?.label) }))

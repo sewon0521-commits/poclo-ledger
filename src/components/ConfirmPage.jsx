@@ -132,6 +132,7 @@ function Media({ card, srcOf, pick, onPick, onBig }) {
       </button>
     );
   };
+  if (!choose && media.some((m) => m.from.length)) return <Compare media={media} one={one} />;
   if (!many) return <div>{one(media[0])}</div>;
   return (
     <div>
@@ -160,6 +161,43 @@ function Media({ card, srcOf, pick, onPick, onBig }) {
             </li>
           );
         })}
+      </ul>
+    </div>
+  );
+}
+
+/** 만든 컷 ↔ 보고 만든 사진 — 디테일컷 한 장마다 나란히(12/27 세원 "한컷 한컷마다 어떤걸 보면서 만들었는지 비교") */
+function Compare({ media, one }) {
+  return (
+    <div data-compare>
+      <p className="mb-2 text-sm text-stone-500">사진 {media.length}장 · 왼쪽이 만든 컷, 오른쪽이 보고 만든 사진</p>
+      <ul className="space-y-3">
+        {media.map((m, i) => (
+          <li key={m.id} className="rounded-xl bg-stone-100 p-2.5" data-compare-row>
+            <p className="mb-2 text-sm font-semibold text-stone-800">{m.label || `${i + 1}번`}</p>
+            {m.from.length ? (
+              <div className="grid grid-cols-2 items-start gap-2">
+                <div className="min-w-0">
+                  <p className="mb-1 text-xs font-semibold text-rose-700">만든 컷</p>
+                  {one(m)}
+                </div>
+                <div className="min-w-0">
+                  <p className="mb-1 text-xs font-semibold text-stone-500">보고 만든 사진{m.from.length > 1 ? ` ${m.from.length}장` : ""}</p>
+                  <div className="space-y-2">
+                    {m.from.map((s) => (
+                      <div key={s.id}>
+                        {one(s)}
+                        {s.label && <p className="mt-1 text-xs text-stone-500">{s.label}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              one(m)
+            )}
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -360,7 +398,7 @@ export default function ConfirmPage({ q }) {
   }, []);
 
   // 보관함 사진 주소 — 새 사진이 생기거나 3시간 반마다
-  const keys = [...new Set(open.flatMap((c) => c.media.filter((m) => !m.url).map((m) => m.photo)))].sort().join("|");
+  const keys = [...new Set(open.flatMap((c) => c.media.flatMap((m) => [m, ...m.from]).filter((m) => !m.url).map((m) => m.photo)))].sort().join("|");
   useEffect(() => {
     if (!keys) return;
     let alive = true;
@@ -415,8 +453,8 @@ export default function ConfirmPage({ q }) {
     });
 
   const onBig = (card, m) => {
-    const same = card.media.filter((x) => x.type === m.type && srcOf(x));
-    setBig({ type: m.type, at: Math.max(0, same.findIndex((x) => x.id === m.id)), list: same.map((x) => ({ src: srcOf(x), title: x.label || card.title })) });
+    const same = (card.choose ? card.media : card.media.flatMap((x) => [x, ...x.from])).filter((x) => x.type === m.type && srcOf(x));
+    setBig({ type: m.type, at: Math.max(0, same.indexOf(m)), list: same.map((x) => ({ src: srcOf(x), title: x.label || card.title })) });
   };
   const onRef = (card, i) => setBig({ type: "image", at: i, list: card.refs.urls.map((src) => ({ src })) });
   const closeBig = useCallback(() => setBig(null), []);
