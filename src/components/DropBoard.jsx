@@ -1,5 +1,6 @@
 // 촬영 › 드랍 보드 (2026-12-21) — 규칙·저장 모양은 lib/dropBoard.js 머리말
-// 끌기: 마우스는 카드 아무 곳이나(단추·고르기 칸 빼고) 5px 넘게 움직이면 시작, 폰은 첫 사진(손잡이)을 잡고 5px 넘게 끈다(그냥 누르면 크게 보기).
+// 끌기: 마우스는 카드 아무 곳이나(단추·고르기 칸 빼고) 5px 넘게 움직이면 시작, 폰은 카드를 0.4초 꾹 누르면 시작(12/26 — 세원 "폰에서도 꾹눌러서 드래그 되게").
+//   꾹 누르기 전에 10px 넘게 움직이면 보통 화면 밀기, 짧게 누르면 사진 크게 보기. 들었다 제자리에 놓으면 아무것도 안 바뀐다.
 //   놓을 자리 = 손가락이 든 칸(날짜 칸은 카드 격자 — 같은 줄이면 카드 가운데 왼쪽이면 그 앞, 세로 칸은 카드 중간선 위면 그 앞)
 //   또는 위 날짜 칩(그 날 맨 뒤로). 화면 끝 70px 안이면 저절로 내려간다.
 // 저장: 누르면 내 화면 먼저 바꾸고(낙관적) changeKey(updated_at 조건부)를 하나씩 차례로 — 다 끝나면 서버 최신으로 맞춘다.
@@ -65,6 +66,10 @@ const stamp = (iso) => {
   return `${t.getMonth() + 1}/${t.getDate()} ${p(t.getHours())}:${p(t.getMinutes())}`;
 };
 const secId = (k) => `drop-${k}`;
+
+// 폰 꾹 누르기(이벤트 달력 lib/barDrag.js 와 같은 값)
+const HOLD = 400;
+const SLOP_TOUCH = 10;
 
 export default function DropBoard({ d, online }) {
   const today = B.todayYmd();
@@ -291,8 +296,15 @@ export default function DropBoard({ d, online }) {
       if (!g || e.pointerId !== g.pointerId) return;
       g.x = e.clientX;
       g.y = e.clientY;
+      const far = Math.hypot(g.x - g.sx, g.y - g.sy);
+      if (far >= SLOP_TOUCH) g.moved = true;
       if (!g.started) {
-        if (Math.hypot(g.x - g.sx, g.y - g.sy) < 5) return;
+        // 폰: 꾹 누르기 전에 움직였으면 화면을 미는 것 → 끌기 그만둠
+        if (g.touch) {
+          if (g.moved) fns.current.end(false);
+          return;
+        }
+        if (far < 5) return;
         fns.current.start(g);
       }
       e.preventDefault();
@@ -375,6 +387,7 @@ export default function DropBoard({ d, online }) {
     drag.current = null;
     win.off();
     if (!g) return;
+    clearTimeout(g.timer);
     if (g.raf) cancelAnimationFrame(g.raf);
     document.body.style.userSelect = "";
     const o = overRef.current;
@@ -383,7 +396,7 @@ export default function DropBoard({ d, online }) {
     setDragView(null);
     dragging.current = false;
     if (g.started) dropAt.current = Date.now();
-    if (drop && g.started && o) act(B.moveCodi(g.id, o.col, o.before));
+    if (drop && g.started && o && (g.moved || !g.touch)) act(B.moveCodi(g.id, o.col, o.before));
     settle();
   };
   useLayoutEffect(() => {
@@ -402,20 +415,43 @@ export default function DropBoard({ d, online }) {
     const t = e.target;
     if (t.closest("button, select, input, textarea, a, label")) return;
     const touch = e.pointerType !== "mouse";
-    if (touch && !t.closest("[data-handle]")) return;
     const r = e.currentTarget.getBoundingClientRect();
     // 끄는 그림은 작은 카드(폭 300 안쪽) — 큰 카드를 잡아도 손가락 바로 옆에 붙게
     const w = Math.min(r.width, 300);
-    drag.current = { id, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, dx: Math.min(e.clientX - r.left, w - 24), dy: Math.min(e.clientY - r.top, 28), w, started: false };
+    const g = { id, pointerId: e.pointerId, touch, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, dx: Math.min(e.clientX - r.left, w - 24), dy: Math.min(e.clientY - r.top, 28), w, started: false, moved: false };
+    drag.current = g;
+    if (touch)
+      g.timer = setTimeout(() => {
+        if (drag.current !== g) return;
+        try {
+          navigator.vibrate?.(12);
+        } catch {
+          /* 진동이 없는 기기 */
+        }
+        fns.current.start(g);
+      }, HOLD);
     win.on();
   };
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // 폰에서 끄는 동안 화면이 같이 밀리지 않게 — 손가락이 닿기 전에 붙어 있어야 아이폰에서도 먹는다
+    const hold = (e) => {
+      if (drag.current?.started && e.cancelable) e.preventDefault();
+    };
+    // 꾹 누르면 뜨는 사진·글 메뉴 막기(윈도우 터치는 손을 뗀 뒤에 뜬다)
+    const menu = (e) => {
+      if (drag.current?.touch || Date.now() - dropAt.current < 400) e.preventDefault();
+    };
+    window.addEventListener("touchmove", hold, { passive: false });
+    window.addEventListener("contextmenu", menu);
+    return () => {
+      window.removeEventListener("touchmove", hold);
+      window.removeEventListener("contextmenu", menu);
       win.off();
+      clearTimeout(drag.current?.timer);
+      drag.current = null;
       document.body.style.userSelect = "";
-    },
-    [win],
-  );
+    };
+  }, [win]);
   /** 크게 보기 — 방금 끌어 놓았으면(놓으면서 생긴 누르기) 안 연다 */
   const openView = (urls, at = 0) => {
     if (!urls?.length || Date.now() - dropAt.current < 400) return;
@@ -501,7 +537,7 @@ export default function DropBoard({ d, online }) {
           <span className="text-stone-400">· </span>하루 안에서는 <b className="font-semibold text-stone-700">1번부터 등록 → 마지막이 카페24 목록 맨 위</b>. ★ = 그날 메인. 드랍은 일·월·화 18:00.
         </p>
       </div>
-      <p className="mb-1 text-xs text-stone-400">카드를 끌어 옮기세요(폰은 첫 사진을 잡고 끌기) — 위 날짜 칩에 놓아도 그 날 맨 뒤로 가요. 이 보드에서는 카페24 등록·진열이 일어나지 않아요.</p>
+      <p className="mb-1 text-xs text-stone-400">카드를 끌어 옮기세요(폰은 카드를 꾹 눌러서 끌기) — 위 날짜 칩에 놓아도 그 날 맨 뒤로 가요. 이 보드에서는 카페24 등록·진열이 일어나지 않아요.</p>
 
       {err && (
         <div className="my-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
@@ -825,7 +861,7 @@ function PlanCard({ id, col, idx, list, ctx, isDate, isMain, mark }) {
       data-card={id}
       onPointerDown={(e) => onDown(e, id)}
       className={
-        "relative min-w-0 cursor-grab select-none rounded-2xl bg-white p-3 active:cursor-grabbing " +
+        "relative min-w-0 cursor-grab select-none [-webkit-touch-callout:none] rounded-2xl bg-white p-3 active:cursor-grabbing " +
         (isMain ? "border-2 border-amber-300 " : "border border-stone-200 hover:border-stone-300 ") +
         (lifted ? "opacity-30" : "")
       }
@@ -861,15 +897,14 @@ function PlanCard({ id, col, idx, list, ctx, isDate, isMain, mark }) {
         </span>
       </div>
 
-      {/* 사진 — 석 장 크게(넷째부터는 +N), 첫 장이 폰 손잡이 */}
+      {/* 사진 — 석 장 크게(넷째부터는 +N), 누르면 크게 보기 */}
       {shots.length ? (
         <div className="mt-2 grid grid-cols-3 gap-1">
           {shots.slice(0, 3).map((u, i) => (
             <div
               key={i}
-              {...(i === 0 ? { "data-handle": "" } : {})}
               onClick={() => openView(shots, i)}
-              className={"relative cursor-zoom-in overflow-hidden rounded-lg " + (i === 0 ? "touch-none" : "")}
+              className="relative cursor-zoom-in overflow-hidden rounded-lg"
             >
               <Photo url={u} className="aspect-[3/4] w-full [&_img]:pointer-events-none" />
               {i === 0 && (
@@ -892,7 +927,7 @@ function PlanCard({ id, col, idx, list, ctx, isDate, isMain, mark }) {
         </div>
       ) : (
         <div className="mt-2 flex items-center gap-2.5 rounded-xl bg-stone-50 p-2">
-          <div data-handle className="touch-none" onClick={() => cover && openView([cover], 0)}>
+          <div onClick={() => cover && openView([cover], 0)}>
             <Photo url={cover} className="h-20 w-[60px] rounded-lg [&_img]:pointer-events-none" />
           </div>
           <p className="text-[12px] leading-snug text-stone-500">
@@ -976,7 +1011,7 @@ function Column({ k, list, ctx, head, hint, foot }) {
         {list.map((id, i) => (
           <div key={id}>
             {here && over.before === id && dragId !== id && line}
-            <div data-card={id} onPointerDown={(e) => ctx.onDown(e, id)} className={"cursor-grab select-none active:cursor-grabbing " + (dragId === id ? "opacity-30" : "")}>
+            <div data-card={id} onPointerDown={(e) => ctx.onDown(e, id)} className={"cursor-grab select-none [-webkit-touch-callout:none] active:cursor-grabbing " + (dragId === id ? "opacity-30" : "")}>
               <CardBody id={id} col={k} idx={i} list={list} ctx={ctx} />
             </div>
           </div>
@@ -1008,7 +1043,7 @@ function CardBody({ id, col, idx, list, ctx, ghost }) {
   const url = ours?.urls[0] || cover;
   return (
     <div className={"flex gap-2.5 rounded-xl border bg-white p-2 " + (ghost ? "border-rose-300 shadow-xl" : "border-stone-200 hover:border-stone-300")}>
-      <div data-handle className="relative shrink-0 touch-none" onClick={() => !ghost && ours && openView(ours.urls, 0)}>
+      <div className="relative shrink-0" onClick={() => !ghost && ours && openView(ours.urls, 0)}>
         <Photo url={url} className="h-20 w-[60px] rounded-lg [&_img]:pointer-events-none" />
       </div>
       <div className="min-w-0 flex-1">
