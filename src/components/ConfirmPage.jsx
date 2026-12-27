@@ -168,36 +168,52 @@ function Media({ card, srcOf, pick, onPick, onBig }) {
 
 /** 만든 컷 ↔ 보고 만든 사진 — 디테일컷 한 장마다 나란히(12/27 세원 "한컷 한컷마다 어떤걸 보면서 만들었는지 비교") */
 function Compare({ media, one }) {
+  // 옆으로 긴 사진(실물 3칸 모음 등)은 반쪽 칸이면 너무 작다 → 컷 아래에 가로 전체로
+  const isWide = (s) => s.w > s.h * 1.4;
+  const shot = (s) => (
+    <div key={s.id}>
+      {one(s)}
+      {s.label && <p className="mt-1 text-xs text-stone-500">{s.label}</p>}
+    </div>
+  );
+  const head = (m) => <p className="mb-1 text-xs font-semibold text-stone-500">보고 만든 사진{m.from.length > 1 ? ` ${m.from.length}장` : ""}</p>;
   return (
     <div data-compare>
-      <p className="mb-2 text-sm text-stone-500">사진 {media.length}장 · 왼쪽이 만든 컷, 오른쪽이 보고 만든 사진</p>
+      <p className="mb-2 text-sm text-stone-500">사진 {media.length}장 · 컷마다 보고 만든 사진을 같이 놓았어요</p>
       <ul className="space-y-3">
-        {media.map((m, i) => (
-          <li key={m.id} className="rounded-xl bg-stone-100 p-2.5" data-compare-row>
-            <p className="mb-2 text-sm font-semibold text-stone-800">{m.label || `${i + 1}번`}</p>
-            {m.from.length ? (
-              <div className="grid grid-cols-2 items-start gap-2">
-                <div className="min-w-0">
-                  <p className="mb-1 text-xs font-semibold text-rose-700">만든 컷</p>
-                  {one(m)}
-                </div>
-                <div className="min-w-0">
-                  <p className="mb-1 text-xs font-semibold text-stone-500">보고 만든 사진{m.from.length > 1 ? ` ${m.from.length}장` : ""}</p>
-                  <div className="space-y-2">
-                    {m.from.map((s) => (
-                      <div key={s.id}>
-                        {one(s)}
-                        {s.label && <p className="mt-1 text-xs text-stone-500">{s.label}</p>}
+        {media.map((m, i) => {
+          const side = m.from.filter((s) => !isWide(s));
+          const wide = m.from.filter(isWide);
+          return (
+            <li key={m.id} className="rounded-xl bg-stone-100 p-2.5" data-compare-row>
+              <p className="mb-2 text-sm font-semibold text-stone-800">{m.label || `${i + 1}번`}</p>
+              {!m.from.length ? (
+                one(m)
+              ) : (
+                <>
+                  <div className={side.length ? "grid grid-cols-2 items-start gap-2" : ""}>
+                    <div className="min-w-0">
+                      <p className="mb-1 text-xs font-semibold text-rose-700">만든 컷</p>
+                      {one(m)}
+                    </div>
+                    {side.length > 0 && (
+                      <div className="min-w-0">
+                        {head(m)}
+                        <div className="space-y-2">{side.map(shot)}</div>
                       </div>
-                    ))}
+                    )}
                   </div>
-                </div>
-              </div>
-            ) : (
-              one(m)
-            )}
-          </li>
-        ))}
+                  {wide.length > 0 && (
+                    <div className="mt-2" data-compare-wide>
+                      {!side.length && head(m)}
+                      <div className="space-y-2">{wide.map(shot)}</div>
+                    </div>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
