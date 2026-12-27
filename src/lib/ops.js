@@ -22,6 +22,8 @@ export const OPS = {
   // 12/7 카페24 세션 만료 120분 — 사무실 PC(c24_keepalive)가 1시간마다 관리자 화면을 열어 둔다. 로그인 화면이면 fail, 다시 되면 ok
   //   [새로고침] = 사무실 PC 가 바로 한 번 다시 열어 봄(읽기만, 비밀번호는 안 다룸 — 로그인은 세원이 어사이드에서)
   c24: { name: "카페24 관리자 로그인", fix: "어사이드에서 카페24 관리자에 세원이 로그인한 뒤 [새로고침]", url: "", retry: true },
+  // 12/27 토스페이 파트너스 — 사무실 PC(toss_settle)가 45분마다 정산 달력을 읽는다. 로그인 화면이면 fail, 다시 되면 ok
+  toss: { name: "토스페이 파트너스 로그인", fix: "어사이드에서 토스페이 파트너스에 세원이 로그인한 뒤 [새로고침]", url: "", retry: true },
   pc: { name: "사무실 PC 자동화", fix: "사무실 PC 가 켜져 있는지, 분석기(PocloReels)가 돌고 있는지 확인", url: "" },
 };
 export const PC_STALE_MIN = 15;
@@ -36,6 +38,8 @@ export const NEED_CAPS = [
   { from: "cs", cap: "delaySend", what: "늦는 주문 안내 문자 [보내기]" },
   { from: "cs", cap: "push", what: "네이버페이 기한 전날 앱 알림" },
   { from: "cs", cap: "c24Keep", what: "카페24 관리자 로그인 유지(1시간마다)" },
+  { from: "cs", cap: "tossKeep", what: "토스페이 로그인 유지 · 실제 정산 읽기(45분마다)" },
+  { from: "cs", cap: "talkClose", what: "톡톡 이틀 지난 방 상담완료" },
   { from: "cs", cap: "c24RefundLive", what: "반품·교환 자사몰 [환불 처리] 실제 실행" },
   { from: "cs", cap: "ezSplit", what: "CS 분할배송(이지어드민 합포 제외) 단추" },
   { from: "cs", cap: "npReturn", what: "네이버페이 주문 반품 접수(네이버페이센터에서 대신)" },

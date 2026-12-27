@@ -39,7 +39,7 @@ function StackBar({ ch, total, className = "h-1.5" }) {
 function useSettle(online) {
   const [feed, setFeed] = useState(null);
   const [rules, setRules] = useState({});
-  const [actual, setActual] = useState(null); // 네이버 실제 정산
+  const [actual, setActual] = useState(null); // 네이버·토스 실제 정산
   const [bank, setBank] = useState({});
   const [hasBank, setHasBank] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -61,8 +61,9 @@ function useSettle(online) {
     Promise.all([readFeed(), readRules(), readActual().catch(() => {}), readBank().catch(() => {})])
       .catch(() => alive && setMsg("정산 자료를 불러오지 못했어요. 인터넷을 확인해 주세요."))
       .finally(() => alive && setLoaded(true));
-    const off = onSettingsChange((k) => (k === RULES_KEY ? readRules() : k === ORDERS_KEY ? readFeed() : null));
-    const stop = watchKeys([RULES_KEY, ORDERS_KEY], (k) => (k === RULES_KEY ? readRules() : readFeed()));
+    const reread = (k) => (k === RULES_KEY ? readRules() : k === ORDERS_KEY ? readFeed() : k === ACTUAL_KEY ? readActual().catch(() => {}) : null);
+    const off = onSettingsChange(reread);
+    const stop = watchKeys([RULES_KEY, ORDERS_KEY, ACTUAL_KEY], reread, 30000);
     // 사무실 PC 가 쓴 값은 알림이 안 온다 → 화면을 다시 볼 때 새로 읽는다
     const seen = () => document.visibilityState === "visible" && readActual().catch(() => {});
     document.addEventListener("visibilitychange", seen);
@@ -203,6 +204,8 @@ export default function SettlePage({ online, onPage }) {
           {a.est > 0 && ` · 그중 ${won(a.est)}원은 자동 구매확정일로 센 것`}
           {a.wallet > 0 && ` · 네이버 충전금으로 따로 ${won(a.wallet)}원`}
           {p.actualAt && ` · 네이버 실제 정산 ${p.actualAt.replace("T", " ").slice(5, 16).replace("-", "/")} 기준`}
+          {p.toss.at && ` · 토스 실제 정산 ${p.toss.at.replace("T", " ").slice(5, 16).replace("-", "/")} 기준`}
+          {p.toss.state === "login" && <b className="font-semibold text-rose-700"> · 토스 로그인이 풀려서 그 뒤로는 못 읽었어요(어사이드에서 로그인)</b>}
         </p>
       </section>
 
@@ -419,7 +422,13 @@ function DayDetail({ day, sel, p, today, bank }) {
                   <Dot k={c.k} /> {c.name}
                 </span>
                 <span className="min-w-0 flex-1 text-xs text-stone-500">
-                  {x.actual !== undefined ? <NpoLine x={x} fee={r.fee} /> : <>
+                  {x.toss ? (
+                    <span className="tabular-nums" data-toss-real>
+                      <b className="font-semibold text-emerald-700">{x.toss.done ? "토스 실제 금액" : "토스가 잡아 둔 금액"}</b>
+                      {x.toss.diff > 0 && ` · 정산 ${won(x.toss.net)}원 + 수수료 차액 ${won(x.toss.diff)}원`}
+                      {fromText(x) && ` · ${BASIS[r.basis].short} ${fromText(x)} 몫`}
+                    </span>
+                  ) : x.actual !== undefined ? <NpoLine x={x} fee={r.fee} /> : <>
                   {BASIS[r.basis].short} {fromText(x)} 몫 · {ruleText(r)} · 수수료 {r.fee}% 빼고
                   {x.refund > 0 && <span className="text-rose-600"> · 취소 {won(x.refund)}원 차감</span>}
                   {x.owe > 0 && <span className="text-rose-600"> · 취소가 더 많아 0원 — 모자란 {won(x.owe)}원은 나중 정산에서 빠지거나 카드로 결제될 수 있어요</span>}

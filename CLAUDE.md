@@ -5329,3 +5329,12 @@ PC 새 파일 `poclo-cafe24/npay_act.py`(머리말에 화면·함정). caps `npR
 - 카드에 `srcs:[{id, photo|url, label, w, h}]` + 컷마다 `media[].from:["s1"]` → `normCard` 가 컷의 `from` 을 사진 객체로 풀어 준다(카드의 `from` = 넣은 창 이름과 다른 것).
   근거가 하나라도 있으면 `ConfirmPage.Compare`(왼쪽 만든 컷 · 오른쪽 보고 만든 사진), 하나도 없으면 예전 모양. 크게 보기는 '컷 → 그 컷의 근거 → 다음 컷' 순서.
 - 사진은 `poclo-cafe24/confirm_card.py` 가 넣는다(디테일컷 작업 폴더의 steps.json 첨부 번호로 짝을 찾음).
+
+## 토스페이 실제 정산 · 톡톡 이틀 지나면 상담완료 (2026-12-27)
+
+- 세원: "추가로 토스페이 파트너 센터도 정산 달력 계속 봐야하는거 아냐? 이것도 끊기지만 않게 어사이드에서 30분-1시간에 한번씩 들어가줘야할듯?"
+  → 사무실 PC `poclo-cafe24/toss_settle.py`(cs_worker 차례, 45분마다, 읽기만): 토스페이 파트너스 '정산 달력' 이번 달·다음 달 지급액 → settings `settle_actual.toss {지급일:{net, diff}}` · `tossAt·tossState·tossTry`.
+  `settle.js applyToss`: 토스가 알려 준 날은 토스 금액(정산 + 차액 정산), 마지막 날만 추정이 크면 추정. 로그인 풀림 = ops_alerts `toss`(빨간 줄 + [새로고침]) + 정산 달력 글.
+- 세원: "톡톡 파트너센터는 이틀 지나면 걍 상담완료 버튼 눌러줘" → `poclo-cafe24/talk_close.py`(9~22시 3시간마다, 한 번에 8방, 최근 1개월): 마지막 말이 48시간 넘은 진행중·대기 방만 [상담완료].
+  ⛔ CS 관리에 아직 답 안 한 톡톡 카드가 있는 방은 둔다. 눌러도 손님에게 글은 안 간다(12/27 실제 확인 — 말풍선 수 그대로). 기록 settings `talk_close`.
+- 둘 다 PocloReels 를 다시 켜야 돈다(caps `tossKeep`·`talkClose`, lib/ops.js NEED_CAPS).

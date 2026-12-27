@@ -221,6 +221,7 @@ export function plan(feed, savedRules, actual, today) {
     }
   }
   applyActual(days, actual, rules.npo, today, hol);
+  applyToss(days, actual, today);
   // 취소가 더 많은 날은 그 채널 0원(마이너스는 다음 정산에서 바로 안 빠짐 — 11/8 화면 확인: 토스는 '잔액 −34,850' 으로 남기고
   // 11/11 예정액은 그대로, 네이버는 '마이너스 충전금'으로 두거나 카드로 결제). 그래서 넘기지 않고 owe 로 알리기만 한다.
   for (const d of Object.values(days)) {
@@ -236,7 +237,10 @@ export function plan(feed, savedRules, actual, today) {
       d.gross += c.gross;
     }
   }
-  return { days, wait, rules, hol, actualAt: (actual && actual.updated) || "" };
+  return {
+    days, wait, rules, hol, actualAt: (actual && actual.updated) || "",
+    toss: { at: (actual && actual.tossAt) || "", state: (actual && actual.tossState) || "", tried: (actual && actual.tossTry) || "" },
+  };
 }
 
 /** 앞으로 들어올 돈 요약 — today 부터(오늘 포함) */
@@ -317,6 +321,34 @@ export const shiftMonth = (m, n) => {
   const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
+
+/**
+ * 토스페이는 토스 파트너스 '정산 달력'의 지급액이 먼저(12/27 세원 "토스페이 파트너 센터도 정산 달력 계속 봐야하는거 아냐?").
+ * 사무실 PC(poclo-cafe24/toss_settle.py)가 45분마다 읽어 actual.toss = {지급일:{net, diff}} 로 넣는다(수수료·부가세 뺀 돈 + 영세 수수료 차액).
+ * 토스가 알려 준 첫날 ~ 마지막 날 사이는 전부 토스 금액. 마지막 날만은 뒤 결제가 더 붙을 수 있어 우리 추정이 크면 추정을 쓴다. 그 뒤 날은 추정 그대로.
+ */
+function applyToss(days, actual, today) {
+  const toss = (actual && actual.toss) || {};
+  const keys = Object.keys(toss).filter((d) => (toss[d].net || 0) + (toss[d].diff || 0) > 0).sort();
+  if (!keys.length || !today) return;
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  for (const day of [...new Set([...keys, ...Object.keys(days)])]) {
+    if (day < first || day > last) continue;
+    const a = toss[day];
+    const real = a ? (a.net || 0) + (a.diff || 0) : 0;
+    if (!real) {
+      if (!days[day]?.ch.toss) continue;
+      delete days[day].ch.toss;
+      if (!Object.keys(days[day].ch).length) delete days[day];
+      continue;
+    }
+    const d = (days[day] = days[day] || { day, net: 0, gross: 0, n: 0, ch: {} });
+    const c = (d.ch.toss = d.ch.toss || { net: 0, gross: real, n: 0, est: 0, refund: 0, from: {} });
+    if (day === last && day > today && c.net > real) continue;
+    Object.assign(c, { net: real, est: 0, refund: 0, toss: { net: a.net || 0, diff: a.diff || 0, done: day <= today } });
+  }
+}
 
 /**
  * 네이버페이 주문형은 네이버가 알려 준 실제 정산 금액이 먼저(12/23).
