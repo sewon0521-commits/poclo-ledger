@@ -93,11 +93,11 @@ export default function ReturnsBoard({ online }) {
   /** 넥스트팩 수거 접수 맡기기 — np_pickup 줄 + cs_queue 일감(사무실 PC 가 어사이드 넥스트팩 탭에서) */
   const queuePickup = async (x, form) => {
     const id = newId("np");
-    const item = { id, rid: x.id, order: x.order, name: x.name, kind: form.kind, items: form.items, reason: form.reason, memo: form.memo, at: new Date().toISOString(), status: "queued" };
+    const item = { id, rid: x.id, order: x.order, name: x.name, kind: form.kind, items: form.items, reason: form.reason, memo: form.memo, ...(form.swap ? { swap: form.swap } : {}), at: new Date().toISOString(), status: "queued" };
     await changeKey("np_pickup", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []).slice(-80), item] }), { items: [] });
     await changeKey("cs_queue", online, (v) => ({ ...(v || {}), items: [...((v || {}).items || []), { id, kind: "np_pickup", at: item.at }] }), { items: [] });
     D.reload("np_pickup");
-    setMsg(npLive && form.kind === "return" ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(세원 확인 뒤 켜요).");
+    setMsg(npLive ? "사무실 PC에 맡겼어요 — 이미 들어가 있는지 먼저 확인하고, 없을 때만 접수해요. 1~2분 뒤 결과가 떠요." : "넥스트팩 미리보기를 맡겼어요 — 사무실 PC가 칸만 채워 보고 신청은 안 눌러요(세원 확인 뒤 켜요).");
   };
   // 11/30 세원 — 카페24 자사몰 반품접수 · 반품 처리(차감)를 ERP 버튼으로(lib/returns c24Of 머리말 · 사무실 PC c24_return.py)
   const [acceptOf, setAcceptOf] = useState(null);
@@ -957,19 +957,18 @@ function PickupSheet({ x, live, onClose, onGo }) {
   const [kind, setKind] = useState(x.kind === "E" ? "exchange" : "return");
   const [picked, setPicked] = useState(() => x.items.map(() => true));
   const [reason, setReason] = useState(() => npReasonOf(x));
-  const [exReason, setExReason] = useState(() => reasonParts(x.reason).body.slice(0, 80));
+  // 보내는 때 — 변심은 손님 안내 글대로 받은 뒤(후교환), 불량·오배송은 새 옷 먼저(선교환). 바꿀 수 있음(12/29)
+  const [swap, setSwap] = useState(() => (x.cls === "change" ? "후교환" : "선교환"));
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
   const items = x.items.filter((_, i) => picked[i]).map((it) => ({ n: it.n, o: it.o, q: it.q }));
-  const realGo = live && kind === "return";
   return (
     <Sheet onClose={onClose}>
       <SheetHead title={`넥스트팩 수거 접수 · ${x.name || "손님"}`} onClose={onClose} />
       <div className="space-y-4 overflow-y-auto p-4 text-sm">
-        {!realGo && (
+        {!live && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            {kind === "exchange" ? "교환 수거는 넥스트팩에서 '교환할 상품'을 골라야 해서 아직 " : "지금은 "}
-            <b>미리보기</b>예요 — 사무실 PC가 넥스트팩 칸만 채워 보고 신청 단추는 안 눌러요.{kind === "return" && " 세원이 확인하면 실제 접수를 켜요."}
+            지금은 <b>미리보기</b>예요 — 사무실 PC가 넥스트팩 칸만 채워 보고 신청 단추는 안 눌러요. 세원이 확인하면 실제 접수를 켜요.
           </p>
         )}
         <p className="text-xs text-stone-500">
@@ -1003,23 +1002,32 @@ function PickupSheet({ x, live, onClose, onGo }) {
             ))}
           </ul>
         </div>
-        {kind === "return" ? (
+        {kind === "exchange" && (
           <div>
-            <p className="mb-1 text-xs font-semibold text-stone-700">반품 사유 (넥스트팩 칸)</p>
+            <p className="mb-1 text-xs font-semibold text-stone-700">보내는 때</p>
             <div className="flex flex-wrap gap-1">
-              {NP_REASONS.map((r) => (
-                <button key={r} type="button" onClick={() => setReason(r)} className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (reason === r ? "bg-rose-700 text-white" : "bg-stone-100 text-stone-600")}>
-                  {r}
+              {[
+                ["선교환", "새 옷 먼저 (선교환)"],
+                ["후교환", "받은 뒤 보내기 (후교환)"],
+              ].map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={swap === k} onClick={() => setSwap(k)} className={"rounded-full px-3 py-1 text-xs font-semibold " + (swap === k ? "bg-stone-800 text-white" : "bg-stone-100 text-stone-600")}>
+                  {label}
                 </button>
               ))}
             </div>
-          </div>
-        ) : (
-          <div>
-            <p className="mb-1 text-xs font-semibold text-stone-700">교환 사유</p>
-            <input value={exReason} onChange={(e) => setExReason(e.target.value)} className="w-full rounded-lg border border-stone-200 px-2 py-1.5 text-sm" />
+            <p className="mt-1.5 text-xs text-stone-500">보낼 상품은 카페24 교환 접수에 적힌 것 그대로 골라요. 교환 접수가 없거나, 다른 상품·1+1 두 벌이면 신청하지 않고 알려 드려요.</p>
           </div>
         )}
+        <div>
+          <p className="mb-1 text-xs font-semibold text-stone-700">{kind === "exchange" ? "교환" : "반품"} 사유 (넥스트팩 칸)</p>
+          <div className="flex flex-wrap gap-1">
+            {NP_REASONS.map((r) => (
+              <button key={r} type="button" onClick={() => setReason(r)} className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (reason === r ? "bg-rose-700 text-white" : "bg-stone-100 text-stone-600")}>
+                {r}
+              </button>
+            ))}
+          </div>
+        </div>
         <div>
           <p className="mb-1 text-xs font-semibold text-stone-700">메모 (기사님께 · 비워도 돼요)</p>
           <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="예: 문 앞에 두었어요" className="w-full rounded-lg border border-stone-200 px-2 py-1.5 text-sm" />
@@ -1035,11 +1043,11 @@ function PickupSheet({ x, live, onClose, onGo }) {
           disabled={busy || !items.length}
           onClick={async () => {
             setBusy(true);
-            await onGo({ kind, items, reason: kind === "return" ? reason : exReason, memo: memo.trim() });
+            await onGo({ kind, items, reason, memo: memo.trim(), ...(kind === "exchange" ? { swap } : {}) });
           }}
           className="rounded-lg bg-rose-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
         >
-          {realGo ? "넥스트팩에 접수 맡기기" : "미리보기 맡기기"}
+          {live ? "넥스트팩에 접수 맡기기" : "미리보기 맡기기"}
         </button>
       </div>
     </Sheet>
@@ -1157,12 +1165,12 @@ function Judge({ x, mark, stock, tpl, send }) {
                 {pv && (
                   <ul className="mt-1 space-y-0.5 text-stone-600">
                     <li>
-                      {pv.kind === "exchange" ? "교환 수거" : "반품 수거"} · 사유 {pv.reason}
+                      {pv.kind === "exchange" ? "교환 수거" : "반품 수거"}{pv.swap && ` · ${pv.swap}`} · 사유 {pv.reason}
                       {pv.when && ` · 수거일 ${pv.when}`}
                     </li>
                     {(pv.rows || []).map((r, i) => (
                       <li key={i} className={r.pick ? "text-stone-800" : "text-stone-400 line-through"}>
-                        {r.pick ? "✓" : "–"} {shortName(r.product)} [{r.opt}] {r.qty}장
+                        {r.pick ? "✓" : "–"} {shortName(r.product)} [{r.opt}] {r.qty}장{r.send && ` → 보낼 것 [${r.send}]`}
                       </li>
                     ))}
                     <li>
