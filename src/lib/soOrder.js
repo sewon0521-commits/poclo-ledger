@@ -262,7 +262,7 @@ const COLOR_SAME = [
 const COLOR_ONE = Object.fromEntries(COLOR_SAME.flatMap((g) => g.map((x) => [x, g[0]])));
 
 /** 옵션 글 → 낱말 ([진청-M] → 진청, m · [블랙] / 검정 → 블랙) */
-const optTokens = (s) =>
+export const optTokens = (s) =>
   String(s || "")
     .replace(/[[\]()]/g, " ")
     .split(/[-/,\s]+/)

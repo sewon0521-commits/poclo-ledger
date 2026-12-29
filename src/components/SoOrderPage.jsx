@@ -17,6 +17,8 @@ import SoPendingSide from "./SoPendingSide";
 import SoInbox from "./SoInbox";
 import { SoRunBar, SoPlusBar } from "./SoRun";
 import { WATCH_KEY, watchHit } from "../lib/supplyWatch";
+import { SOLDOUT_KEY, bizDay, soldoutOf, soldoutText, cutPaid, keepOf, paidUsed, nightDays, markSoldout, clearSoldout } from "../lib/soSoldout";
+import { useLiveKey } from "../lib/useLiveKey";
 
 /**
  * 돈 › 매입 › SO+ 발주 변환 (lib/soOrder.js 머리말).
@@ -74,6 +76,14 @@ const FROM_TONE = {
 };
 
 /** 입금 (11/3) — 대납(삼촌이 현금) / 온라인 입금(우리가 이체). 온라인 입금만 메모에 남는다 */
+const me = () => {
+  try {
+    return { sewon: "세원", jiwon: "지원" }[localStorage.getItem("poclo_journal_me")] || "";
+  } catch {
+    return "";
+  }
+};
+
 function PayChip({ value, onChange }) {
   const opts = [
     ["cash", "대납"],
@@ -123,6 +133,37 @@ function MissChip({ value, onChange }) {
   );
 }
 
+// 저절로 뺀 줄의 이유 · 목록에서도 푸는 단추 (12/30)
+const offWhy = (r) => (r.so?.drop || r.so?.paid ? soldoutText(r.so.drop || r.so.paid.x, r.so.paid?.n) : "저장할 때 이미 결제한 장수로 뺀 줄이에요");
+const okLabel = (r) => (r.so.drop ? "이제 가능" : "결제 표시 지우기");
+const okTitle = (r) => (r.so.drop ? "품절·날짜 표시를 지우고 다음 발주부터도 넣어요 (이미 결제한 장수는 계속 빼 드려요)" : "이미 받았거나 결제를 취소했을 때 — 앞으로 이 장수를 안 빼요");
+
+/** 품절 목록에 걸렸는데 안 뺀 줄의 노란 표시 (12/30) — 날짜가 애매한 답 · 비슷한 옵션 · 되살렸거나 저장한 뒤 온 답 */
+function SoldoutNote({ r, onDrop }) {
+  const so = r.so;
+  if (!so || (!so.drop && r.qty <= 0)) return null;
+  const x = so.drop || so.ask || so.near[0];
+  if (!x) return null;
+  return (
+    <div className="mt-0.5 w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold whitespace-normal text-amber-900">
+      {so.drop ? (
+        <>
+          {soldoutText(x)} — 이 발주엔 넣은 채로 뒀어요
+          <button type="button" onClick={onDrop} className="ml-1 underline decoration-dotted">
+            빼기
+          </button>
+        </>
+      ) : so.ask ? (
+        <>{soldoutText(x)} — 언제 되는지 애매해서 안 뺐어요</>
+      ) : (
+        <>
+          비슷한 옵션이 막혀 있어요: {x.name} {x.option} · {soldoutText(x)} — 똑같지 않아서 안 뺐어요
+        </>
+      )}
+    </div>
+  );
+}
+
 const squashKey = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 const storeKey = (r) => squashKey(r.store || r.vendor);
 const nameKey = (r) => storeKey(r) + "|" + squashKey(String(r.name || "").replace(/\s*\([^)]*\)\s*$/, ""));
@@ -145,6 +186,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
   const [colors, setColors] = useState({}); // '제조사|도매 상품|원래 색' → 거래처가 부르는 색 (10/13)
   const [sizes, setSizes] = useState({}); // '제조사|도매 상품|원래 사이즈(free)' → 거래처 사이즈 (11/25 노마드 Free → M)
   const [shootItems, setShootItems] = useState([]); // 신상 관리 상품 — 거래처 색상과 맞춰 보기 (10/13)
+  const [soldout, setSoldout] = useState({ items: [] }); // 12/30 거래처 품절 · 나중에 되는 옵션(settings so_soldout, lib/soSoldout)
   const [watch, setWatch] = useState([]); // 12/4 품절·대체 확인할 상품(settings supply_watch)
   // 오늘출발 여유분 (11/8) — 옵션별 판매(settings opt_sales) · 재고(settings stock) · 계산 설정(이 기기)
   const [optSales, setOptSales] = useState(null);
@@ -220,6 +262,11 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       /* 없으면 표시만 빠진다 */
     }
     try {
+      setSoldout(await loadKey(SOLDOUT_KEY, online, { items: [] }));
+    } catch {
+      setMsg("품절 목록을 못 읽어서 품절 상품을 저절로 못 뺐어요. 새로고침해 주세요.");
+    }
+    try {
       const [s, st] = await Promise.all([loadKey("opt_sales", online, null), loadKey("stock", online, null)]);
       setOptSales(s?.byDay ? s : null);
       setStockData(st || null);
@@ -231,6 +278,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
     // oxlint-disable-next-line react/set-state-in-effect, react-hooks/set-state-in-effect
     loadMemory();
   }, [loadMemory]);
+  // 파일을 연 뒤에 목록이 바뀌어도(사무실 PC가 새로 읽음 · 다른 사람이 누름) 바로 반영
+  useLiveKey([SOLDOUT_KEY], online, (_k, v) => setSoldout(v || { items: [] }), { items: [] });
   const loadSaved = useCallback(async () => {
     try {
       setSaved((await loadKey(INDEX, online)).items || []);
@@ -250,6 +299,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
   // 매장 위치 (10/6 세원: "매장명 밑에 해당 거래처 매장 위치, 복사 내용엔 안 들어가게") — 돈 › 거래처 주소 → 없으면 이지어드민 괄호 위치. 화면에만.
   const addrOf = useCallback((store) => (vendors || []).find((v) => v.address && sameVendor(v.name, store))?.address || "", [vendors]);
   const vname = useMemo(() => Object.fromEntries((vendors || []).map((v) => [v.id, v.name])), [vendors]);
+  const soToday = bizDay(); // 자정~새벽 5시는 전날 밤 발주
   const withStore = useMemo(
     () =>
       (draft?.rows || []).map((r) => {
@@ -313,18 +363,23 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
         // 오늘출발 여유분으로 새로 넣은 줄(11/8)은 장끼·판매가 목록에 없으면 넥스트팩 원가·판매가 목록 공급가(priceHint)
         if (!(f.price > 0) && r.priceHint > 0) f = { price: r.priceHint, from: "pricing", note: "재고 원가·판매가 목록", alt: "" };
         const price = r.manual != null ? r.manual : f.price;
-        return { ...r, price: price > 0 ? price : null, auto: f };
+        return { ...r, price: price > 0 ? price : null, auto: f, so: soldoutOf(r, soldout.items, soToday) };
       }),
-    [withStore, found],
+    [withStore, found, soldout.items, soToday],
   );
+  // 거래처 품절 · 나중에 되는 옵션 (12/30 세원: "품절이라고 뜨는 상품들 발주 변환에서 걸러줘 · 월밤이면 자동으로 빠지게") — lib/soSoldout
+  // draft.rows 를 고치지 않고 볼 때마다 계산한다 → 파일·붙여넣기·'빼기 취소'·나중에 바뀐 목록이 다 같이 반영된다.
+  // soKeep {줄 id: 인정할 결제 장수} = 사람이 되살린 줄(0) · 저장한 줄(그때 값) — 이 줄은 저절로 안 뺀다.
+  const soKeep = draft?.soKeep;
+  const soBefore = draft?.soBefore;
+  const soDropped = useMemo(() => priced.filter((r) => !r.off && r.so?.drop && soKeep?.[r.id] == null), [priced, soKeep]);
   // × 로 뺀 줄 (10/12 세원: "x 누르면 바로 없어지지 말고 맨 밑으로 내려갔다가 다시 살릴 수 있게, 최종적으로 확인할 때 지울 수 있게")
   // — 표 맨 아래 '뺀 줄'로 내려가고 복사·합계·미송·저장에서 빠진다. 되살리기 / 지우기(진짜로)
-  const offRows = useMemo(() => priced.filter((r) => r.off), [priced]);
   const vendorAddr = useCallback((id) => (vendors || []).find((v) => v.id === id)?.address || "", [vendors]);
   const misOffKeys = draft?.misOff;
   const misStores = draft?.misStore;
-  const { rows, misOffRows } = useMemo(() => {
-    const list = priced.filter((r) => !r.off);
+  const { rows, misOffRows, soPaidOff } = useMemo(() => {
+    const list = priced.filter((r) => !r.off && !soDropped.includes(r));
     // 같은 매장끼리 붙여서 (10/11 세원: "같은 거래처에서 같은 상품 다른 옵션이든 그냥 같은 거래처이면 바로 아래 보여주게")
     // 매장은 처음 나온 순서, 매장 안에서는 같은 상품끼리(처음 나온 순서), 나머지는 원래 순서. 복사 글도 이 순서
     const first = new Map();
@@ -362,7 +417,10 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       return { ...r, want: need, wantOrder: r.qty, qty: Math.max(0, need - used), misUsed: used, misSpare: Math.max(0, used - need), misFrom: from, misExact: m.exact, misLoose: m.loose };
     });
     // 옵션이 다른 미송은 아직 남았고 다른 줄이 안 쓴 것만 알려 준다
-    const done = out.map((r) => ({ ...r, misHint: r.misLoose.filter((l) => !usedBy.has(l.key) && (left.get(l.key) || 0) > 0 && !(r.misongForce || []).includes(l.key)) }));
+    // 넥스트팩에서 이미 결제한 미송(12/30) — 장부 미송이 덜 적혔으면 모자란 만큼만 더 뺀다(두 번 안 뺌). 다 빠진 줄은 '뺀 줄'로
+    const cut = cutPaid(out, { keep: soKeep || {}, before: soBefore || {} });
+    const paidOff = cut.filter((r) => r.soCut > 0 && r.qty <= 0 && !r.misUsed);
+    const done = cut.filter((r) => !paidOff.includes(r)).map((r) => ({ ...r, misHint: r.misLoose.filter((l) => !usedBy.has(l.key) && (left.get(l.key) || 0) > 0 && !(r.misongForce || []).includes(l.key)) }));
 
     // 발주 줄이 안 쓴 남은 미송 → '미송만 받을 줄' (11/26 세원: "발주가 없어도 주문 건으로 뜨게 — 미송 건은") — lib/soOrder.misongOnlyRow
     // 매장명 = 직접 고친 이름 → 같은 거래처 발주 줄의 매장명 → 매입 장부 거래처 이름. 같은 매장 발주 줄 바로 뒤에 붙인다
@@ -371,7 +429,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
     const extra = misong
       .filter((l) => (left.get(l.key) || 0) > 0)
       .map((l) => {
-        const near = done.find((r) => sameVendor(l.vendor, r.store || r.vendor) || sameVendor(l.vendor, r.vendor));
+        const near = [...done, ...paidOff, ...soDropped].find((r) => sameVendor(l.vendor, r.store || r.vendor) || sameVendor(l.vendor, r.vendor));
         const store = (misStores || {})[l.vendor] || near?.store || l.vendor;
         return misongOnlyRow({ ...l, left: left.get(l.key) }, { store, addr: near?.addr || addrOf(store) || vendorAddr(l.vendorId), today });
       });
@@ -394,8 +452,35 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       // 옵션이 다른 미송이 아래 '미송 받기' 줄로 들어갔으면 힌트에 표시(이 줄로 합칠 수도 있게 '빼기'는 그대로)
       rows: [...merged, ...rest].map((r) => (r.misOnly ? r : { ...r, misHint: r.misHint.map((l) => (misKeys.has(l.key) ? { ...l, ownRow: true } : l)) })),
       misOffRows: extra.filter((r) => offSet.has(r.misKey)),
+      soPaidOff: paidOff.map((r) => ({ ...r, qty: r.wantOrder })),
     };
-  }, [priced, misong, misOffKeys, misStores, addrOf, vendorAddr]);
+  }, [priced, soDropped, soKeep, soBefore, misong, misOffKeys, misStores, addrOf, vendorAddr]);
+  // 저절로 뺀 줄(품절·나중·이미 결제) 먼저, 그 아래 사람이 뺀 줄
+  const autoOff = useMemo(() => [...soDropped, ...soPaidOff], [soDropped, soPaidOff]);
+  const offRows = useMemo(() => [...autoOff, ...priced.filter((r) => r.off)], [autoOff, priced]);
+  const setKeep = (id, v) =>
+    setDraft((d) => {
+      const next = { ...(d.soKeep || {}) };
+      if (v == null) delete next[id];
+      else next[id] = v;
+      return { ...d, soKeep: next };
+    });
+  // 되살리기 — 이 발주에서만. 목록에 걸린 줄이면 다시 저절로 안 빠지게 표시를 남긴다
+  const bringBack = (r) => {
+    if (r.off) patchRow(r.id, { off: false });
+    if (r.so?.drop || autoOff.includes(r)) setKeep(r.id, 0);
+  };
+  const saveSoldout = async (change, id) => {
+    try {
+      setSoldout(await changeKey(SOLDOUT_KEY, online, change, { items: [] }));
+      if (id) setKeep(id, null);
+    } catch (e) {
+      setMsg(e.message || "품절 표시를 저장하지 못했어요.");
+    }
+  };
+  const mark = (r, kind, until) => saveSoldout(markSoldout(r, kind, until, { by: me(), today: soToday, at: new Date().toISOString() }), r.id);
+  // [이제 가능] — 품절·날짜를 푼다(결제한 장수는 그대로 빼 준다). 결제 때문에만 빠진 줄은 그 장수를 지운다
+  const nowOk = (r) => saveSoldout(clearSoldout(r.so.hits.filter((x) => !x.off || !r.so.drop).map((x) => x.id), { by: me(), today: soToday, at: new Date().toISOString(), paid: !r.so.drop }), r.id);
   const misRows = rows.filter((r) => r.misOnly);
   const setMisOff = (keys, off) =>
     setDraft((d) => {
@@ -413,15 +498,16 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
   const restockItems = useMemo(() => {
     if (!optSales) return [];
     const src = { sales: optSales, stock: stockData, pricing, conf: restockConf };
-    const fileItems = rows.filter((r) => !r.misOnly).map((r) => {
+    const fileItems = rows.filter((r) => !r.misOnly && !r.so?.drop).map((r) => {
       const opt = r.optionFile || r.option;
       const x = restockFor(src, r.shopName || r.name, opt);
       return { ...x, id: r.id, kind: r.restock && !r.wantOrder ? "new" : "file", name: displayName(r.shopName) || r.name, option: opt.replace(/^\[|\]$/g, ""), extra: r.extra || 0, order: r.wantOrder, canAdd: true };
     });
     const inFile = new Set(withStore.map((r) => saleKey(optSales, r)).filter(Boolean));
-    const missing = missingRestock(src, inFile).map((x) => ({ ...x, id: `rs-${x.key}`, kind: "new", name: displayName(x.name), extra: 0, order: 0, canAdd: !!x.row }));
+    // 품절 · 나중에 되는 옵션은 여유분으로도 안 권한다 (12/30)
+    const missing = missingRestock(src, inFile).filter((x) => !soldoutOf(x.row || { vendor: "", name: "" }, soldout.items, soToday)?.drop).map((x) => ({ ...x, id: `rs-${x.key}`, kind: "new", name: displayName(x.name), extra: 0, order: 0, canAdd: !!x.row }));
     return [...fileItems, ...missing];
-  }, [optSales, stockData, pricing, restockConf, rows, withStore]);
+  }, [optSales, stockData, pricing, restockConf, rows, withStore, soldout.items, soToday]);
   const addRestock = (list) =>
     setDraft((d) => {
       let next = d.rows;
@@ -458,6 +544,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       // 앞 차수 찾기
       let base = null;
       const misBefore = {};
+      const soBefore = {};
       if (parsed.length > 1) {
         const p = parsed[parsed.length - 2];
         base = { label: stampLabel(p.f.name, p.order.title), rows: p.order.rows.map((r) => ({ k: orderKey(r), q: r.qty })) };
@@ -475,6 +562,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
           };
           // 앞 차수들이 쓴 미송은 이미 쓴 것
           for (const x of earlier) for (const r of x.rows || []) for (const m of r.misFrom || []) misBefore[m.key] = (misBefore[m.key] || 0) + m.qty;
+          for (const x of earlier) for (const [k, n] of Object.entries(x.soUsed || {})) soBefore[k] = (soBefore[k] || 0) + n;
         }
       }
       let rows = all;
@@ -492,6 +580,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
         rows,
         diff,
         misBefore,
+        soBefore,
         stamp: cur.stamp,
         fileRows: all.map((r) => ({ k: orderKey(r), q: r.qty })),
       });
@@ -580,7 +669,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       const id = draft.savedId || newId("so");
       const savedAt = new Date().toISOString();
       // 저장하는 qty = SO+ 에 넣은 수량(미송 뺀 것), want = 요청 수량
-      const pick = ({ auto, misExact: _e, misLoose: _l, misHint: _h, vc: _vc, colorOk: _ok, vs: _vs, sizeNeed: _sn, sizeOpen: _so, ...r }) => ({ ...r, note: r.manual != null ? "직접 적음" : auto?.note || "" });
+      const pick = ({ auto, misExact: _e, misLoose: _l, misHint: _h, vc: _vc, colorOk: _ok, vs: _vs, sizeNeed: _sn, sizeOpen: _so, so: _sold, soPaid: _sp, ...r }) => ({ ...r, soKeep: keepOf(r), note: r.manual != null ? "직접 적음" : auto?.note || "" });
       const stores = [...new Set(rows.map((r) => r.store || r.vendor))];
       const rec = {
         id,
@@ -592,7 +681,10 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
         fileRows: draft.fileRows || null,
         misBefore: draft.misBefore || {},
         misOff: draft.misOff || [],
-        misStore: draft.misStore || {},
+        // '미송만 받을 줄' 매장명은 품절·나중으로 뺀 줄에서 따오기도 한다(뺀 줄은 저장이 안 됨) → 지금 이름을 같이 남긴다 (12/30)
+        misStore: { ...(draft.misStore || {}), ...Object.fromEntries(misRows.map((r) => [r.vendor, r.store])) },
+        soBefore: draft.soBefore || {},
+        soUsed: paidUsed([...rows, ...soPaidOff]),
         type,
         savedAt,
         lines: lines.length,
@@ -604,7 +696,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       await changeKey(`so_order_${id}`, online, () => rec, {});
       const next = await changeKey(INDEX, online, upsert({ id, on: saveOn, title: rec.title, lines: rec.lines, pieces, total, stores, savedAt }));
       setSaved(next.items || []);
-      setDraft((d) => ({ ...d, savedId: id, savedSig: sig, savedAt }));
+      // 저장한(SO+ 에 넣은) 줄은 나중에 품절 답이 와도 저절로 안 뺀다 — 이미 들어간 발주라 표시만 한다
+      setDraft((d) => ({ ...d, savedId: id, savedSig: sig, savedAt, soKeep: { ...(d.soKeep || {}), ...Object.fromEntries(rows.filter((r) => !r.misOnly).map((r) => [r.id, keepOf(r)])) } }));
       return true;
     } catch (e) {
       setMsg(e.message || "저장하지 못했어요.");
@@ -619,7 +712,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       // 불러올 땐 요청 수량으로 — 미송은 지금 남은 걸로 다시 뺀다(두 번 빼지 않게)
       // 오늘출발 여유분(extra)은 따로 남아 있어서 수량은 밀린 주문(wantOrder)만 — 예전 저장은 want
       const out = { ...r, qty: r.wantOrder ?? r.want ?? r.qty, option: r.optionFile || r.option };
-      for (const k of ["store", "addr", "price", "note", "want", "wantOrder", "misUsed", "misSpare", "misFrom", "misExact", "misLoose", "misHint", "optionFile", "colorFrom", "colorAuto", "vc", "colorOk", "sizeOrig", "sizeNow", "sizeAuto", "sizeNeed", "vs"]) delete out[k];
+      for (const k of ["store", "addr", "price", "note", "want", "wantOrder", "misUsed", "misSpare", "misFrom", "misExact", "misLoose", "misHint", "optionFile", "colorFrom", "colorAuto", "vc", "colorOk", "sizeOrig", "sizeNow", "sizeAuto", "sizeNeed", "vs", "soCut", "soKeep"]) delete out[k];
       return out;
     };
     setDraft({
@@ -635,6 +728,8 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
       misBefore: rec.misBefore || {},
       misOff: rec.misOff || [],
       misStore: rec.misStore || {},
+      soBefore: rec.soBefore || {},
+      soKeep: Object.fromEntries(rec.rows.filter((r) => !r.misOnly).map((r) => [r.id, r.soKeep || 0])),
       savedId: rec.id,
       saveOn: rec.on,
       savedSig: `${rec.on}|${rec.text}`,
@@ -913,6 +1008,35 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
             </div>
           )}
 
+          {/* 품절 · 나중에 되는 옵션 (12/30) */}
+          {autoOff.length > 0 && (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
+              <div>
+                <span className="font-semibold">품절·나중 가능 {autoOff.length}줄을 뺐어요</span> — SO+ 에 안 들어가요. 표 맨 아래 '뺀 줄'에도 있어요.
+              </div>
+              <ul className="mt-1 space-y-0.5 text-xs break-keep">
+                {autoOff.map((r) => (
+                  <li key={r.id}>
+                    <b className="font-semibold">
+                      {r.store} {r.name} {r.option} {r.qty + (r.extra || 0)}장
+                    </b>{" "}
+                    — {offWhy(r)}
+                    <span className="whitespace-nowrap">
+                      <button type="button" onClick={() => bringBack(r)} title="이 발주에만 다시 넣어요 — 다음 발주부터는 또 빠져요" className="ml-2 font-semibold underline decoration-dotted">
+                        되살리기
+                      </button>
+                      {r.so && (
+                        <button type="button" onClick={() => nowOk(r)} title={okTitle(r)} className="ml-2 font-semibold underline decoration-dotted">
+                          {okLabel(r)}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* 오늘출발 여유분 (11/8) */}
           <div className="mt-3">
             <SoRestock
@@ -1102,6 +1226,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                           const w = watchHit(watch, { ours: r.shopName, supplier: r.rawName || r.name, vendor: r.vendor || r.store });
                           return w ? <div className="mt-0.5 w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold whitespace-normal text-amber-900">⚠ {w.note}</div> : null;
                         })()}
+                        <SoldoutNote r={r} onDrop={() => setKeep(r.id, null)} />
                       </td>
                       <td className="px-2 py-2 whitespace-nowrap text-stone-700">
                         {/* 10/13 세원: "상품등록할 때 거래처랑 다르게 적은 색이 있어" — 색만 고친다(사이즈는 그대로). 고치면 같은 상품·같은 색 줄도 같이, 복사할 때 기억 */}
@@ -1193,6 +1318,31 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                             {r.sizeAuto === "memory" ? "기억한 사이즈 · " : r.sizeAuto === "measure" ? "신상 관리 실측 사이즈 · " : ""}원래 {r.sizeOrig || "사이즈 없음"}
                           </button>
                         )}
+                        {/* 12/30 거래처에서 품절·○밤이라고 들으면 바로 — 목록에 남아 다음 발주부터 저절로 빠진다 */}
+                        <div className="mt-1 flex items-center gap-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => mark(r, "품절")}
+                            title="거래처 품절이에요 — 이 줄을 빼고, 다음 발주부터도 저절로 빼요"
+                            className="rounded border border-stone-200 bg-white px-1.5 py-0.5 text-stone-500 hover:border-rose-300 hover:text-rose-700"
+                          >
+                            품절
+                          </button>
+                          <select
+                            value=""
+                            onChange={(e) => e.target.value && mark(r, "나중", e.target.value)}
+                            aria-label={`${r.name} 언제 밤부터 되는지`}
+                            title="고른 날 저녁 발주부터 다시 넣어요 — 그 전까지는 저절로 빼요"
+                            className="rounded border border-stone-200 bg-white px-1 py-0.5 text-stone-500 hover:border-amber-400"
+                          >
+                            <option value="">○밤에 가능</option>
+                            {nightDays(soToday).map((x) => (
+                              <option key={x.on} value={x.on}>
+                                {x.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </td>
                       <td className="px-2 py-2 text-right">
                         {/* 10/6 세원: "수량도 변경 가능하게" — 칸을 벗어나거나 엔터에 적용, 1 아래로는 안 내려간다(줄을 빼려면 ×) */}
@@ -1207,7 +1357,7 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                               return;
                             }
                             // 손으로 고치면 그 수량이 전부 — 오늘출발 여유분은 풀고 밀린 주문 칸에 넣는다
-                            if (n !== r.qty) patchRow(r.id, { qty: n + r.misUsed, extra: 0, qtyFrom: r.qtyFrom ?? r.wantOrder });
+                            if (n !== r.qty) patchRow(r.id, { qty: n + r.misUsed + (r.soCut || 0), extra: 0, qtyFrom: r.qtyFrom ?? r.wantOrder });
                           }}
                           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                           aria-label={`${r.name} 수량`}
@@ -1245,6 +1395,14 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                             {r.misSpare > 0 && <div>남는 {r.misSpare}장은 재고(오늘출발)로</div>}
                             {r.qty <= 0 && <div className="font-semibold">미송으로 다 채워져요 — 수량 0 · '미송 받기' 메모로 넣어요(삼촌이 들르게)</div>}
                             <button type="button" onClick={() => patchRow(r.id, { misongOff: true, misongForce: null })} className="ml-1 text-stone-400 underline decoration-dotted">
+                              안 빼기
+                            </button>
+                          </div>
+                        )}
+                        {r.soCut > 0 && (
+                          <div className="mt-1 max-w-[7rem] text-right text-[11px] leading-tight text-amber-800" title={r.so?.paid ? soldoutText(r.so.paid.x, r.so.paid.n) : "넥스트팩에서 이미 결제한 미송"}>
+                            요청 {r.want} · 이미 결제한 {r.soCut}장 빼고 새로 {r.qty}장만
+                            <button type="button" onClick={() => setKeep(r.id, 0)} className="ml-1 text-stone-400 underline decoration-dotted">
                               안 빼기
                             </button>
                           </div>
@@ -1345,19 +1503,33 @@ export default function SoOrderPage({ tx, vendors, pricing, online, onOpenTx }) 
                     </td>
                     <td className="max-w-[15rem] px-2 py-2">
                       <div className="font-medium line-through decoration-stone-300">{r.name}</div>
+                      {autoOff.includes(r) && <div className="mt-0.5 text-[11px] font-medium text-amber-800">{offWhy(r)}</div>}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">{r.option}</td>
                     <td className="px-2 py-2 text-right tabular-nums">{r.qty}</td>
                     <td className="px-2 py-2 text-right tabular-nums">{r.price ? won(r.price) : ""}</td>
                     <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">{r.price ? won(r.price * r.qty) : ""}</td>
                     <td colSpan={3} className="px-2 py-2">
-                      <button
-                        type="button"
-                        onClick={() => patchRow(r.id, { off: false })}
-                        className="flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
-                      >
-                        <Undo2 size={12} /> 되살리기
-                      </button>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => bringBack(r)}
+                          title={autoOff.includes(r) ? "이 발주에만 다시 넣어요 — 다음 발주부터는 또 빠져요" : undefined}
+                          className="flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                        >
+                          <Undo2 size={12} /> 되살리기
+                        </button>
+                        {autoOff.includes(r) && r.so && (
+                          <button
+                            type="button"
+                            onClick={() => nowOk(r)}
+                            title={okTitle(r)}
+                            className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                          >
+                            {okLabel(r)}
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="sticky right-0 bg-stone-50 py-2 pr-1.5 pl-1 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.12)]">
                       <button type="button" onClick={() => dropRows([r.id])} aria-label="이 줄 지우기" title="이 줄 지우기 — 되살릴 수 없어요" className="rounded-md p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-700">
