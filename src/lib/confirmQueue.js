@@ -7,6 +7,8 @@
 //           refs:{label, photos:[신마 사진]} — 견줘 볼 사진(12/26 세원 "디테일 컷 확인할때 신마 사진들도 띄워서 보여줘. 폰으로 볼때 촬영 탭으로 왔다갔다해야돼서").
 //             photos = ERP 상품(shoot_items)의 photos 그대로('~images/…' 또는 https 주소). confirm_card.py add --item 이 넣는다,
 //           status:"open"|"ok"|"fix"|"answered", answer:{pick, option, text, at, by}, taken}
+//   arrange:true(kind '사진 고르기', 12/29 세원 "순서랑 썸네일 고르게 오늘 볼것에 쫙 깔아줘") = 사진을 다 깔고 상세 순서·썸네일·뺄 사진을 눌러서 고른다.
+//     start:{drop:[media id]} = 처음부터 빼 둔 사진, answer 에 order(안 누른 사진까지 붙인 전체 순서)·thumbs(보여 줄 순서)·drop 이 더 들어간다.
 //   카드는 다른 창이 poclo-cafe24/confirm_card.py 로 넣고(add) 답을 읽어 간다(answers → take). 14일 지난 카드를 지우는 것도 그쪽(사진 파일까지 지워야 해서).
 // ⛔ 이 화면은 답을 적기만 한다 — 카페24·인스타에 올리는 일은 없다. OK 는 그 카드 하나에만(전체 OK 없음).
 // ⛔ 손님에게 보이는 카드(public)는 어디에 올라가는지(where)가 비면 OK 가 안 된다(answerCard 에서도 막는다).
@@ -16,12 +18,14 @@ import { photoUrl } from "./sinsang";
 export const KEY = "confirm_queue";
 export const EMPTY = { items: [] };
 export const QUESTION = "질문";
+export const ARRANGE = "사진 고르기";
 export const KEEP_DAYS = 14;
 export const NO_WHERE = "어디에 올라가는지 적혀 있지 않아요";
 
 const STATUS = ["open", "ok", "fix", "answered"];
 const str = (v) => String(v ?? "").trim();
 const list = (v) => (Array.isArray(v) ? v : []);
+const ids = (v) => list(v).map(str).filter(Boolean);
 
 /** 저장된 카드 하나 → 화면이 믿고 쓰는 모양 */
 export function normCard(x) {
@@ -59,10 +63,12 @@ export function normCard(x) {
     at: str(x.at),
     media,
     choose: !!x.choose && str(x.kind) !== QUESTION,
+    arrange: !!x.arrange && str(x.kind) !== QUESTION && media.length > 1,
+    startDrop: ids(x.start?.drop).filter((id) => media.some((m) => m.id === id)),
     options,
     refs: refs.length ? { label: str(x.refs.label) || "신마 사진", urls: refs } : null,
     status: STATUS.includes(x.status) ? x.status : "open",
-    answer: a && { pick: str(a.pick), option: str(a.option), text: str(a.text), at: str(a.at), by: str(a.by) },
+    answer: a && { pick: str(a.pick), option: str(a.option), text: str(a.text), at: str(a.at), by: str(a.by), order: ids(a.order), thumbs: ids(a.thumbs), drop: ids(a.drop) },
     taken: str(x.taken),
   };
 }
@@ -90,23 +96,33 @@ export const doneCards = (v, now = Date.now(), days = KEEP_DAYS) =>
     .sort((a, b) => Date.parse(b.answer.at) - Date.parse(a.answer.at));
 
 /** [OK](질문은 [보내기])를 아직 못 누르는 까닭 — 누를 수 있으면 "" */
-export function okBlock(card, { pick = "", option = "", text = "" } = {}) {
+export function okBlock(card, { pick = "", option = "", text = "", order = [], thumbs = [] } = {}) {
   if (card.public && !card.where) return NO_WHERE;
   if (card.kind === QUESTION) return option || str(text) ? "" : "하나를 고르거나 직접 써 주세요";
+  if (card.arrange && !order.length) return "상세 순서를 골라 주세요 (맨 앞 사진 하나만 눌러도 돼요)";
+  if (card.arrange && !thumbs.length) return "썸네일 사진을 하나 이상 골라 주세요";
   if (card.choose && !card.media.some((m) => m.id === pick)) return "하나를 고르면 OK를 누를 수 있어요";
   return "";
 }
 
+/** 상세에 올라갈 전체 순서 — 누른 사진 먼저, 안 누른 사진은 원래 순서대로 뒤에(뺀 사진은 없음) */
+export const fullOrder = (card, order = [], drop = []) => {
+  const head = order.filter((id) => !drop.includes(id));
+  return [...head, ...card.media.map((m) => m.id).filter((id) => !head.includes(id) && !drop.includes(id))];
+};
+
 /** 답 넣기 — status = "ok" | "fix" | "answered". 이미 답한 카드이거나 누를 수 없는 답이면 그대로 둔다 */
-export const answerCard = (id, status, { pick = "", option = "", text = "", at, by = "" }) => (v) => ({
+export const answerCard = (id, status, { pick = "", option = "", text = "", order = [], thumbs = [], drop = [], at, by = "" }) => (v) => ({
   ...v,
   items: list(v?.items).map((x) => {
     if (x?.id !== id) return x;
     const c = normCard(x);
     if (c.status !== "open") return x;
-    if (status === "fix" ? !str(text) : okBlock(c, { pick, option, text })) return x;
+    if (status === "fix" ? !str(text) : okBlock(c, { pick, option, text, order, thumbs })) return x;
     if (status !== "fix" && (status === "answered") !== (c.kind === QUESTION)) return x;
-    return { ...x, status, answer: { pick: pick || null, option: option || null, text: str(text), at, by }, taken: null };
+    const know = (v) => v.filter((k) => c.media.some((m) => m.id === k));
+    const picked = c.arrange ? { order: fullOrder(c, know(order), know(drop)), thumbs: know(thumbs), drop: know(drop) } : null;
+    return { ...x, status, answer: { pick: pick || null, option: option || null, text: str(text), at, by, ...picked }, taken: null };
   }),
 });
 
@@ -126,5 +142,7 @@ export const pickLabel = (card, id) => {
 export function answerText(card) {
   const a = card.answer || {};
   const option = card.options.find((o) => o.id === a.option)?.label || "";
+  const nums = (v) => v.map((id) => card.media.findIndex((m) => m.id === id) + 1).filter(Boolean).join("·");
+  if (card.arrange && card.status === "ok") return [`순서 ${nums(a.order)}`, `썸네일 ${nums(a.thumbs)}`, a.drop.length && `뺀 사진 ${nums(a.drop)}`, a.text].filter(Boolean).join(" / ");
   return [option || pickLabel(card, a.pick), a.text].filter(Boolean).join(" · ");
 }

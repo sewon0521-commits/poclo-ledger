@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Eye, Film, Maximize2, Play, Undo2 } from "lucide-react";
 import { photoUrls, FIELD } from "../lib/shoot";
 import { when } from "../lib/cs";
-import { NO_WHERE, QUESTION, answerCard, answerText, doneCards, okBlock, openCards, pickLabel, undoCard } from "../lib/confirmQueue";
+import { NO_WHERE, QUESTION, answerCard, answerText, doneCards, fullOrder, okBlock, openCards, pickLabel, undoCard } from "../lib/confirmQueue";
 import { BigSlides } from "./ContentBits";
 import { ClipBig } from "./LoopClip";
 import { Badge, Empty } from "./ui";
@@ -219,6 +219,109 @@ function Compare({ media, one }) {
   );
 }
 
+const MODES = [
+  ["order", "상세 순서", "맨 앞에 올 사진부터 차례로 눌러 주세요. 안 누른 사진은 원래 순서대로 뒤에 붙어요."],
+  ["thumbs", "썸네일", "썸네일로 쓸 사진을 보여 줄 순서대로 눌러 주세요."],
+  ["drop", "뺄 사진", "상세에서 뺄 사진을 눌러 주세요."],
+];
+const draftKey = (id) => `poclo_confirm_draft_${id}`;
+const readDraft = (card) => {
+  const base = { order: [], thumbs: [], drop: card.startDrop };
+  try {
+    const d = JSON.parse(localStorage.getItem(draftKey(card.id)) || "null");
+    const know = (v) => (Array.isArray(v) ? v.filter((id) => card.media.some((m) => m.id === id)) : []);
+    return d ? { order: know(d.order), thumbs: know(d.thumbs), drop: know(d.drop) } : base;
+  } catch {
+    return base;
+  }
+};
+
+/** 사진 고르기 — 다 깔아 놓고 눌러서 상세 순서·썸네일·뺄 사진을 정한다(12/29 세원 "순서랑 썸네일 고르게 오늘 볼것에 쫙 깔아줘") */
+function Arrange({ card, srcOf, sel, onSel, onBig }) {
+  const [mode, setMode] = useState("order");
+  const [bad, setBad] = useState({});
+  const { order, thumbs, drop } = sel;
+  const flip = (v, id) => (v.includes(id) ? v.filter((x) => x !== id) : [...v, id]);
+  const tap = (id) => {
+    if (mode === "thumbs") return onSel({ ...sel, thumbs: flip(thumbs, id) });
+    if (mode === "drop") return onSel({ order: order.filter((x) => x !== id), thumbs, drop: flip(drop, id) });
+    return onSel({ ...sel, order: flip(order, id), drop: drop.filter((x) => x !== id) });
+  };
+  const at = Object.fromEntries(card.media.map((m) => [m.id, m]));
+  const row = mode === "thumbs" ? thumbs : fullOrder(card, order, drop);
+  const count = { order: order.length, thumbs: thumbs.length, drop: drop.length };
+  return (
+    <div data-arrange>
+      <div className="sticky top-0 z-10 -mx-1 bg-white px-1 pt-1 pb-2">
+        <div role="group" aria-label="무엇을 고를지" className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1">
+          {MODES.map(([k, name]) => (
+            <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} className={"min-h-11 rounded-lg px-1 text-sm font-bold " + (mode === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800")}>
+              {name}
+              {count[k] > 0 && <span className="ml-1 text-rose-700 tabular-nums">{count[k]}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2 flex min-h-11 items-center gap-2">
+          <p className="min-w-0 flex-1 text-sm leading-snug text-stone-600">{MODES.find(([k]) => k === mode)[2]}</p>
+          {count[mode] > 0 && (
+            <button type="button" onClick={() => onSel({ ...sel, [mode]: [] })} className="min-h-11 shrink-0 rounded-xl border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-700 hover:bg-stone-50">
+              다시 고르기
+            </button>
+          )}
+        </div>
+      </div>
+      <ul className="grid grid-cols-3 gap-2 pt-1 @3xl:grid-cols-4">
+        {card.media.map((m, i) => {
+          const src = srcOf(m);
+          const n = order.indexOf(m.id) + 1;
+          const t = thumbs.indexOf(m.id) + 1;
+          const out = drop.includes(m.id);
+          const on = mode === "order" ? n > 0 : mode === "thumbs" ? t > 0 : out;
+          return (
+            <li key={m.id} className="relative">
+              <button
+                type="button"
+                aria-pressed={on}
+                aria-label={`${i + 1}번 사진${n ? `, 상세 ${n}번째` : ""}${t ? `, 썸네일 ${t}번째` : ""}${out ? ", 뺌" : ""}`}
+                onClick={() => tap(m.id)}
+                className={"relative block w-full overflow-hidden rounded-xl bg-stone-100 " + (on ? "ring-3 ring-rose-700" : "")}
+              >
+                {src && !bad[m.id] ? (
+                  <img src={src} alt="" loading="lazy" onError={() => setBad((b) => ({ ...b, [m.id]: true }))} className={"block aspect-[3/4] w-full object-cover " + (out && mode !== "thumbs" ? "opacity-30" : "")} />
+                ) : (
+                  <span className={"flex aspect-[3/4] w-full items-center justify-center px-1 text-center text-xs text-stone-500 " + (src === undefined ? "animate-pulse" : "")}>{src === undefined ? "" : "사진을 열지 못했어요"}</span>
+                )}
+                {n > 0 && <span className="absolute top-1.5 left-1.5 flex h-8 min-w-8 items-center justify-center rounded-full bg-stone-900 px-1.5 text-base font-bold text-white tabular-nums">{n}</span>}
+                {out && <span className="absolute top-1.5 left-1.5 rounded-full bg-stone-900 px-2.5 py-1 text-sm font-bold text-white">뺌</span>}
+                {t > 0 && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-rose-700 px-2 py-1 text-xs font-bold text-white tabular-nums">썸네일 {t}</span>}
+              </button>
+              <button type="button" onClick={() => onBig(m)} aria-label={`${i + 1}번 사진 크게 보기`} className="absolute top-0 right-0 flex h-11 w-11 items-start justify-end p-1.5">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white">
+                  <Maximize2 size={13} />
+                </span>
+              </button>
+              {m.label && <p className="mt-1 text-xs text-stone-500">{m.label}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {row.length > 0 && (
+        <div className="mt-3 rounded-xl bg-stone-100 px-3 pt-2.5 pb-3" data-arrange-row>
+          <p className="mb-2 text-sm font-semibold text-stone-800">{mode === "thumbs" ? `썸네일 ${row.length}장` : `상세에 올라갈 순서 · ${row.length}장`}</p>
+          <ol className="-mx-3 flex gap-1.5 overflow-x-auto px-3">
+            {row.map((id, i) => (
+              <li key={id} className="w-14 shrink-0">
+                {srcOf(at[id]) && !bad[id] ? <img src={srcOf(at[id])} alt="" loading="lazy" className="block aspect-[3/4] w-full rounded-md object-cover" /> : <span className="block aspect-[3/4] w-full rounded-md bg-stone-200" />}
+                <span className={"mt-0.5 block text-center text-xs tabular-nums " + (mode !== "thumbs" && !order.includes(id) ? "text-stone-400" : "font-bold text-stone-800")}>{i + 1}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 견줘 볼 신마 사진 — 올린 사진 바로 아래 작은 줄. 누르면 크게, 옆으로 밀어 넘긴다 */
 function Refs({ refs, onOpen }) {
   const [bad, setBad] = useState({});
@@ -280,8 +383,17 @@ function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
   const [option, setOption] = useState("");
   const [text, setText] = useState("");
   const [fixing, setFixing] = useState(false);
+  const [sel, setSel] = useState(() => readDraft(card)); // 사진 고르기 — 고르다 나가도 이 기기에 남는다
+  const onSel = (v) => {
+    setSel(v);
+    try {
+      localStorage.setItem(draftKey(card.id), JSON.stringify(v));
+    } catch {
+      /* 저장 못 하면 이 화면에서만 */
+    }
+  };
   const question = card.kind === QUESTION;
-  const why = okBlock(card, { pick, option, text });
+  const why = okBlock(card, { pick, option, text, ...sel });
   const box = useRef(null);
   useEffect(() => {
     if (fixing) box.current?.focus();
@@ -309,7 +421,7 @@ function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
 
         {card.media.length > 0 && (
           <div className="min-w-0 @3xl:col-start-1 @3xl:row-span-2 @3xl:row-start-1">
-            <Media card={card} srcOf={srcOf} pick={pick} onPick={setPick} onBig={(m) => onBig(card, m)} />
+            {card.arrange ? <Arrange card={card} srcOf={srcOf} sel={sel} onSel={onSel} onBig={(m) => onBig(card, m)} /> : <Media card={card} srcOf={srcOf} pick={pick} onPick={setPick} onBig={(m) => onBig(card, m)} />}
             {card.refs && <Refs refs={card.refs} onOpen={(i) => onRef(card, i)} />}
           </div>
         )}
@@ -356,7 +468,7 @@ function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
               <Btn onClick={() => setFixing(true)} className={LINE}>
                 고칠 말
               </Btn>
-              <Btn onClick={() => onAnswer(card, "ok", { pick })} disabled={!!why || busy} className={SOLID}>
+              <Btn onClick={() => onAnswer(card, "ok", { pick, ...sel })} disabled={!!why || busy} className={SOLID}>
                 OK
               </Btn>
             </div>
