@@ -5340,3 +5340,9 @@ PC 새 파일 `poclo-cafe24/npay_act.py`(머리말에 화면·함정). caps `npR
 - 세원: "톡톡 파트너센터는 이틀 지나면 걍 상담완료 버튼 눌러줘" → `poclo-cafe24/talk_close.py`(9~22시 3시간마다, 한 번에 8방, 최근 1개월): 마지막 말이 48시간 넘은 진행중·대기 방만 [상담완료].
   ⛔ CS 관리에 아직 답 안 한 톡톡 카드가 있는 방은 둔다. 눌러도 손님에게 글은 안 간다(12/27 실제 확인 — 말풍선 수 그대로). 기록 settings `talk_close`.
 - 둘 다 PocloReels 를 다시 켜야 돈다(caps `tossKeep`·`talkClose`, lib/ops.js NEED_CAPS).
+
+### 12/29 — 매출 장부 제목 옆 '오늘 15:05 업데이트'
+
+- 세원: "포클로 매출장부 언제 업데이트됐는지 위에 작게 띄워줬으면 좋겠어." → `LedgerFresh.jsx` · `lib/ledgerFresh.js`.
+- 사무실 PC `poclo-cafe24/ads_live.py stamp()`(작업 PocloAdsLive 1시간마다)가 매출·광고비를 **넣는 데 성공한 때만** settings `sales_live {salesAt, adsAt}` 에 적는다. `sales_daily.updated_at` 은 줄이 처음 생긴 때라 못 쓴다.
+- 둘이 10분 넘게 다르면 '매출 … · 광고비 …' 로 나눠 보이고, 130분 넘게 그대로면 주황 'N시간째 그대로예요'.

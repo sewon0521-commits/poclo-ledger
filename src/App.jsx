@@ -421,6 +421,7 @@ pg === "home" ? (
                 />
               ) : pg === "sales" ? (
                 <SalesPage
+                  online={L.mode === "remote" && !!L.session}
                   rows={S.rows}
                   conf={S.conf}
                   onConf={S.saveConf}

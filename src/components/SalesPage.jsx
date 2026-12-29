@@ -20,6 +20,7 @@ import { fileToCsv, fileFromDrop } from "../lib/tabular";
 import { Kpi, Empty } from "./ui";
 import DateRange from "./DateRange";
 import EditNum from "./EditNum";
+import LedgerFresh from "./LedgerFresh";
 import { AdViewPick, AdAmount } from "./AdBits";
 import { useAdView, adLabel, adOf, agencyNote } from "../lib/adView";
 
@@ -547,6 +548,7 @@ function AdCell({ d, view, onEdit }) {
 }
 
 export default function SalesPage({
+  online,
   rows,
   conf,
   onConf,
@@ -601,7 +603,10 @@ export default function SalesPage({
     <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-stone-900">포클로 매출 장부</h2>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h2 className="text-xl font-bold text-stone-900">포클로 매출 장부</h2>
+            <LedgerFresh online={online} />
+          </div>
           <p className="mt-0.5 text-sm text-stone-500">
             광고비 대비 매출을 보는 곳이에요. 남은 돈은{" "}
             <b className="font-semibold text-stone-700">손익</b>에서 봐요.
