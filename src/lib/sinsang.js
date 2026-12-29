@@ -577,11 +577,20 @@ const CAT_RULES = [
   ["상의", /티셔츠|니트|블라우스|셔츠|맨투맨|후드|나시|상의/],
 ];
 
+const OUTER_RE = KIND_RULES.find(([k]) => k === "아우터")[1];
+const TOP_FRONT = /티셔츠|긴팔|반팔|롱슬리브|니트|블라우스|셔츠|맨투맨|후드티|나시|아노락|반집엎/;
+
 /** 상품명으로 옷 종류 짐작 (틀리면 담는 창에서 고친다) */
 export function guessKind(title, cat = "") {
   // 신상마켓 갈래(여성 > 미디/롱스커트)가 같이 왔으면 그걸 먼저 믿는다 — 상품명만으로는 '뒷밴딩' 같은 말이라 모른다
   for (const [kind, re] of CAT_RULES) if (re.test(cat)) return kind;
-  for (const [kind, re] of KIND_RULES) if ((title || "").split(/\s+/).some((w) => re.test(w)) || re.test(title || "")) return kind;
+  const t = title || "";
+  const hit = (KIND_RULES.find(([, re]) => t.split(/\s+/).some((w) => re.test(w)) || re.test(t)) || [])[0];
+  // 12/29 세원 "이건 상의인데 왜 아우터로": '코멧후리스아노락[경량 가디건 자켓 니트 겨울 신상]' — 거래처가 괄호 안에 붙인 검색 낱말의 '자켓' 만 보고 아우터로 갔다.
+  // 괄호 앞 진짜 이름이 상의이고 거기엔 아우터 말이 없으면 상의로 (반집업·하프집업은 '집업'으로 안 본다)
+  const front = t.split(/[[(]/)[0].replace(/(반|하프)\s?집업/g, "반집엎");
+  if (hit === "아우터" && TOP_FRONT.test(front) && !front.split(/\s+/).some((w) => OUTER_RE.test(w))) return "상의";
+  if (hit) return hit;
   return "상의";
 }
 
