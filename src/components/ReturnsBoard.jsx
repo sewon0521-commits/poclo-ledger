@@ -334,6 +334,7 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
       <div className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-start sm:gap-4">
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
+            <b className="mr-0.5 text-base leading-tight text-stone-900">{x.name || "손님"}</b>
             <span className={"rounded-md px-1.5 py-0.5 font-bold ring-1 ring-inset " + KIND_TONE[x.kind]}>{KIND[x.kind]}</span>
             <span className={"rounded-full px-2.5 py-0.5 font-bold " + STAGE_TONE[x.stage]}>{STAGE_LABEL[x.stage]}</span>
             <span className={"tabular-nums " + (x.stale ? "font-bold text-rose-700" : "text-stone-500")}>
@@ -344,7 +345,7 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
           <ul className="space-y-0.5">
             {x.items.map((it, i) => (
               <li key={i} className="flex flex-wrap items-center gap-1.5">
-                <span className="min-w-0 truncate text-[15px] font-semibold text-stone-900">{shortName(it.n)}</span>
+                <span className="min-w-0 text-[15px] font-semibold break-keep text-stone-800">{shortName(it.n)}</span>
                 {it.o && <span className="rounded-md bg-stone-800 px-1.5 py-px text-xs font-semibold text-white">{it.o}</span>}
                 {it.q > 1 && <span className="text-sm text-stone-500">×{it.q}</span>}
               </li>
@@ -353,7 +354,6 @@ function Row({ x, open, onToggle, mark, stock, tpl, onPickup, c24, send }) {
           <Reason text={x.reason} cls={x.kind !== "C" ? x.cls : null} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500">
             <span className={"rounded px-1.5 py-px font-semibold ring-1 ring-inset " + (CHANNEL_TONE[x.channel] || CHANNEL_TONE.카페24)}>{x.channel}</span>
-            <span>{x.name || "손님"}</span>
             <a href={orderAdminUrl(x.order)} target="_blank" rel="noreferrer" className="font-mono text-[11px] hover:text-rose-700 hover:underline">
               {x.order}
             </a>

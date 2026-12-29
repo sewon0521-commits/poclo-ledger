@@ -28,6 +28,8 @@ import { firstShip, npMatch } from "../lib/returns";
  * 12/29 세원 "이런 사람들 다 확인 필요라고 뜨는거야?" → '세원 확인 필요'에는 정말 볼 것(변심 외 사유 · 공제 아님 · 넥스트팩 불량·보류)만.
  *   넥스트팩 검수를 기다리는 줄은 '넥스트팩 검수 전' 칸(접힘)으로 나눔 — 양품이 되면 '바로 완료 가능'으로 저절로 간다.
  *   반품비 결제방법을 PC 가 아직 안 읽은 줄(한 번에 14줄까지 읽음)도 확인할 일이 아니라 기다리는 줄(feeSoon). 읽기 전엔 양품이어도 단추를 안 켠다.
+ * 12/29 세원 "cs관리 반품 교환 풀네임으로 나오게 만들어. 졸라 헷갈려." → PC 가 적는 buyer 는 '김*하'라, 같은 주문의 카페24 반품 줄(returns_live 이름)로 온전한 이름을 보여 준다(withName).
+ *   저장값은 그대로 두고 화면에서만 잇는다. 이름은 카드 맨 위 굵게.
  */
 const NPAY_RETURN_URL = "https://admin.pay.naver.com/o/v3/claim/return";
 const V = {
@@ -75,6 +77,19 @@ function withShip(r, liveRows) {
   const o = String(r.orderNo || "");
   const live = o && liveRows.find((x) => x.kind === "R" && String(x.mno || "") === o);
   return live && !(Number(live.keep) > 0) ? { ...r, shipBack: firstShip(live) } : r;
+}
+/**
+ * 손님 온전한 이름 — returns_live 같은 주문(mno)의 이름. 가린 이름(김*하)과 맞는 줄을 먼저.
+ * returns_live 는 '받는 분'이라 주문한 분과 다를 수 있다 → 그땐 받는 분 이름 + 주문한 분(가린 이름)을 같이.
+ */
+function withName(r, liveRows) {
+  const o = String(r.orderNo || "");
+  const names = o ? liveRows.filter((x) => x.name && (String(x.mno || "") === o || (x.items || []).some((it) => String(it.np || "") === o))).map((x) => x.name) : [];
+  if (!names.length) return { ...r, who: r.buyer || "" };
+  const shape = [...String(r.buyer || "")];
+  const fits = (n) => [...n].length === shape.length && shape.every((c, i) => c === "*" || c === [...n][i]);
+  const hit = names.find(fits);
+  return hit || !r.buyer ? { ...r, who: hit || names[0] } : { ...r, who: names[0], orderedBy: r.buyer };
 }
 /**
  * 12/4 넥스트팩 줄을 PC 가 못 맞췄으면(np 없음) 화면에서 한 번 더 — 11/28 새 '반품 내역' 뒤로 PC 가 줄을 잘못 읽어(주문번호 없음 · 상품 '이름반품')
@@ -198,7 +213,7 @@ export default function NpayReturns({ online }) {
     if (!keySig) return;
     photoUrls(keySig.split(","), online).then(setPurls).catch(() => {});
   }, [keySig, online]);
-  const rows = [...(v?.rows || [])].map((r) => withShip(feeSoon(withNp(r, npv?.rows || [], live?.rows || [])), live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
+  const rows = [...(v?.rows || [])].map((r) => withName(withShip(feeSoon(withNp(r, npv?.rows || [], live?.rows || [])), live?.rows || []), live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
   const sec = { ok: [], check: [], wait: [], pickup: [], done: [] };
   for (const r of rows) sec[sectionOf(r)].push(r);
   sec.done.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
@@ -217,7 +232,7 @@ export default function NpayReturns({ online }) {
   const finish = async (r, checked) => {
     const refund = refundOf(r);
     const lines = [
-      `${r.buyer || "손님"} · ${cleanName(r.product)}`,
+      `${r.who || "손님"} · ${cleanName(r.product)}`,
       `${r.option || ""}${r.qty > 1 ? ` · ${r.qty}장` : ""} · ${won(r.amount)}`,
       `사유: ${r.reason || "없음"} · 반품비 ${won(r.feeBilled ?? r.fee)}${r.feeHow ? ` (${feeHowShort(r.feeHow)})` : ""}`,
       refund ? `환불 예정: 약 ${won(refund.total)}` : "",
@@ -339,9 +354,9 @@ export default function NpayReturns({ online }) {
                   {sec.done.map((r) => (
                     <li key={r.id} className="flex flex-wrap items-center gap-x-2 py-1.5">
                       <span className="rounded-full bg-stone-200 px-1.5 py-px text-[10px] font-semibold text-stone-600">처리됨 {r.doneAt ? when(r.doneAt) : ""}</span>
+                      <b className="text-sm text-stone-900">{r.who || "손님"}</b>
                       <span className="min-w-0 truncate text-stone-800">{cleanName(r.product)}</span>
                       <span>{r.option}</span>
-                      <span className="text-stone-400">{r.buyer}</span>
                       <span className="ml-auto font-mono text-[11px] text-stone-400">{r.id}</span>
                     </li>
                   ))}
@@ -436,7 +451,11 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
     <li className={"rounded-xl border border-l-4 border-stone-200 bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] " + (BAR[r.verdict] || BAR.pickup)}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold text-stone-900" title={r.product}>
+          <p className="mb-0.5 text-base font-bold text-stone-900">
+            {r.who || "손님"}
+            {r.orderedBy && <span className="ml-1.5 text-xs font-medium text-stone-500">받는 분 · 주문한 분 {r.orderedBy}</span>}
+          </p>
+          <p className="text-[15px] font-semibold break-keep text-stone-800" title={r.product}>
             {cleanName(r.product)}
           </p>
           <p className="text-sm text-stone-500">
@@ -516,7 +535,6 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
           {STAGE[r.stage] || r.status}
           {r.collectedAt ? ` ${md(r.collectedAt)}` : r.requestedAt ? ` · 요청 ${md(r.requestedAt)}` : ""}
         </span>
-        <span>{r.buyer}</span>
         {r.hold && <span>환불보류 {r.hold}</span>}
         {r.autoRefundAt && <span>자동환불 {md(r.autoRefundAt)}</span>}
         <span className="font-mono text-[11px] text-stone-400">상품주문번호 {r.id}</span>
