@@ -422,15 +422,18 @@ export function refundQueue(list, c24, nowMs = Date.now()) {
     const pvJob = mine.filter((j) => j.status === "preview" && j.preview).sort((a, b) => String(b.preview.at).localeCompare(String(a.preview.at)))[0] || null;
     const pv = pvJob && nowMs - Date.parse(pvJob.preview.at) < PREVIEW_OLD ? pvJob.preview : null;
     const cut = pv ? Math.abs(Number(pv.returnShip) || 0) : null;
+    const far = pv ? Math.abs(Number(pv.other?.return_regional_surcharge) || 0) : 0; // 도서·산간 추가 배송비도 카페24가 따로 뺀다
     const want = x.deduct?.deduct;
-    const base = { x, live, pv, cut, want, total: pv?.total ?? null };
+    const base = { x, live, pv, cut, far, want, total: pv?.total ?? null };
+    const farText = far ? `(도서·산간 ${won(far)} 따로 더 뺌)` : "";
+    const differ = !pv || (want != null && cut === want) ? "" : want == null ? `카페24에서 ${won(cut)}${farText} 뺐어요 — ${x.deduct?.check || "확인해 주세요"}` : `카페24에서 ${won(cut)}${farText} 뺐는데 규칙으로는 ${won(want)}이에요 — ${x.deduct.why}`;
     if (live && ["queued", "running"].includes(live.status)) rows.push({ ...base, state: "busy", total: live.expect?.total ?? base.total });
     else if (live?.status === "done") rows.push({ ...base, state: "done", total: live.expect?.total ?? base.total, text: live.note || "" });
     else if (x.refund.auto.block) rows.push({ ...base, state: "stop", text: x.refund.auto.block });
     else if (pv?.stops?.length) rows.push({ ...base, state: "stop", text: pv.stops.join(" · ") });
     else if (!pv) rows.push({ ...base, state: "wait", text: live?.status === "error" ? live.error : "" });
-    else if (live?.status === "error") rows.push({ ...base, state: "error", text: live.error || "멈췄어요" });
-    else if (want == null || cut !== want) rows.push({ ...base, state: "differ", text: want == null ? `카페24에서 ${won(cut)} 뺐어요 — ${x.deduct?.check || "확인해 주세요"}` : `카페24에서 ${won(cut)} 뺐는데 규칙으로는 ${won(want)}이에요 — ${x.deduct.why}` });
+    else if (live?.status === "error") rows.push({ ...base, state: "error", text: live.error || "멈췄어요", differ, noPay: /^수거완료에서 멈춤/.test(live.error || "") }); // 12/29 멈춘 줄도 뺀 돈이 다르면 같이 알린다(예전엔 멈춤 글에 가려짐)
+    else if (differ) rows.push({ ...base, state: "differ", text: differ });
     else rows.push({ ...base, state: "ready" });
   }
   return rows;

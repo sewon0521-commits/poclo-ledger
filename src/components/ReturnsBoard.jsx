@@ -576,11 +576,17 @@ function RefundQueue({ rows, waiting, ready, why, onGo }) {
                   <span className="min-w-0 truncate text-xs text-stone-500">{q.x.items.map((it) => shortName(it.n) + (it.q > 1 ? ` ×${it.q}` : "")).join(" · ")}</span>
                   <span className={"rounded-full px-2 py-px text-[11px] font-semibold " + Q_TONE[q.state]}>{Q_LABEL[q.state]}</span>
                 </p>
-                {q.text && <p className={"text-[11px] " + (q.state === "error" ? "text-rose-700" : "text-amber-800")}>{q.text}</p>}
+                {q.state === "error" && (
+                  <p className="text-xs font-semibold text-stone-800">
+                    {when(q.live.endAt || q.live.at)}에 멈췄어요{q.noPay ? " · 환불은 안 나갔어요" : ""} — 왼쪽을 체크하고 다시 누르면 돼요
+                  </p>
+                )}
+                {q.differ && <p className="text-xs font-semibold text-amber-800">{q.differ}</p>}
+                {q.text && <p className={"text-[11px] " + (q.state === "error" ? "text-stone-500" : "text-amber-800")}>{q.text}</p>}
               </div>
               <div className="shrink-0 text-right">
                 <p className="text-sm font-bold text-stone-900 tabular-nums">{q.total != null ? won(q.total) : "—"}</p>
-                {q.cut != null && <p className="text-[11px] text-stone-500 tabular-nums">배송비 {won(q.cut)} 뺌</p>}
+                {q.cut != null && <p className="text-[11px] text-stone-500 tabular-nums">배송비 {won(q.cut + q.far)} 뺌</p>}
               </div>
             </li>
           ))}
@@ -615,9 +621,10 @@ function RefundBatchSheet({ rows, onClose, onGo }) {
                 <p className="truncate text-xs text-stone-500">{(q.pv.items || []).map((it) => `${shortName(it.n)}${it.q > 1 ? ` ×${it.q}` : ""}`).join(" · ")}</p>
                 <p className="text-xs text-stone-500">
                   상품 {won(q.pv.orderPrice)} − 배송비 {won(q.cut)}
-                  {q.pv.orderPrice - q.cut - q.total > 0 ? ` − 쿠폰·할인 ${won(q.pv.orderPrice - q.cut - q.total)}` : ""}
+                  {q.far ? ` − 도서·산간 배송비 ${won(q.far)}` : ""}
+                  {q.pv.orderPrice - q.cut - q.far - q.total > 0 ? ` − 쿠폰·할인 ${won(q.pv.orderPrice - q.cut - q.far - q.total)}` : ""}
                 </p>
-                {q.state !== "ready" && <p className="text-xs font-semibold text-amber-800">{q.text}</p>}
+                {(q.differ || (q.state === "differ" && q.text)) && <p className="text-xs font-semibold text-amber-800">{q.differ || q.text}</p>}
               </div>
               <div className="shrink-0 text-right">
                 <p className="font-bold text-stone-900 tabular-nums">{won(q.total)}</p>
