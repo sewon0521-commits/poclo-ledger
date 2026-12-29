@@ -25,6 +25,9 @@ import { firstShip, npMatch } from "../lib/returns";
  *   [네이버페이에서 완료 처리] = 확인 창 → settings npay_done {items:{상품주문번호:{status}}} + cs_queue npay_done → 사무실 PC(poclo-cafe24 npay_act.handle_done)가
  *   반품관리 '반품수거완료'에서 그 줄만 골라 [반품 완료처리] → 네이버 확인 창 글이 늘 뜨던 그 글일 때만 '확인' → 목록에서 빠졌는지 다시 읽음. 사유·반품비·금액이 화면과 다르면 안 누른다.
  *   ⛔ 일꾼 혼자 누르는 길 없음. PC 가 예전 코드(caps npDone 없음)면 예전처럼 네이버페이센터를 연다.
+ * 12/29 세원 "이런 사람들 다 확인 필요라고 뜨는거야?" → '세원 확인 필요'에는 정말 볼 것(변심 외 사유 · 공제 아님 · 넥스트팩 불량·보류)만.
+ *   넥스트팩 검수를 기다리는 줄은 '넥스트팩 검수 전' 칸(접힘)으로 나눔 — 양품이 되면 '바로 완료 가능'으로 저절로 간다.
+ *   반품비 결제방법을 PC 가 아직 안 읽은 줄(한 번에 14줄까지 읽음)도 확인할 일이 아니라 기다리는 줄(feeSoon). 읽기 전엔 양품이어도 단추를 안 켠다.
  */
 const NPAY_RETURN_URL = "https://admin.pay.naver.com/o/v3/claim/return";
 const V = {
@@ -94,11 +97,18 @@ function withNp(r, npRows, liveRows) {
   const why = np.grade === "bad" ? ["넥스트팩 검수 결과 불량"] : np.grade === "hold" ? ["넥스트팩 검수 보류"] : [];
   return { ...r, np, why: why.length ? why : r.why, verdict: why.length ? "check" : np.grade === "good" ? "ok" : "wait" };
 }
+/** 반품비 결제방법이 '아직 안 읽힌' 줄 — PC 가 세 번 열어도 못 읽은 것(feeTry 3)만 확인할 일로 남긴다 */
+const FEE_LINE = /결제 방법(을 못|은 아직 안) 읽었어요/;
+function feeSoon(r) {
+  if (r.feeHow || Number(r.feeTry || 0) >= 3 || !(r.why || []).some((w) => FEE_LINE.test(w))) return r;
+  const why = r.why.filter((w) => !FEE_LINE.test(w));
+  return { ...r, why, feeLater: true, verdict: r.verdict === "check" && !why.length ? "wait" : r.verdict };
+}
 /** 화면에서 쓰는 판단 — PC 가 ok 로 봐도 양품이 아니면 검수 전 */
 const vOf = (r) => (r.verdict === "ok" && !npYang(r.np) ? "wait" : r.verdict);
 const sectionOf = (r) => {
   const v = vOf(r);
-  return v === "ok" ? "ok" : v === "check" || v === "wait" ? "check" : v === "done" ? "done" : "pickup";
+  return V[v] ? v : "pickup";
 };
 
 /** 이 기기에 남기는 것 — 확인함·연 시각(새로고침해도 유지) */
@@ -154,6 +164,7 @@ export default function NpayReturns({ online }) {
   const [msg, setMsg] = useState("");
   const [confirmed, setConfirmed] = useLocal("poclo_npr_confirmed");
   const [opened, setOpened] = useLocal("poclo_npr_opened");
+  const [showWait, setShowWait] = useState(false);
   const [showPickup, setShowPickup] = useState(false);
   const [showDone, setShowDone] = useState(false);
   useEffect(() => {
@@ -187,8 +198,8 @@ export default function NpayReturns({ online }) {
     if (!keySig) return;
     photoUrls(keySig.split(","), online).then(setPurls).catch(() => {});
   }, [keySig, online]);
-  const rows = [...(v?.rows || [])].map((r) => withShip(withNp(r, npv?.rows || [], live?.rows || []), live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
-  const sec = { ok: [], check: [], pickup: [], done: [] };
+  const rows = [...(v?.rows || [])].map((r) => withShip(feeSoon(withNp(r, npv?.rows || [], live?.rows || [])), live?.rows || [])).sort((a, b) => String(a.collectedAt || a.requestedAt || "").localeCompare(String(b.collectedAt || b.requestedAt || "")));
+  const sec = { ok: [], check: [], wait: [], pickup: [], done: [] };
   for (const r of rows) sec[sectionOf(r)].push(r);
   sec.done.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
   const refresh = async (text) => {
@@ -242,9 +253,10 @@ export default function NpayReturns({ online }) {
           </button>
         </span>
       </div>
-      <div className="grid grid-cols-3 gap-2 px-4 pb-3">
+      <div className="grid grid-cols-2 gap-2 px-4 pb-3 sm:grid-cols-4">
         {card("ok", "바로 완료 가능", sec.ok.length, "text-emerald-700", "bg-emerald-50/60 ring-emerald-200 hover:bg-emerald-50", () => jump("npr-ok"))}
         {card("check", "세원 확인 필요", sec.check.length, "text-rose-700", "bg-rose-50/60 ring-rose-200 hover:bg-rose-50", () => jump("npr-check"))}
+        {card("wait", "넥스트팩 검수 전", sec.wait.length, "text-amber-700", "bg-white ring-stone-200 hover:bg-stone-50", () => (setShowWait(true), setTimeout(() => jump("npr-wait"), 50)))}
         {card("pickup", "수거 전", sec.pickup.length, "text-stone-600", "bg-white ring-stone-200 hover:bg-stone-50", () => (setShowPickup(true), setTimeout(() => jump("npr-pickup"), 50)))}
       </div>
       {sec.ok.length + sec.check.length > 0 && (
@@ -274,11 +286,28 @@ export default function NpayReturns({ online }) {
             </Section>
           )}
           {sec.check.length > 0 && (
-            <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 양품화 전(검수 전·불량·보류) — 단추는 양품일 때만, 양품이면 [확인했어요]를 켜야 켜져요" tone="text-rose-800" dot="bg-rose-500">
+            <Section id="npr-check" title="세원 확인 필요" n={sec.check.length} hint="변심 외 사유 · 반품비가 공제가 아님 · 넥스트팩 불량·보류 — 단추는 양품일 때만, 양품이면 [확인했어요]를 켜야 켜져요" tone="text-rose-800" dot="bg-rose-500">
               {sec.check.map((r) => (
                 <NpayRow key={r.id} r={r} confirmable confirmed={!!confirmed[r.id]} onConfirm={(on) => setConfirmed(r.id, on ? new Date().toISOString() : null)} ready={!!confirmed[r.id]} opened={opened[r.id]} onOpen={() => open(r)} onFinish={canDo ? () => finish(r, !!confirmed[r.id]) : null} job={jobOf(r)} urls={purls} />
               ))}
             </Section>
+          )}
+          {sec.wait.length > 0 && (
+            <div id="npr-wait" className="scroll-mt-4">
+              <button type="button" onClick={() => setShowWait(!showWait)} className="flex w-full items-center gap-2 px-1 text-left">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+                <span className="shrink-0 text-sm font-bold text-stone-600">넥스트팩 검수 전 {sec.wait.length}건</span>
+                <span className="text-[11px] text-stone-400">기다리면 돼요 — 양품이 되면 '바로 완료 가능'으로 저절로 올라가요</span>
+                <ChevronDown size={14} className={"ml-auto shrink-0 text-stone-400 " + (showWait ? "rotate-180" : "")} />
+              </button>
+              {showWait && (
+                <ul className="mt-2 space-y-2.5">
+                  {sec.wait.map((r) => (
+                    <NpayRow key={r.id} r={r} job={jobOf(r)} urls={purls} />
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
           {sec.pickup.length > 0 && (
             <div id="npr-pickup" className="scroll-mt-4">
@@ -391,9 +420,9 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
   const np = r.np;
   const npOk = npYang(np);
   const npWait = !npOk && !(np && (np.grade === "bad" || np.grade === "hold" || /불량|보류/.test(np.stat || "")));
-  const block = npBlock(r);
+  const block = npBlock(r) || (r.feeLater ? "반품비 내는 방법을 PC가 읽는 중이에요 — 읽으면 켜져요" : "");
   const refund = refundOf(r);
-  const canAct = r.stage === "collected" && npOk && (ready || !confirmable);
+  const canAct = r.stage === "collected" && npOk && !r.feeLater && (ready || !confirmable);
   const jobMin = job ? minsSince(job.at) : 0;
   const working = !!job && (job.status === "queued" || job.status === "running") && jobMin < 30; // 30분 넘은 일감은 PC 가 안 돌린다 → 다시 누를 수 있게
   // 버튼 옆 한 줄 — 사유 · 반품비 결제방법 · 넥스트팩 · 환불 예정
@@ -417,14 +446,14 @@ function NpayRow({ r, ready = false, confirmable = false, confirmed = false, onC
           </p>
         </div>
         <span className={"inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-bold " + t.tone}>
-          <t.Icon size={13} /> {t.label}
+          <t.Icon size={13} /> {r.feeLater && npOk && vOf(r) === "wait" ? "반품비 읽는 중" : t.label}
         </span>
       </div>
       <ul className="mt-2 grid gap-1 text-[13px] sm:grid-cols-3">
         <Check ok={simple}>사유 {r.reason || "없음"}</Check>
-        <Check ok={deduct} wait={!r.fee && !r.feeHow}>
+        <Check ok={deduct} wait={(!r.fee && !r.feeHow) || r.feeLater}>
           반품비 {r.fee ? won(r.fee) : "0원"}
-          {r.feeHow ? ` · ${feeHowShort(r.feeHow)}` : ""}
+          {r.feeHow ? ` · ${feeHowShort(r.feeHow)}` : r.feeLater ? " · 내는 방법 읽는 중" : ""}
         </Check>
         <Check ok={npOk} wait={npWait}>
           넥스트팩 {np ? np.stat : r.stage === "collected" ? "아직 안 들어옴" : "수거 전"}
