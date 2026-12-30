@@ -9,13 +9,18 @@
 //   settings part_time.people 에는 고친 것만 남는다 — {id, name, phone, kind, wage, tax, bank, account, holder, memo, hidden}.
 //
 // 근무 · 지급
-//   works [{id, personId, on, start, end, minutes, wage, tax, memo, paidOn, from:{type:'contract'|'day', id}, createdAt}]
+//   works [{id, personId, on, start, end, minutes, wage, tax, memo, paidOn, auto?, from:{type:'contract'|'day', id}, createdAt}]
 //   지급액 = 시급 × 시간(분 단위, 원 미만 반올림). tax '3.3' = 프리랜서 사업소득 원천징수 — 소득세 3%(10원 미만 버림) + 지방소득세 = 소득세의 10%(10원 미만 버림).
 //   tax 'none' = 떼지 않고 그대로. 지급 기한 = 근무일 + 3일(계약서 제3조 '촬영일로부터 3일 안에').
 //   월별 정리는 **지급한 날(paidOn)** 기준 — 원천징수 신고 자료. 11/5 부터 회계사님께 보내던 사업소득 지급대장 양식 엑셀로(lib/payrollXlsx.js). 세무 판단은 앱에 넣지 않는다(계산·기록만).
 //
 // 넣을 근무 찾기 — 서명 계약서의 촬영일(시각·예상 시간·시급) · 촬영 관리(shoot_days)의 모델 이름이 오늘까지 지났는데 그 사람·그날 근무가 없으면
 //   '넣을까요?' 로 띄운다. 건너뛴 것은 skip ["사람id|날짜"].
+//
+// 촬영 → 근무 저절로 (12/30 세원 "촬영관리에 촬영 올라오면 자동으로 파트타이머 관리에 근무 만들어줘") — syncDays (부르는 곳은 lib/partTimeSync.js)
+//   촬영 관리(shoot_days)에서 AUTO_FROM 뒤 촬영의 모델마다 근무 하나 {auto:true, from:{type:'day', id}}. 시간 = 그 사람 지난 근무 시간(없으면 계약서 시간 · 2시간).
+//   촬영 날짜·시각·모델을 고치면 따라 바뀌고, 촬영을 지우거나 모델을 빼면 빠진다. 단 **사람이 저장한 근무(auto 풀림)·지급한 근무는 안 건드린다.**
+//   지운 근무는 skip 에 남아 다시 안 생긴다. 앞날 근무(isPlanned)는 '예정' — 보낼 돈·이체 목록·합계에 안 넣는다.
 //
 // 저장: settings 'part_time' {people, works, skip} — lib/shoot changeKey(둘이 동시에 고쳐도 안 지워지게). change 함수는 순수하게.
 
@@ -180,6 +185,82 @@ export function suggestionsOf(saved, people, days, today = todayISO()) {
   return [...out.values()].sort((a, b) => b.on.localeCompare(a.on));
 }
 
+// ------------------------------------------------------------ 촬영 → 근무 저절로 (12/30)
+
+/** 이날부터의 촬영만 저절로 — 그 전 것은 예전처럼 '넣을 근무' 로 */
+export const AUTO_FROM = "2026-12-30";
+/** 아직 안 온 날의 근무 — 보낼 돈에 안 넣는다 */
+export const isPlanned = (w, today = todayISO()) => !w.paidOn && (w.on || "") > today;
+/** 저절로 넣은 뒤 아무도 확인 안 한 지난 근무 — 시간이 어림이라 확인이 필요하다 */
+export const needsCheck = (w, today = todayISO()) => !!w.auto && !w.paidOn && (w.on || "") <= today;
+
+/** 촬영에 적힌 모델 이름 → 사람(글자까지 같은 사람 먼저) */
+export const personOfModel = (people, name) => {
+  const list = (people || []).filter((p) => !p.hidden);
+  return list.find((p) => bare(p.name) && bare(p.name) === bare(name)) || list.find((p) => sameName(p.name, name)) || null;
+};
+/** 그 사람 근무 시간 어림 — 지난 근무, 없으면 계약서 시간, 그것도 없으면 2시간 */
+export function usualMinutes(works, person) {
+  const last = (works || []).filter((w) => w.personId === person.id && (!w.auto || w.paidOn) && Number(w.minutes) > 0).sort((a, b) => (b.on || "").localeCompare(a.on || ""))[0];
+  return last ? Number(last.minutes) : Math.round((Number(person.contract?.terms?.hours) || 2) * 60);
+}
+
+/** 촬영 관리와 근무를 맞춘다. 바뀔 게 없으면 받은 것을 그대로 돌려준다(부르는 쪽이 저장을 건너뛰게) */
+export function syncDays(saved, people, days, now = new Date().toISOString(), today = todayISO()) {
+  const items = (days?.items || []).filter((d) => d?.id);
+  if (!items.length || !people?.length) return saved; // 못 읽었거나 비었으면 아무것도 지우지 않는다
+  const x = base(saved);
+  const skip = new Set(x.skip || []);
+  const byId = new Map(items.map((d) => [d.id, d]));
+  const mine = (w) => w.auto && !w.paidOn && w.from?.type === "day";
+  const taken = new Set(x.works.filter((w) => !mine(w)).map((w) => w.personId + "|" + w.on));
+  let changed = false;
+  const works = [];
+  for (const w of x.works) {
+    if (!mine(w)) {
+      works.push(w);
+      continue;
+    }
+    const p = people.find((y) => y.id === w.personId);
+    if (!p) {
+      works.push(w);
+      continue;
+    }
+    const d = byId.get(w.from.id);
+    const key = p.id + "|" + d?.on;
+    if (!d?.on || !(d.models || []).some((n) => sameName(p.name, n)) || taken.has(key) || skip.has(key)) {
+      changed = true; // 촬영이 없어졌거나 모델이 빠졌거나, 그날 근무가 이미 따로 있다
+      continue;
+    }
+    taken.add(key);
+    const start = d.time || "";
+    const next = { on: d.on, start, end: start ? endOf(start, w.minutes) : "", ...(d.on >= today ? { wage: Number(p.wage) || Number(w.wage) || 0, tax: p.tax || w.tax } : {}) };
+    if (Object.entries(next).every(([k, v]) => (w[k] ?? "") === v)) works.push(w);
+    else {
+      changed = true;
+      works.push({ ...w, ...next });
+    }
+  }
+  // 이 촬영에서 나온 근무가 이미 있으면(날짜를 손으로 옮겼어도) 또 만들지 않는다
+  const linked = new Set(works.filter((w) => w.from?.type === "day").map((w) => w.from.id + "|" + w.personId));
+  const fresh = [];
+  for (const d of [...items].sort((a, b) => ((a.on || "") + (a.time || "")).localeCompare((b.on || "") + (b.time || "")))) {
+    if (!d.on || d.on < AUTO_FROM) continue;
+    for (const nm of d.models || []) {
+      const p = personOfModel(people, nm);
+      const key = p && p.id + "|" + d.on;
+      if (!p || taken.has(key) || skip.has(key) || linked.has(d.id + "|" + p.id)) continue;
+      taken.add(key);
+      const minutes = usualMinutes(x.works, p);
+      fresh.push({ id: `wa_${d.id}_${p.id}`, personId: p.id, on: d.on, start: d.time || "", end: d.time ? endOf(d.time, minutes) : "", minutes, wage: Number(p.wage) || 0, tax: p.tax || "3.3", memo: "", paidOn: null, auto: true, from: { type: "day", id: d.id }, createdAt: now });
+    }
+  }
+  return changed || fresh.length ? { ...x, works: [...fresh, ...works] } : saved;
+}
+
+/** 모델을 안 적어서 근무를 못 만든 촬영 — 가까운 날 먼저 */
+export const daysWithoutModel = (days) => (days?.items || []).filter((d) => d.on >= AUTO_FROM && !(d.models || []).filter(Boolean).length).sort((a, b) => a.on.localeCompare(b.on));
+
 // ------------------------------------------------------------ 바꾸기 (changeKey 에 넘기는 순수 함수)
 
 const base = (v) => ({ ...EMPTY, ...(v || {}) });
@@ -200,9 +281,12 @@ export const saveWork = (work) => (v) => {
   const x = base(v);
   return { ...x, works: x.works.some((w) => w.id === work.id) ? x.works.map((w) => (w.id === work.id ? { ...w, ...work } : w)) : [work, ...x.works] };
 };
+/** 촬영에서 나온 근무를 지우면 skip 에도 — 안 그러면 다음에 또 저절로 생긴다 */
 export const removeWork = (id) => (v) => {
   const x = base(v);
-  return { ...x, works: x.works.filter((w) => w.id !== id) };
+  const w = x.works.find((y) => y.id === id);
+  const skip = w?.from?.type === "day" ? [...new Set([...(x.skip || []), w.personId + "|" + w.on])] : x.skip;
+  return { ...x, skip, works: x.works.filter((y) => y.id !== id) };
 };
 /** 여러 근무 지급 표시(paidOn = 날짜) · 되돌리기(null) */
 export const markPaid = (ids, paidOn) => (v) => {

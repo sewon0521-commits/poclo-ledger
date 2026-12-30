@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, Check, ChevronLeft, ChevronRight, Copy, EyeOff, FileSignature, FileSpreadsheet, Loader2, Plus, Share2, Trash2, UserPlus, Users, Wallet } from "lucide-react";
 import {
   EMPTY,
@@ -8,13 +8,16 @@ import {
   TAXES,
   accountText,
   daysBetween,
+  daysWithoutModel,
   dueOf,
   endOf,
   hoursText,
+  isPlanned,
   markPaid,
   md,
   mdw,
   monthRows,
+  needsCheck,
   newId,
   payOf,
   peopleOf,
@@ -32,6 +35,7 @@ import {
   won,
 } from "../lib/partTime";
 import { ContractError, listContracts, revealRrn } from "../lib/contract";
+import { daySig, syncWorks } from "../lib/partTimeSync";
 import { XLSX_TYPE, buildPayroll, payrollFileName } from "../lib/payrollXlsx";
 import { changeKey, loadKey, onSettingsChange, watchKeys } from "../lib/shoot";
 import { RrnBox } from "./ContractPage";
@@ -118,11 +122,16 @@ function PayLine({ w, strong }) {
 
 function DueBadge({ w, today }) {
   if (w.paidOn) return <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200">지급 {md(w.paidOn)}</span>;
+  if (isPlanned(w, today)) return <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 ring-1 ring-sky-200">예정 · D-{daysBetween(today, w.on)}</span>;
   const due = dueOf(w);
   const left = daysBetween(today, due);
   const tone = left < 0 ? "bg-rose-50 text-rose-800 ring-rose-200" : left <= 1 ? "bg-amber-50 text-amber-800 ring-amber-200" : "bg-stone-50 text-stone-600 ring-stone-200";
   return <span className={"rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 " + tone}>{left < 0 ? `기한 ${md(due)} · ${-left}일 지남` : left === 0 ? `오늘까지 지급` : `기한 ${md(due)} · D-${left}`}</span>;
 }
+
+/** 촬영 관리에서 저절로 들어온 근무 — 시간이 어림이라 촬영 뒤 한 번 확인 */
+const CheckChip = ({ w, today }) =>
+  needsCheck(w, today) ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">{Number(w.wage) ? "시간 확인" : "시급 넣기"}</span> : null;
 
 // ------------------------------------------------------------ 근무 넣기 · 고치기
 
@@ -154,7 +163,7 @@ function WorkSheet({ init, people, onClose, onSave, onRemove }) {
     setBusy(true);
     setErr("");
     try {
-      await onSave({ ...w, wage: Number(w.wage) || 0 });
+      await onSave({ ...w, wage: Number(w.wage) || 0, ...(w.auto ? { auto: false } : {}) }); // 사람이 저장하면 그 뒤론 촬영을 고쳐도 안 바뀐다
       onClose();
     } catch (e) {
       setErr("저장하지 못했어요: " + (e.message || e));
@@ -166,6 +175,11 @@ function WorkSheet({ init, people, onClose, onSave, onRemove }) {
     <Sheet onClose={onClose}>
       <SheetHead title={init.id && init.createdAt ? "근무 고치기" : "근무 넣기"} onClose={onClose} />
       <div className="space-y-3.5 overflow-y-auto p-4">
+        {w.auto && !w.paidOn && (
+          <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs leading-relaxed text-sky-900">
+            촬영 관리에서 저절로 들어왔어요. 시간은 지난 근무로 어림한 거라, 촬영이 끝나면 실제 시간으로 맞추고 저장해 주세요.
+          </p>
+        )}
         <label className="block">
           <Label>누가</Label>
           <select value={w.personId} onChange={(e) => choose(e.target.value)} className={F}>
@@ -249,7 +263,7 @@ function WorkSheet({ init, people, onClose, onSave, onRemove }) {
           <button
             type="button"
             onClick={async () => {
-              if (!window.confirm("이 근무를 지울까요?")) return;
+              if (!window.confirm("이 근무를 지울까요?" + (w.from?.type === "day" ? "\n촬영은 그대로 있고, 이 근무만 다시 안 만들어요." : ""))) return;
               await onRemove(w.id);
               onClose();
             }}
@@ -419,7 +433,8 @@ function PersonSheet({ init, works, online, today, onClose, onSave, onRemove, on
                       <span className="text-stone-900">{mdw(w.on)}</span>
                       <span>{hoursText(w.minutes)}</span>
                       <PayLine w={w} />
-                      <span className="ml-auto">
+                      <span className="ml-auto flex items-center gap-1.5">
+                        <CheckChip w={w} today={today} />
                         <DueBadge w={w} today={today} />
                       </span>
                     </button>
@@ -477,7 +492,7 @@ function PersonSheet({ init, works, online, today, onClose, onSave, onRemove, on
 // ------------------------------------------------------------ 지급할 것
 
 function PayTab({ people, works, today, onOpenWork, onPaid, onPerson }) {
-  const unpaid = works.filter((w) => !w.paidOn);
+  const unpaid = works.filter((w) => !w.paidOn && !isPlanned(w, today));
   const groups = people
     .map((p) => ({ p, ws: unpaid.filter((w) => w.personId === p.id).sort((a, b) => a.on.localeCompare(b.on)) }))
     .filter((g) => g.ws.length)
@@ -537,7 +552,8 @@ function PayTab({ people, works, today, onOpenWork, onPaid, onPerson }) {
                     <span>{hoursText(w.minutes)} × {won(w.wage)}</span>
                     <PayLine w={w} />
                     {w.memo && <span className="text-stone-400">· {w.memo}</span>}
-                    <span className="ml-auto">
+                    <span className="ml-auto flex items-center gap-1.5">
+                      <CheckChip w={w} today={today} />
                       <DueBadge w={w} today={today} />
                     </span>
                   </button>
@@ -552,7 +568,11 @@ function PayTab({ people, works, today, onOpenWork, onPaid, onPerson }) {
               <CopyBtn text={transferLine(p, s.net)}>이체 정보 복사</CopyBtn>
               <button
                 type="button"
-                onClick={() => onPaid(ws.map((w) => w.id), paidOn)}
+                onClick={() => {
+                  const ask = ws.filter((w) => needsCheck(w, today));
+                  if (ask.length && !window.confirm(`${ask.map((w) => `${md(w.on)} ${hoursText(w.minutes)}`).join(", ")}은 저절로 넣은 시간이에요.\n실제로 일한 시간이 맞나요? 맞으면 지급 완료로 적을게요.`)) return;
+                  onPaid(ws.map((w) => w.id), paidOn);
+                }}
                 className="flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800"
               >
                 <Check size={12} /> {md(paidOn)} 지급 완료
@@ -590,7 +610,8 @@ function MonthPick({ ym, onChange }) {
 
 function WorksTab({ people, works, today, ym, setYm, onOpenWork, onAdd }) {
   const list = works.filter((w) => ymOf(w.on) === ym).sort((a, b) => b.on.localeCompare(a.on) || (b.start || "").localeCompare(a.start || ""));
-  const s = sumPay(list);
+  const s = sumPay(list.filter((w) => !isPlanned(w, today)));
+  const planned = list.filter((w) => isPlanned(w, today)).length;
   const name = (id) => people.find((p) => p.id === id)?.name || "지운 사람";
   return (
     <div className="space-y-3">
@@ -599,6 +620,7 @@ function WorksTab({ people, works, today, ym, setYm, onOpenWork, onAdd }) {
         <span className="text-xs text-stone-500 tabular-nums">
           근무 {s.n}회 · {hoursText(s.minutes)} · 지급 {won(s.gross)}
           {s.tax > 0 ? ` · 3.3% ${won(s.tax)}` : ""} · 보낼 돈 {won(s.net)}
+          {planned ? ` · 예정 ${planned}회` : ""}
         </span>
       </div>
       {!list.length ? (
@@ -621,6 +643,7 @@ function WorksTab({ people, works, today, ym, setYm, onOpenWork, onAdd }) {
                 <TaxChip tax={w.tax} />
                 <span className="ml-auto flex items-center gap-2 text-xs">
                   <PayLine w={w} strong />
+                  <CheckChip w={w} today={today} />
                   <DueBadge w={w} today={today} />
                 </span>
               </button>
@@ -656,9 +679,9 @@ function PeopleTab({ people, works, days, today, onPerson, onAdd }) {
     <div className="space-y-2">
       <div className="grid gap-2 sm:grid-cols-2">
         {shown.map((p) => {
-          const mineM = works.filter((w) => w.personId === p.id && ymOf(w.on) === ym);
+          const mineM = works.filter((w) => w.personId === p.id && ymOf(w.on) === ym && !isPlanned(w, today));
           const s = sumPay(mineM);
-          const unpaid = works.filter((w) => w.personId === p.id && !w.paidOn);
+          const unpaid = works.filter((w) => w.personId === p.id && !w.paidOn && !isPlanned(w, today));
           const nx = nextShoot(p);
           return (
             <button key={p.id} type="button" onClick={() => onPerson(p)} className={"rounded-xl border border-stone-200 bg-white p-3.5 text-left hover:border-stone-400 " + (p.hidden ? "opacity-60" : "")}>
@@ -936,19 +959,48 @@ export default function PartTimePage({ online, onPage }) {
       .catch((e) => {
         if (e instanceof ContractError && e.code === "missing") setNoContracts(true);
       });
+  const sig = useRef("");
+  const loadDays = async () => {
+    try {
+      const v = (await loadKey("shoot_days", online, { items: [] })) || { items: [] };
+      setDays(v);
+      const j = daySig(v.items);
+      if (j === sig.current) return;
+      const next = await syncWorks(online);
+      sig.current = j;
+      if (next) setData({ ...EMPTY, ...next });
+    } catch {
+      /* 못 읽었으면 근무는 그대로 — 다음에 열거나 촬영이 바뀔 때 다시 */
+    }
+  };
+  /** 모델을 안 적은 촬영에 이름 넣기 → 촬영 관리에도 적히고 근무가 생긴다 */
+  const putModel = async (d, name) => {
+    setErr("");
+    try {
+      await changeKey("shoot_days", online, (v) => ({ ...v, items: (v?.items || []).map((x) => (x.id === d.id && !(x.models || []).filter(Boolean).length ? { ...x, models: [name] } : x)) }), { items: [] });
+      await loadDays();
+    } catch (e) {
+      setErr("촬영에 모델을 적지 못했어요: " + (e.message || e));
+    }
+  };
   useEffect(() => {
     loadData();
     loadContracts();
-    loadKey("shoot_days", online, { items: [] })
-      .then((v) => setDays(v || { items: [] }))
-      .catch(() => {});
+    loadDays();
     loadKey("biz_info", online, {})
       .then((v) => setBiz(v || {}))
       .catch(() => {});
     // 둘이 같이 쓰기 — 상대가 고치면 바로(방송), 놓쳐도 4초마다 확인. 계약서는 화면을 다시 볼 때 새로
-    const off = onSettingsChange((k) => k === KEY && loadData());
-    const stop = watchKeys([KEY], () => loadData());
-    const vis = () => document.visibilityState === "visible" && loadContracts();
+    //   촬영 관리(shoot_days)가 바뀌면 근무도 맞춘다(12/30)
+    const onKey = (k) => (k === KEY ? loadData() : k === "shoot_days" ? loadDays() : null);
+    const off = onSettingsChange(onKey);
+    const stop = watchKeys([KEY, "shoot_days"], onKey);
+    const vis = () => {
+      if (document.visibilityState !== "visible") return;
+      loadContracts();
+      sig.current = ""; // 그새 계약서에 서명했으면 그 사람 근무도 생기게
+      loadDays();
+    };
     document.addEventListener("visibilitychange", vis);
     return () => {
       off();
@@ -975,12 +1027,15 @@ export default function PartTimePage({ online, onPage }) {
   const works = useMemo(() => data?.works || [], [data]);
   const sugg = useMemo(() => (data ? suggestionsOf(data, people, days, today) : []), [data, people, days, today]);
 
-  const unpaid = works.filter((w) => !w.paidOn);
+  const unpaid = works.filter((w) => !w.paidOn && !isPlanned(w, today));
   const unpaidSum = sumPay(unpaid);
   const late = unpaid.filter((w) => daysBetween(today, dueOf(w)) < 0).length;
   const mon = today.slice(0, 7);
   const paidM = sumPay(works.filter((w) => w.paidOn?.startsWith(mon)));
-  const workM = sumPay(works.filter((w) => w.on.startsWith(mon)));
+  const workM = sumPay(works.filter((w) => w.on.startsWith(mon) && !isPlanned(w, today)));
+  const plannedN = works.filter((w) => isPlanned(w, today)).length;
+  const noModel = daysWithoutModel(days);
+  const pickable = people.filter((p) => !p.hidden && p.kind === "model");
 
   const blankWork = (p, extra) => ({ id: newId("w"), personId: p?.id || "", on: today, start: "", end: "", minutes: 120, wage: Number(p?.wage) || 0, tax: p?.tax || "3.3", memo: "", paidOn: null, ...extra });
   const openNewWork = (p) => setWork({ init: blankWork(p), isNew: true });
@@ -1039,9 +1094,31 @@ export default function PartTimePage({ online, onPage }) {
         <button type="button" onClick={() => (setYm(mon), setTab("works"))} className="rounded-xl border border-stone-200 bg-white p-3.5 text-left hover:border-stone-400">
           <div className="text-xs font-medium text-stone-500">{Number(mon.slice(5, 7))}월 근무</div>
           <div className="mt-1 text-lg leading-tight font-bold text-stone-900 tabular-nums">{workM.n}회</div>
-          <div className="mt-0.5 text-[11px] text-stone-400">{hoursText(workM.minutes)} · 지급액 {won(workM.gross)}</div>
+          <div className="mt-0.5 text-[11px] text-stone-400">{hoursText(workM.minutes)} · 지급액 {won(workM.gross)}{plannedN ? ` · 예정 ${plannedN}` : ""}</div>
         </button>
       </div>
+
+      {noModel.length > 0 && pickable.length > 0 && (
+        <section className="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5">
+          <div className="text-sm font-semibold text-sky-950">누가 촬영했나요? · {noModel.length}</div>
+          <p className="mt-0.5 mb-2 text-[11px] text-sky-900/70">촬영 관리에 모델이 비어 있어서 근무를 못 만들었어요. 이름을 누르면 촬영에도 적히고 근무가 바로 들어가요.</p>
+          <ul className="space-y-1.5">
+            {noModel.slice(0, 8).map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-sky-200">
+                <span className="font-semibold text-stone-900">{mdw(d.on)} 촬영</span>
+                <span className="text-xs text-stone-500">{[d.time, d.place].filter(Boolean).join(" · ")}</span>
+                <span className="flex flex-wrap gap-1.5 sm:ml-auto">
+                  {pickable.map((p) => (
+                    <button key={p.id} type="button" onClick={() => putModel(d, p.name)} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 hover:border-rose-400 hover:text-rose-800">
+                      {p.name}
+                    </button>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {sugg.length > 0 && (
         <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5">

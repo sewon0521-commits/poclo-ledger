@@ -5372,3 +5372,13 @@ PC 새 파일 `poclo-cafe24/npay_act.py`(머리말에 화면·함정). caps `npR
 - 셈: ERP 문자는 전부 장문(LMS) — 카페24 잔량 답 `{balance 1351.1, sms_count 1351, lms_count 450}` → 장문 한 통 = 3건(`LMS_UNITS`). 한 건 20원 = 세원 충전 단가 "2000건 4만원"(`WON_PER_UNIT`, 단가가 바뀌면 여기만).
 - 잔량 = 사무실 PC `poclo-cafe24/sms_balance.py`(읽기만) → settings `sms_balance {balance, sms, lms, at}`: 30분마다 · 창을 열 때 10분 넘은 값이면 cs_queue `sms_balance` · 안내 문자를 보낸 뒤. caps `smsBalance`. 손으로 `python sms_balance.py`. 백업 `_보관/코드백업/_cs_worker_백업_261230_문자잔량전.py`. ⚠ PocloReels 다시 켜야 저절로 새로 읽힘(그 전엔 '○시에 읽음' 값 그대로).
 - 시험 `scratchpad/ui/sms1230.mjs`(이 기기 저장 모드, PC·폰): 6통 = 18건·360원 · 모자람 · 잔량 모름.
+
+### 12/30 — 촬영 관리에 촬영이 올라오면 파트타이머 근무가 저절로
+
+- 세원: "우리 촬영 -> 촬영관리에 촬영 올라오면 자동으로 일 파트타이머 관리에 근무 만들어줘"
+- 규칙 = `lib/partTime.js syncDays`(순수 함수, 바뀔 게 없으면 받은 객체 그대로) · 읽고 저장 = `lib/partTimeSync.js syncWorks`. 부르는 때: 촬영 저장·삭제 뒤(`ShootDays useDays` — 날짜·시각·모델이 바뀐 저장만, `daySig`) · 파트타이머 관리를 열 때와 shoot_days 가 바뀔 때.
+- `AUTO_FROM` 2026-12-30 뒤 촬영의 모델마다 근무 하나 `{id:'wa_<촬영>_<사람>', auto:true, from:{type:'day',id}}`. 시간 = 그 사람 지난 근무 시간(없으면 계약서 시간 · 2시간), 시급·세금 = 사람 기본. 같은 사람·같은 날은 하나.
+- 촬영 날짜·시각·모델을 고치면 따라가고, 촬영을 지우거나 모델을 빼면 빠진다. **사람이 저장한 근무(auto 풀림)·지급한 근무는 안 건드린다.** 지운 근무는 `skip` 에 남아 다시 안 생김. 촬영·사람을 못 읽으면 아무것도 안 바꿈.
+- 앞날 근무 = '예정' 배지 — 보낼 돈·이체 목록·이번 달 합계·사람 카드에서 뺌(`isPlanned`, 손으로 넣은 앞날 근무도). 지난 자동 근무 = '시간 확인'(`needsCheck`), 지급 완료를 누르면 시간이 맞는지 한 번 물음.
+- 모델이 빈 촬영: 파트타이머 관리 맨 위 '누가 촬영했나요?' 에서 이름을 누르면 촬영에도 적히고 근무가 생김(`daysWithoutModel`). 촬영 창 모델 칸에도 이름 단추 + 안내(`ModelPick`), 파트타이머에 없는 이름이면 '계약서 서명하면 저절로'. 카드에도 한 줄.
+- 시험: `scratchpad/ui/pt1230.mjs`(규칙 15가지) · `ptui1230.mjs`(화면 PC·폰).

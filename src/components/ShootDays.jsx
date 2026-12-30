@@ -4,6 +4,8 @@ import { FIELD, md, loadKey, changeKey, upsert, remove, codiName, codiItems, cod
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { BigSlides } from "./ContentBits";
 import { newId } from "../lib/id";
+import { AUTO_FROM, hoursText, personOfModel, usualMinutes } from "../lib/partTime";
+import { daySig, loadPeople, syncWorks } from "../lib/partTimeSync";
 import { dayKey } from "../lib/journal";
 import { stylingLine } from "../lib/styling";
 import { useLookbook, lookOf, lookItems, videoTally } from "../lib/lookbook";
@@ -155,11 +157,19 @@ function useDays(online) {
       stop();
     };
   }, [online]);
+  const sig = useRef("");
   const change = useCallback(
     async (fn) => {
       try {
         const next = await changeKey(DAYS_KEY, online, fn);
         setItems(next.items || []);
+        // 12/30 세원 "촬영 올라오면 자동으로 파트타이머 관리에 근무 만들어줘" — 날짜·시각·모델이 바뀐 저장이면 근무도 맞춘다.
+        //   못 맞춰도 촬영 저장은 된 것 — 파트타이머 관리를 열 때 다시 맞춘다.
+        const j = daySig(next.items);
+        if (j !== sig.current)
+          syncWorks(online)
+            .then(() => (sig.current = j))
+            .catch(() => {});
       } catch (e) {
         setMsg(e.message || "저장하지 못했어요.");
       }
@@ -448,6 +458,51 @@ export function Models({ value = [], onChange }) {
         className="w-36 rounded-full border border-dashed border-stone-300 px-3 py-1.5 text-xs outline-none focus:border-rose-400"
       />
     </div>
+  );
+}
+
+/** 모델 빠른 고르기 + 파트타이머 근무 안내 (12/30) — 파트타이머 관리 사람 이름을 눌러서 넣는다 */
+function ModelPick({ day, online, onChange }) {
+  const [pt, setPt] = useState(null); // {people, works}
+  useEffect(() => {
+    let alive = true;
+    loadPeople(online)
+      .then((v) => alive && setPt(v))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [online]);
+  const value = (day.models || []).filter(Boolean);
+  const people = (pt?.people || []).filter((p) => !p.hidden && p.kind === "model");
+  const rest = people.filter((p) => !value.some((m) => personOfModel(people, m)?.id === p.id));
+  const auto = pt && day.on >= AUTO_FROM;
+  return (
+    <>
+      {rest.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {rest.map((p) => (
+            <button key={p.id} type="button" onClick={() => onChange([...value, p.name])} className="flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:border-rose-300 hover:text-rose-800">
+              <Plus size={11} /> {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {auto && !value.length && <p className="mt-1.5 text-xs text-amber-800">모델을 고르면 파트타이머 관리에 근무가 저절로 들어가요.</p>}
+      {auto &&
+        value.map((m) => {
+          const p = personOfModel(pt.people, m);
+          return p ? (
+            <p key={m} className="mt-1 text-xs text-stone-500">
+              {p.name} 근무가 파트타이머 관리에 저절로 들어가요 · {hoursText(usualMinutes(pt.works, p))}(지난 근무 기준)
+            </p>
+          ) : (
+            <p key={m} className="mt-1 text-xs text-amber-800">
+              {m} 님은 파트타이머에 아직 없어요 — 모델 계약서에 서명하면 근무도 저절로 들어가요.
+            </p>
+          );
+        })}
+    </>
   );
 }
 
@@ -1176,6 +1231,7 @@ function DaySheet({ day: start, d, online, rows = [], studios, refs, poses, onSa
           <div>
             <div className="mb-1 text-xs font-medium text-stone-500">모델</div>
             <Models value={s.models || []} onChange={(v) => set({ models: v })} />
+            <ModelPick day={s} online={online} onChange={(v) => set({ models: v })} />
           </div>
           {s.on && (
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-xs">
@@ -1490,6 +1546,11 @@ export default function ShootDays({ d, online }) {
           {(rec.models || []).length > 0 && (
             <div className="flex items-center gap-1">
               <Users size={12} className="text-stone-400" /> {rec.models.join(", ")}
+            </div>
+          )}
+          {rec.id && rec.on >= AUTO_FROM && !(rec.models || []).length && (
+            <div className="flex items-center gap-1 font-medium text-amber-800">
+              <Users size={12} /> 모델을 고르면 근무가 저절로 들어가요
             </div>
           )}
         </div>
