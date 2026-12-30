@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Film, Maximize2, Play, Repeat, Volume2, VolumeX, X } from "lucide-react";
 import { useSegmentLoop } from "../lib/useSegmentLoop";
+import VideoScrub from "./VideoScrub";
 
 // 참고 영상의 한 구간만 되풀이 (10/29 세원: "자르고 그 영상을 누르면 그 영상을 무한 반복해 주고. 모델들 그 장면 보고 따라 할 수 있게.")
 // 파일은 그대로 두고 [start, end] 만 돈다 — 끝에 닿으면 start 로. end 0 = 영상 끝까지.
@@ -13,7 +14,7 @@ const lenText = (start, end) => (end > start ? `${(Math.round((end - start) * 10
  * 한 장면 — 누르면 그 구간만 계속 반복, 다시 누르면 멈춤.
  * src 가 없으면(지워진 영상 · 이 기기 저장 모드) 썸네일만.
  */
-export default function LoopClip({ src, poster, start = 0, end = 0, className = "", fit = "cover", autoPlay = false, onBig, label }) {
+export default function LoopClip({ src, poster, start = 0, end = 0, className = "", fit = "cover", autoPlay = false, onBig, label, scrub = false }) {
   const ref = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
@@ -36,6 +37,7 @@ export default function LoopClip({ src, poster, start = 0, end = 0, className = 
   };
   return (
     <div className={"relative overflow-hidden bg-stone-900 " + className}>
+      {src && scrub && <VideoScrub videoRef={ref} start={start} end={end} className="absolute inset-x-3 bottom-3 z-10 rounded-full bg-stone-900 px-3 text-white" />}
       {src ? (
         // eslint-disable-next-line jsx-a11y/media-has-caption
         <video
@@ -66,9 +68,11 @@ export default function LoopClip({ src, poster, start = 0, end = 0, className = 
           </span>
         </button>
       )}
-      <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums">
-        <Repeat size={11} /> {lenText(start, end)}
-      </span>
+      {!scrub && (
+        <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums">
+          <Repeat size={11} /> {lenText(start, end)}
+        </span>
+      )}
       {src && playing && (
         <button
           type="button"
@@ -93,10 +97,11 @@ export default function LoopClip({ src, poster, start = 0, end = 0, className = 
 
 /**
  * 화면 가득 — 촬영장에서 모델에게 보여 줄 때. clips [{src, poster, start, end, note, title}] · ← → 넘기기 · Esc 닫기
+ * scrub = 밑에 장면 옮기는 막대(홈 › 오늘 볼 것)
  * action {label, done, onClick, head} (11/18 촬영 날 겹 영상) — 맨 아래 큰 단추(예: '영상 찍음'), head = 맨 위 작은 글(어느 겹 영상인지)
  *   label · done · head 는 함수여도 된다(지금 장면 번호 i 를 받음). onClick(i) 가 숫자를 돌려주면 그 장면으로 넘어간다('찍을 영상' 다음 장면).
  */
-export function ClipBig({ clips, at = 0, onClose, action }) {
+export function ClipBig({ clips, at = 0, onClose, action, scrub = false }) {
   const [i, setI] = useState(Math.min(Math.max(0, at), clips.length - 1));
   const go = (d) => setI((x) => (x + d + clips.length) % clips.length);
   useEffect(() => {
@@ -136,7 +141,7 @@ export function ClipBig({ clips, at = 0, onClose, action }) {
         </button>
       </div>
       <div className="relative min-h-0 flex-1">
-        <LoopClip key={i} src={c.src} poster={c.poster} start={c.start} end={c.end} fit="contain" autoPlay className="h-full w-full !bg-black" />
+        <LoopClip key={i} src={c.src} poster={c.poster} start={c.start} end={c.end} fit="contain" autoPlay scrub={scrub} className="h-full w-full !bg-black" />
         {clips.length > 1 && (
           <>
             <button type="button" onClick={() => go(-1)} aria-label="앞 장면" className="absolute top-1/2 left-2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 hover:bg-white/25">

@@ -11,6 +11,7 @@ import { NO_WHERE, QUESTION, answerCard, answerText, doneCards, fullOrder, okBlo
 import { BigSlides } from "./ContentBits";
 import { ClipBig } from "./LoopClip";
 import { Badge, Empty } from "./ui";
+import VideoScrub from "./VideoScrub";
 
 const RESIGN_MS = 3.5 * 60 * 60 * 1000; // 사진 주소는 4시간 — 그 전에 다시 받는다
 const LOCK_MS = 700; // 답하면 다음 카드가 그 자리로 온다 — 이어진 손가락이 다음 카드 OK 를 누르지 않게
@@ -37,7 +38,7 @@ const Broken = ({ video }) => (
   </span>
 );
 
-/** 화면에 보일 때만 소리 없이 되풀이 — 누르면 멈춤·재생, 오른쪽 아래 = 크게 보기(소리도 거기서) */
+/** 화면에 보일 때만 소리 없이 되풀이 — 누르면 멈춤·재생, 오른쪽 아래 = 크게 보기(소리도 거기서), 밑 막대 = 장면 옮기기 */
 function QuietVideo({ src, label, tall, onBig, onBad }) {
   const ref = useRef(null);
   const held = useRef(false); // 손으로 멈춘 영상은 다시 보여도 저절로 안 튼다
@@ -70,36 +71,39 @@ function QuietVideo({ src, label, tall, onBig, onBad }) {
     else v.pause();
   };
   return (
-    <div className={"relative mx-auto max-w-full overflow-hidden rounded-xl bg-stone-900 " + (tall ? "max-h-[68svh]" : "w-full")} style={{ aspectRatio: ratio, height: tall && ratio < 1 ? "68svh" : undefined }}>
-      <video
-        ref={ref}
-        src={near ? src : undefined}
-        muted
-        loop
-        playsInline
-        preload="metadata"
-        aria-label={label || "영상"}
-        onClick={toggle}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onError={() => near && onBad()}
-        onLoadedMetadata={(e) => {
-          const v = e.currentTarget;
-          if (v.videoWidth && v.videoHeight) setRatio(v.videoWidth / v.videoHeight);
-          if (shown.current && !held.current) v.play().catch(() => {});
-        }}
-        className="block h-full w-full cursor-pointer object-contain"
-      />
-      {!playing && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-stone-900 shadow-lg">
-            <Play size={20} className="ml-0.5 fill-stone-900" />
+    <div>
+      <div className={"relative mx-auto max-w-full overflow-hidden rounded-xl bg-stone-900 " + (tall ? "max-h-[68svh]" : "w-full")} style={{ aspectRatio: ratio, height: tall && ratio < 1 ? "68svh" : undefined }}>
+        <video
+          ref={ref}
+          src={near ? src : undefined}
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-label={label || "영상"}
+          onClick={toggle}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onError={() => near && onBad()}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth && v.videoHeight) setRatio(v.videoWidth / v.videoHeight);
+            if (shown.current && !held.current) v.play().catch(() => {});
+          }}
+          className="block h-full w-full cursor-pointer object-contain"
+        />
+        {!playing && (
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-stone-900 shadow-lg">
+              <Play size={20} className="ml-0.5 fill-stone-900" />
+            </span>
           </span>
-        </span>
-      )}
-      <button type="button" onClick={onBig} aria-label="영상 크게 보기" className="absolute right-1.5 bottom-1.5 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white">
-        <Maximize2 size={16} />
-      </button>
+        )}
+        <button type="button" onClick={onBig} aria-label="영상 크게 보기" className="absolute right-1.5 bottom-1.5 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white">
+          <Maximize2 size={16} />
+        </button>
+      </div>
+      <VideoScrub videoRef={ref} className="mx-auto mt-1 max-w-md text-stone-500" />
     </div>
   );
 }
@@ -649,7 +653,7 @@ export default function ConfirmPage({ q }) {
         </section>
       )}
 
-      {big?.type === "video" && <ClipBig clips={big.list} at={big.at} onClose={closeBig} />}
+      {big?.type === "video" && <ClipBig clips={big.list} at={big.at} onClose={closeBig} scrub />}
       {big?.type === "image" && <BigSlides urls={big.list.map((x) => x.src)} start={big.at} onClose={closeBig} />}
     </div>
   );
