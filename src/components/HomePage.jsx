@@ -98,7 +98,7 @@ export default function HomePage({ salesRows, salesConf, purchaseTotals, onPage,
                 label={sales.agency > 0 ? adLabel(adView) : "광고비"}
                 value={<AdAmount t={sales} view={sales.agency > 0 ? adView : "meta"} align="right" fmt={wonKrw} />}
                 sub={sales.agency > 0 ? `메타 ${pct(sales.adRate)}% · 대행비 포함 ${pct(sales.adRateAll)}%` : `${pct(sales.adRate)}%`}
-                tone={sales.adRate <= TARGET_AD_RATE ? "emerald" : sales.adRate <= 30 ? "amber" : "rose"}
+                tone="rose" // 12/30 세원 "광고비 빨간색으로" — 나가는 돈이라 늘 빨강(예전엔 광고비율 18% 아래면 초록)
               />
               <Line
                 label="순매출"
