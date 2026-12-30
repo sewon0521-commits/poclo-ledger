@@ -12,6 +12,8 @@ import { AlertTriangle, CalendarDays, Check, PackageSearch, RefreshCw, Send } fr
 import { Sheet, SheetHead } from "./ShootBits";
 import { itemLabel } from "../lib/late";
 import { noShipText, verdictText } from "../lib/shipToday";
+import { costText } from "../lib/smsCost";
+import { SmsCost, useSmsBalance } from "./SmsCost";
 import { kindLabel, maskName, pcBlock, queueSends, sendJobs } from "../lib/lateDraft";
 import { newId } from "../lib/id";
 
@@ -154,6 +156,7 @@ export function SendBar({ drafts, chosen, onOpen }) {
         <b className="text-stone-900 tabular-nums">안내 문자 초안 {text.length - sent - wait}건 완성</b>
         {bits.length > 0 && <span className="text-xs text-stone-600"> · {bits.join(" · ")}</span>}
       </span>
+      {chosen.length > 0 && <span className="text-xs text-stone-600 tabular-nums">{costText(chosen.length)}</span>}
       <button type="button" disabled={!chosen.length} onClick={onOpen} className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-rose-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:bg-stone-300 sm:w-auto">
         <Send size={14} /> 고른 {chosen.length}건 보내기
       </button>
@@ -173,6 +176,7 @@ export function SendSheet({ list, online, worker, plan, today, now, onClose, onS
   const split = list.filter((o) => o.d.kind === "split");
   const go = list.filter((o) => o.d.kind !== "split" || hapo[o.x.id]);
   const block = pcBlock(worker, now);
+  const bal = useSmsBalance(online, worker, true);
   const send = async () => {
     if (lock.current || block || !go.length) return;
     lock.current = true;
@@ -240,6 +244,11 @@ export function SendSheet({ list, online, worker, plan, today, now, onClose, onS
           <p role="alert" className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-rose-800">
             <AlertTriangle size={14} className="shrink-0" /> {err || block}
           </p>
+        )}
+        {go.length > 0 && (
+          <div className="mb-2.5">
+            <SmsCost count={go.length} bal={bal} />
+          </div>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="min-w-0 flex-1 basis-56 text-xs leading-relaxed text-stone-600">

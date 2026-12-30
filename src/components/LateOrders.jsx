@@ -6,6 +6,8 @@ import { orderAdminUrl, when } from "../lib/cs";
 import SplitFirst from "./SplitFirst";
 import { lateRows, lateSummary, lateStages, npayUrgent, npaySoon, delayDraft, draftBlank, md, plainName, colorOf, NPAY_SOON, NOTICE_DAYS, BLANK_SRC, NOTICE_KINDS, fillNotice } from "../lib/late";
 import { shipPlan, withShip, etaAsks, stockBusy } from "../lib/shipToday";
+import { costLine } from "../lib/smsCost";
+import { SmsCost, useSmsBalance } from "./SmsCost";
 import { autoDraft, defaultKind, draftKey, isNpay, noticeVals, pcBlock, queueSends, sendBusy, sendJobs } from "../lib/lateDraft";
 import { stockOf } from "../lib/eta";
 import { todayStr } from "../lib/orderTrack";
@@ -692,11 +694,12 @@ function DraftSheet({ row, today, now, inbox, online, onClose, saveCard, openCar
   const [hapo, setHapo] = useState(false); // [먼저 보내기] — 이지어드민 합포 제외를 세원·지원이 했는지(skill: 이지어드민은 사람이 누름)
   const hapoBlock = kind === "split" && !row.rows && !hapo ? "이지어드민에서 합포 제외를 먼저 하고 '합포 제외 했어요'를 켜 주세요" : "";
   const sendBlock = npayBlock || (blank ? "빈칸을 채워야 보낼 수 있어요" : inBlock || hapoBlock || (!pick.size ? "보낼 주문을 골라 주세요" : pcBlock(worker, now)));
+  const bal = useSmsBalance(online, worker, !npayBlock);
   const jobIds = useRef(new Map()); // 글 → 일감 번호 — 실패해 다시 눌러도 같은 번호
   const send = async () => {
     if (sendBlock) return;
     const orders = (row.rows || [row]).filter((t) => pick.has(t.id));
-    const ask = `${orders.length}명에게 카페24 문자를 보낼까요?\n주문번호: ${orders.map((t) => t.id).join(", ")}\n\n${text}\n\n[확인]을 누르면 사무실 PC가 바로 보내요. 보내기 직전에 주문을 다시 읽어 출고·취소됐거나 오늘 이미 문자 보낸 주문은 빼요.`;
+    const ask = `${orders.length}명에게 카페24 문자를 보낼까요?\n${costLine(orders.length, bal)}\n주문번호: ${orders.map((t) => t.id).join(", ")}\n\n${text}\n\n[확인]을 누르면 사무실 PC가 바로 보내요. 보내기 직전에 주문을 다시 읽어 출고·취소됐거나 오늘 이미 문자 보낸 주문은 빼요.`;
     if (!window.confirm(ask)) return;
     setBusy(true);
     try {
@@ -889,6 +892,7 @@ function DraftSheet({ row, today, now, inbox, online, onClose, saveCard, openCar
         <p className="text-[11px] leading-relaxed text-stone-500">
           {kind === "old" ? "예전 세원 틀(11/11) + 맨 앞 줄(12/4)" : "세원 OK 문구(12/4) — ( ) 칸만 채워요"} · 카페24 문자라 네이버 문단 없음 · 취소 권하는 말 없음. [보내기]는 사무실 PC가 카페24 문자(LMS)로 보내요 — 보내기 직전에 주문을 다시 읽어 출고·취소된 주문은 빼요.
         </p>
+        {!npayBlock && <SmsCost count={pick.size} bal={bal} />}
         <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
           <button type="button" onClick={send} disabled={!!sendBlock || busy} title={sendBlock} className="flex items-center gap-1.5 rounded-xl bg-rose-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:bg-stone-300">
             <Send size={14} /> 보내기{row.rows ? ` (${pick.size}건)` : ""}

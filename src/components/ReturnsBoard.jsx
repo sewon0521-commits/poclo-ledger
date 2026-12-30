@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, RefreshCw, Copy, Check, ExternalLink, ChevronDown, ChevronRight, TriangleAlert, ChartColumn, ListChecks, Truck, Send } from "lucide-react";
 import { loadKey, changeKey, onSettingsChange, watchKeys } from "../lib/shoot";
+import { costText } from "../lib/smsCost";
 import { orderAdminUrl, when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
@@ -1080,7 +1081,7 @@ function SmsSend({ x, text, blank, send }) {
   const block = blank ? "빈칸을 채워야 보낼 수 있어요" : !caps.includes("returnSms") ? "사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 보내져요(그 전엔 [글 복사]로)" : !pcOn ? "사무실 PC가 꺼져 있어요" : "";
   const go = async () => {
     if (block || busy) return;
-    if (!window.confirm(`${x.name || "손님"}님께 카페24 문자를 보낼까요?\n주문번호: ${x.order}\n\n${text}\n\n[확인]을 누르면 사무실 PC가 바로 보내요(오늘 이미 보냈으면 안 보내요).`)) return;
+    if (!window.confirm(`${x.name || "손님"}님께 카페24 문자를 보낼까요?\n문자 ${costText(1)}\n주문번호: ${x.order}\n\n${text}\n\n[확인]을 누르면 사무실 PC가 바로 보내요(오늘 이미 보냈으면 안 보내요).`)) return;
     setBusy(true);
     setMsg("");
     try {
@@ -1102,6 +1103,7 @@ function SmsSend({ x, text, blank, send }) {
       <button type="button" onClick={go} disabled={!!block || busy || running} title={block} className="flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-40">
         <Send size={12} /> {running ? "보내는 중…" : "문자 보내기"}
       </button>
+      {!running && <p className="text-[11px] text-stone-500 tabular-nums">한 통에 {costText(1)}</p>}
       {block && !blank && <p className="font-semibold text-amber-800">{block}</p>}
       {EMOJI_RE.test(text) && <p className="text-amber-800">문자에 이모지(🤍 등)가 있으면 깨져 보일 수 있어요 — 지우고 보내는 걸 추천해요.</p>}
       {x.mark.sms && <p className="font-semibold text-emerald-700">{md(x.mark.sms.on)} {hm(x.mark.sms.on)} 문자 보냄</p>}
