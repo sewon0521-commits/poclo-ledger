@@ -89,6 +89,44 @@ export const openCards = (v) =>
     .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 export const openCount = (v) => openCards(v).length;
 
+// 종류로 나눠 보기 · 드랍 날짜로 묶기 (12/31 세원 "카테고리를 나누면 좋을 것 같은데 디테일컷, 릴스 이런식으루?")
+const KIND_ORDER = [QUESTION, "릴스", "디테일컷", "상세 상단", "썸네일", ARRANGE, "생생핏"];
+/** 지금 볼 것에 있는 종류 [[종류, 개수]] — 늘 같은 자리에 오게 정해 둔 순서로 */
+export function kindCounts(cards) {
+  const n = new Map();
+  for (const c of cards) n.set(c.kind || "그 밖", (n.get(c.kind || "그 밖") || 0) + 1);
+  const at = (k) => (KIND_ORDER.includes(k) ? KIND_ORDER.indexOf(k) : 99);
+  return [...n.entries()].sort((a, b) => at(a[0]) - at(b[0]));
+}
+/** 카드의 드랍 날짜 'YYYY-MM-DD' — 제목(없으면 올라가는 곳)의 첫 '1/3'. 해는 적혀 있지 않아 지금과 가장 가까운 해로. 없으면 "" */
+export function cardDay(card, now = Date.now()) {
+  for (const t of [card.title, card.where]) {
+    const m = /(?:^|[^\d/.])(\d{1,2})\/(\d{1,2})(?![\d/])/.exec(t || "");
+    if (!m || +m[1] < 1 || +m[1] > 12 || +m[2] < 1 || +m[2] > 31) continue;
+    const y = new Date(now).getFullYear();
+    const best = [y - 1, y, y + 1].map((yy) => new Date(yy, m[1] - 1, +m[2])).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+    return `${best.getFullYear()}-${String(best.getMonth() + 1).padStart(2, "0")}-${String(best.getDate()).padStart(2, "0")}`;
+  }
+  return "";
+}
+/** 날짜마다 묶기 [{day, cards}] — 날짜 없는 것 먼저, 그다음 가까운 날부터. 묶음 안은 받은 순서 그대로 */
+export function byDay(cards, now = Date.now()) {
+  const m = new Map();
+  for (const c of cards) {
+    const k = cardDay(c, now);
+    m.set(k, [...(m.get(k) || []), c]);
+  }
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, list]) => ({ day, cards: list }));
+}
+/** '1/3 (일)' · '오늘' '내일' 'N일 뒤' */
+export function dayHead(day, now = Date.now()) {
+  if (!day) return { text: "날짜 없는 것", near: "" };
+  const d = new Date(`${day}T00:00:00`);
+  const t = new Date(now);
+  const left = Math.round((d - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
+  return { text: `${d.getMonth() + 1}/${d.getDate()} (${"일월화수목금토"[d.getDay()]})`, near: left < 0 ? "지난 날" : left === 0 ? "오늘" : left === 1 ? "내일" : `${left}일 뒤` };
+}
+
 /** 답한 카드 — 최근 14일(오래된 것 빼기), 방금 답한 것부터 */
 export const doneCards = (v, now = Date.now(), days = KEEP_DAYS) =>
   normCards(v)

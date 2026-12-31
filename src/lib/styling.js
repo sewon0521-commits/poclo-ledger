@@ -75,6 +75,15 @@ export function goodsKey(x) {
   return GOODS.find((p) => p.re?.test(n))?.key || "etc";
 }
 
+/** 코디에 고른 신발·잡화 — 코디 상품 중 신발·잡화 + 스타일링 창에서 고른 것 (12/31) */
+export function codiGoods(c, items) {
+  const styled = new Set(GOODS.flatMap((p) => (c?.styling?.[p.key] || []).map((s) => s.itemId)).filter(Boolean));
+  return [...new Set([...(c?.itemIds || []), ...styled])].map((id) => (items || []).find((x) => x.id === id)).filter((x) => x && (styled.has(x.id) || goodsKey(x)));
+}
+/** 스타일링 창에 글로 적어 둔 신발·잡화('모델 개인 검정 로퍼') */
+export const codiGoodsTexts = (c) => GOODS.flatMap((p) => (c?.styling?.[p.key] || []).map((s) => s.text)).filter(Boolean);
+export const hasGoods = (c, items) => codiGoods(c, items).length > 0 || codiGoodsTexts(c).length > 0;
+
 /**
  * 지금 사무실에 없는 신발·잡화면 그 까닭('요청' · '드랍' · '반납 등록' · '반납함'), 있으면 "" (11/20).
  * 요청(아직 픽업 전) · 보류·드랍 · 반납 등록 · 휴지통은 없음. 업데이트 완료여도 샘플을 거래처에 돌려줬으면(returnedOn) 없음 —

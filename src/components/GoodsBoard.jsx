@@ -12,11 +12,12 @@ import { GOODS, goodsKey, goodsAway, goodsOf } from "../lib/styling";
  *   기본은 지금 사무실에 있는 것만(goodsAway) — 위 '사무실에 없는 것도 보기'로 나머지도(카드에 까닭).
  *   고른 건 창을 열 때 그 줄 맨 앞 — 누르는 동안엔 자리를 안 옮긴다(폰에서 카드가 손가락 밑에서 달아나지 않게).
  *   상품도 직접 적은 것도 없는 줄은 숨김. 찾기는 사무실에 없는 것까지 찾는다(까닭 표시).
+ * 12/31: 코디 카드 아래 '신발·잡화 고르기'(CodiGoods)도 이 판을 쓴다 — onFlip 을 주면 누른 상품만 알려 주고(저장은 그쪽), 직접 적기 칸은 숨긴다.
  * 저장 모양은 예전 그대로 styling.<key> [{itemId}|{text}] — 모델 시트·촬영 날 화면(stylingLine)이 그대로 읽는다. 저장은 스타일링 창이 알아서.
  */
 const cardW = "w-[7.25rem] shrink-0 snap-start sm:w-[7.5rem]";
 
-export default function GoodsBoard({ st, setSt, d, codi, dayCodis = [], onZoom }) {
+export default function GoodsBoard({ st, setSt, d, codi, dayCodis = [], onZoom, onFlip }) {
   const [q, setQ] = useState("");
   const [showAway, setShowAway] = useState(false);
   const [kind, setKind] = useState("shoes");
@@ -107,13 +108,14 @@ export default function GoodsBoard({ st, setSt, d, codi, dayCodis = [], onZoom }
             {showAway ? "사무실에 있는 것만" : `사무실에 없는 것도 보기 · ${awayN}`}
           </button>
         )}
-        {pickedN > 0 && <span className="shrink-0 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 tabular-nums">고른 것 {pickedN}</span>}
+        {/* 0 이어도 자리는 그대로 — 처음 고를 때 줄이 하나 늘어 카드가 밀리지 않게(12/31) */}
+        <span className={"shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums " + (pickedN ? "bg-rose-50 text-rose-700" : "bg-stone-100 text-stone-400")}>고른 것 {pickedN}</span>
       </div>
       {!qn && !showAway && awayN > 0 && <p className="-mt-1.5 text-[11px] text-stone-400">지금 사무실에 있는 것만 보여요 — 요청·드랍·반납한 건 숨겼어요.</p>}
 
       {!rows.length && (
         <p className="rounded-xl border border-dashed border-stone-200 py-6 text-center text-xs text-stone-400">
-          {qn ? "찾는 상품이 없어요 — 다른 말로 찾거나 아래에 직접 적어요." : "사무실에 있는 신발·잡화가 아직 없어요 — 아래에 직접 적어도 돼요."}
+          {qn ? `찾는 상품이 없어요 — 다른 말로 찾${onFlip ? "아 보세요" : "거나 아래에 직접 적어요"}.` : `사무실에 있는 신발·잡화가 아직 없어요${onFlip ? "." : " — 아래에 직접 적어도 돼요."}`}
         </p>
       )}
 
@@ -149,7 +151,7 @@ export default function GoodsBoard({ st, setSt, d, codi, dayCodis = [], onZoom }
               const urls = [...new Set([url, ...photosOf(x)].filter(Boolean))];
               return (
                 <div key={x.id} className={cardW + " group relative min-w-0"}>
-                  <button type="button" onClick={() => flip(o)} aria-pressed={on} title={x.name} className="block w-full min-w-0 text-left">
+                  <button type="button" onClick={() => (onFlip ? onFlip(o.x) : flip(o))} aria-pressed={on} title={x.name} className="block w-full min-w-0 text-left">
                     <span className={"relative block aspect-[3/4] overflow-hidden rounded-xl bg-stone-100 " + (on ? "ring-[3px] ring-rose-600" : "ring-1 ring-stone-200 group-hover:ring-rose-300")}>
                       {url && <img src={url} alt="" loading="lazy" className={"h-full w-full object-cover " + (o.away && !on ? "opacity-60 grayscale-[35%]" : "")} />}
                       <span
@@ -187,26 +189,28 @@ export default function GoodsBoard({ st, setSt, d, codi, dayCodis = [], onZoom }
       ))}
 
       {/* 직접 적기 — 모델 개인 신발 등. 종류를 고르고 적으면 그 줄 맨 앞에 */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
-        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="직접 적을 종류" className="w-28 shrink-0 rounded-lg border border-stone-200 bg-white px-2 py-2 text-xs max-sm:w-[5.75rem]">
-          {GOODS.map((g) => (
-            <option key={g.key} value={g.key}>
-              {g.label}
-            </option>
-          ))}
-        </select>
-        <input
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), addTyped())}
-          placeholder={`직접 적기 (예: ${goodsOf(kind)?.place || "모델 개인 신발"})`}
-          aria-label="직접 적기"
-          className="min-w-0 flex-1 rounded-lg border border-stone-200 px-3 py-2 text-sm outline-none focus:border-rose-400"
-        />
-        <button type="button" onClick={addTyped} disabled={!typed.trim()} className="flex shrink-0 items-center gap-1 rounded-lg bg-stone-800 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-30">
-          <Plus size={13} /> 넣기
-        </button>
-      </div>
+      {!onFlip && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="직접 적을 종류" className="w-28 shrink-0 rounded-lg border border-stone-200 bg-white px-2 py-2 text-xs max-sm:w-[5.75rem]">
+            {GOODS.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), addTyped())}
+            placeholder={`직접 적기 (예: ${goodsOf(kind)?.place || "모델 개인 신발"})`}
+            aria-label="직접 적기"
+            className="min-w-0 flex-1 rounded-lg border border-stone-200 px-3 py-2 text-sm outline-none focus:border-rose-400"
+          />
+          <button type="button" onClick={addTyped} disabled={!typed.trim()} className="flex shrink-0 items-center gap-1 rounded-lg bg-stone-800 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-30">
+            <Plus size={13} /> 넣기
+          </button>
+        </div>
+      )}
     </div>
   );
 }

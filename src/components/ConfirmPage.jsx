@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Eye, Film, Maximize2, Play, Undo2 } from "lucide-react";
 import { photoUrls, FIELD } from "../lib/shoot";
 import { when } from "../lib/cs";
-import { NO_WHERE, QUESTION, answerCard, answerText, doneCards, fullOrder, okBlock, openCards, pickLabel, undoCard } from "../lib/confirmQueue";
+import { NO_WHERE, QUESTION, answerCard, answerText, byDay, dayHead, doneCards, fullOrder, kindCounts, okBlock, openCards, pickLabel, undoCard } from "../lib/confirmQueue";
 import { BigSlides } from "./ContentBits";
 import { ClipBig } from "./LoopClip";
 import { Badge, Empty } from "./ui";
@@ -382,11 +382,14 @@ function Where({ card }) {
   );
 }
 
+// 적던 고칠 말 — 종류를 바꿔 카드가 잠깐 빠졌다 와도 남게 (12/31)
+const TYPED = new Map();
+
 function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
   const [pick, setPick] = useState("");
   const [option, setOption] = useState("");
-  const [text, setText] = useState("");
-  const [fixing, setFixing] = useState(false);
+  const [text, setText] = useState(() => TYPED.get(card.id) || "");
+  const [fixing, setFixing] = useState(() => TYPED.has(card.id));
   const [sel, setSel] = useState(() => readDraft(card)); // 사진 고르기 — 고르다 나가도 이 기기에 남는다
   const onSel = (v) => {
     setSel(v);
@@ -399,14 +402,16 @@ function Card({ card, srcOf, now, busy, onAnswer, onBig, onRef }) {
   const question = card.kind === QUESTION;
   const why = okBlock(card, { pick, option, text, ...sel });
   const box = useRef(null);
+  const wasFixing = useRef(fixing); // 적던 글이 남아 열린 채 다시 그려질 때는 화면을 끌고 가지 않는다
   useEffect(() => {
-    if (fixing) box.current?.focus();
+    if (fixing && !wasFixing.current) box.current?.focus();
+    wasFixing.current = fixing;
   }, [fixing]);
 
   const area = (label, hint) => (
     <label className="block">
       <span className="mb-1.5 block text-sm font-semibold text-stone-700">{label}</span>
-      <textarea ref={box} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={hint} className={FIELD + " min-h-24 resize-y leading-relaxed"} />
+      <textarea ref={box} rows={3} value={text} onChange={(e) => (setText(e.target.value), e.target.value ? TYPED.set(card.id, e.target.value) : TYPED.delete(card.id))} placeholder={hint} className={FIELD + " min-h-24 resize-y leading-relaxed"} />
     </label>
   );
 
@@ -507,6 +512,17 @@ function DoneRow({ card, now, busy, onUndo }) {
   );
 }
 
+/** 드랍 날짜 제목 — '1/3 (일) · 3일 뒤 · 6개' */
+function DayHead({ day, n, now }) {
+  const h = day === "new" ? { text: "방금 새로 온 것", near: "" } : dayHead(day, now);
+  return (
+    <h3 className="flex items-baseline gap-2 pt-1 text-base font-bold text-stone-900" data-confirm-day={day}>
+      {h.text}
+      <span className="text-sm font-normal text-stone-500 tabular-nums">{[h.near, `${n}개`].filter(Boolean).join(" · ")}</span>
+    </h3>
+  );
+}
+
 export default function ConfirmPage({ q }) {
   const { value, ready, err, online, load, change } = q;
   const [busy, setBusy] = useState(false);
@@ -522,7 +538,25 @@ export default function ConfirmPage({ q }) {
   const open = useMemo(() => openCards(value), [value]);
   const done = useMemo(() => doneCards(value, now), [value, now]);
   const lastCard = last && done.find((c) => c.id === last.id);
-  const lastBefore = lastCard && open.some((c) => c.id === last.next) ? last.next : null;
+  // 종류 고르기 (12/31) — 고른 종류를 다 보면 저절로 전체로. 다음에 열 땐 늘 전체부터(걸러 둔 채로 잊지 않게 기억하지 않는다)
+  const [tab, setTab] = useState("");
+  const kinds = useMemo(() => kindCounts(open), [open]);
+  const kind = kinds.some(([k]) => k === tab) ? tab : "";
+  // 보는 중에 새로 온 카드는 맨 아래에 따로 — 앞에 끼어들어 단추 자리가 밀리지 않게. 답하거나 종류를 바꾸면 제 날짜로
+  const [known, setKnown] = useState(null);
+  if (ready && !known) setKnown(new Set(open.map((c) => c.id)));
+  const groups = useMemo(() => {
+    const mine = open.filter((c) => !kind || (c.kind || "그 밖") === kind);
+    const fresh = known ? mine.filter((c) => !known.has(c.id)) : [];
+    return [...byDay(mine.filter((c) => !fresh.includes(c)), now), ...(fresh.length ? [{ day: "new", cards: fresh }] : [])];
+  }, [open, kind, known, now]);
+  const shown = useMemo(() => groups.flatMap((g) => g.cards), [groups]);
+  const pickKind = (k) => {
+    setTab(k);
+    setKnown(null);
+    setLast(null);
+  };
+  const lastBefore = lastCard && shown.some((c) => c.id === last.next) ? last.next : null;
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60000);
@@ -569,11 +603,18 @@ export default function ConfirmPage({ q }) {
 
   const onAnswer = (card, status, draft) => {
     const at = new Date().toISOString();
-    const i = open.findIndex((c) => c.id === card.id);
+    const i = shown.findIndex((c) => c.id === card.id);
     return run(answerCard(card.id, status, { ...draft, at, by: me() }), (v) => {
       setNow(Date.now());
       const saved = (v.items || []).find((x) => x.id === card.id);
-      if (saved?.answer?.at === at) setLast({ id: card.id, next: open[i + 1]?.id || null });
+      if (saved?.answer?.at === at) {
+        // 고른 종류의 마지막 카드였으면 전체 맨 앞 카드로
+        const left = openCards(v);
+        const over = kind && !left.some((c) => (c.kind || "그 밖") === kind);
+        if (over) setTab("");
+        setKnown(null);
+        setLast({ id: card.id, next: (over ? byDay(left)[0]?.cards[0]?.id : shown[i + 1]?.id) || null });
+      }
       else setMsg(saved ? "다른 기기에서 먼저 답한 카드예요. 아래 '답한 것'에서 볼 수 있어요." : "그 사이 치워진 카드예요. 이 답은 저장하지 않았어요.");
     });
   };
@@ -622,13 +663,33 @@ export default function ConfirmPage({ q }) {
         </div>
       )}
 
+      {kinds.length > 1 && (
+        <div role="group" aria-label="종류 고르기" className="mb-4 flex flex-wrap gap-1.5" data-confirm-kinds>
+          {[["", open.length], ...kinds].map(([k, n]) => (
+            <button
+              key={k || "all"}
+              type="button"
+              aria-pressed={kind === k}
+              onClick={() => pickKind(k)}
+              className={"min-h-11 rounded-full border px-4 text-sm font-semibold " + (kind === k ? "border-stone-800 bg-stone-800 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400")}
+            >
+              {k || "전체"} <span className={"tabular-nums " + (kind === k ? "text-stone-300" : "text-stone-400")}>{n}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-col gap-4">
-        {open.map((c) => (
-          <div key={c.id} className="flex flex-col gap-4">
-            {lastBefore === c.id && justLine}
-            <Card card={c} srcOf={srcOf} now={now} busy={busy} onAnswer={onAnswer} onBig={onBig} onRef={onRef} />
-          </div>
-        ))}
+        {/* flatMap — 한 줄로 펴야 앞 묶음이 비어도 카드가 새로 그려지지 않는다(적던 고칠 말이 안 지워짐) */}
+        {groups.flatMap((g) =>
+          g.cards.map((c, i) => (
+            <div key={c.id} className="flex flex-col gap-4">
+              {lastBefore === c.id && justLine}
+              {i === 0 && (groups.length > 1 || g.day) && <DayHead day={g.day} n={g.cards.length} now={now} />}
+              <Card card={c} srcOf={srcOf} now={now} busy={busy} onAnswer={onAnswer} onBig={onBig} onRef={onRef} />
+            </div>
+          )),
+        )}
         {!lastBefore && justLine}
         {ready && !open.length && <Empty title="오늘 볼 것이 없어요" hint="새로 볼 것이 생기면 메뉴에 숫자가 떠요." />}
         {!ready && !err && <p className="py-12 text-center text-sm text-stone-400">불러오는 중</p>}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Loader2, ImagePlus, Trash2, Pencil, Check, CalendarDays, FolderInput, Store, Crop, Search, Copy, Palette, Columns2 } from "lucide-react";
 import { DEFAULT_TAGS, FIELD, md, loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, upsert, remove, putPhoto, photoUrls, shopsOf, hasCut, cutLabel, subsOf, CUT_SEP, NONAME, codiAuto, codiName, codiFileName, codiItems, codiOpts, autoOpt, codiNoOpt } from "../lib/shoot";
 import { onReturn } from "../lib/poll";
@@ -13,6 +13,8 @@ import ShootPlan from "./ShootPlan";
 import ShootDays from "./ShootDays";
 import ModelRefsPage from "./ModelRefsPage";
 import DropBoard from "./DropBoard";
+import CodiGoods, { GoodsBar } from "./CodiGoods";
+import { hasGoods } from "../lib/styling";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { queueChange, withPending, usePending, useStuck, saveMark, hasPending } from "../lib/saveQueue";
 import { noteUnsaved, clearUnsaved, adoptUnsaved, beatUnsaved, leftovers, applyDiff } from "../lib/unsaved";
@@ -1138,6 +1140,7 @@ function CodiEdit({ codi, d, onClose }) {
     const next = stages.includes(k) ? stages.filter((x) => x !== k) : [...stages, k];
     if (!next.length) return;
     setStages(next);
+    setFront(c.itemIds);
     try {
       localStorage.setItem("poclo_codi_stages", JSON.stringify(next));
     } catch {
@@ -1146,6 +1149,21 @@ function CodiEdit({ codi, d, onClose }) {
   };
   const [kindF, setKindF] = useState("");
   const [dayF, setDayF] = useState("");
+  // 누르는 동안 자리를 안 옮긴다 (12/31 세원: "지원이 악세를 고를때 스크롤이 올라가서 불편하데") — 예전엔 누르면 그 카드가 맨 앞으로 튀고
+  // 위쪽 '고른 상품 옵션' 줄이 늘어 화면이 밀렸다. 고른 상품을 맨 앞에 모으는 건 창을 열 때와 단계·종류·소싱한 날·찾기를 바꿀 때만.
+  const [front, setFront] = useState(() => codi.itemIds || []);
+  const scroller = useRef(null);
+  const grid = useRef(null);
+  const gridWas = useRef(null);
+  const pickItem = (id) => {
+    gridWas.current = grid.current?.getBoundingClientRect().top ?? null;
+    toggleItem(id);
+  };
+  useLayoutEffect(() => {
+    if (gridWas.current == null || !grid.current || !scroller.current) return;
+    scroller.current.scrollTop += grid.current.getBoundingClientRect().top - gridWas.current;
+    gridWas.current = null;
+  }, [c.itemIds]);
   const toggle = (k, id) => setC((p) => ({ ...p, [k]: p[k].includes(id) ? p[k].filter((x) => x !== id) : [...p[k], id] }));
   const today = dayKey();
   const bare = (t) => String(t || "").toLowerCase().replace(/\s+/g, "");
@@ -1171,7 +1189,11 @@ function CodiEdit({ codi, d, onClose }) {
       }
       return { ...p, itemIds: [...p.itemIds, id], colors };
     });
-  const items = [...chosen, ...pool.filter((x) => !c.itemIds.includes(x.id) && (!kindF || x.kind === kindF) && (!dayF || sourcedOf(x) === dayF) && hit(x))];
+  const items = [
+    ...front.map((id) => all.find((x) => x.id === id)).filter(Boolean),
+    ...pool.filter((x) => !front.includes(x.id) && (c.itemIds.includes(x.id) || ((!kindF || x.kind === kindF) && (!dayF || sourcedOf(x) === dayF) && hit(x)))),
+  ];
+  const noOptN = codiNoOpt(c, d.items).length;
   // 찾는 말이 다른 단계에만 있으면 알려 준다
   const elsewhere = words.length ? all.filter((x) => x.stage !== "trash" && !stages.includes(stageOf(x)) && hit(x)) : [];
   const inFolder = folder ? new Set(withChildren(folder, d.folders)) : null;
@@ -1212,7 +1234,7 @@ function CodiEdit({ codi, d, onClose }) {
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-4 [overflow-anchor:none]" data-codi-scroll>
         {tab === "items" && <CodiOpts c={c} setC={setC} d={d} />}
         {tab === "items" && (
           <div className="relative mb-3">
@@ -1220,8 +1242,11 @@ function CodiEdit({ codi, d, onClose }) {
             <input
               ref={qBox}
               value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && q && (e.stopPropagation(), setQ(""))}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setFront(c.itemIds);
+              }}
+              onKeyDown={(e) => e.key === "Escape" && q && (e.stopPropagation(), setQ(""), setFront(c.itemIds))}
               placeholder="상품 찾기 — 상품명 · 신마 상품명 · 거래처 · 색상"
               className={FIELD + " pl-9 text-sm"}
             />
@@ -1232,6 +1257,7 @@ function CodiEdit({ codi, d, onClose }) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setQ("");
+                  setFront(c.itemIds);
                   qBox.current?.focus();
                 }}
                 aria-label="지우기"
@@ -1256,7 +1282,7 @@ function CodiEdit({ codi, d, onClose }) {
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
               <span className="shrink-0 text-xs font-medium text-stone-500">종류</span>
               {["", ...DEFAULT_TAGS.clothes].map((k) => (
-                <button key={k || "all"} type="button" onClick={() => setKindF(k)} className={chip(kindF === k)}>
+                <button key={k || "all"} type="button" onClick={() => (setKindF(k), setFront(c.itemIds))} className={chip(kindF === k)}>
                   {k || "전체"} <span className={kindF === k ? "text-stone-300" : "text-stone-400"}>{kindCount(k)}</span>
                 </button>
               ))}
@@ -1265,21 +1291,21 @@ function CodiEdit({ codi, d, onClose }) {
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
                 <span className="shrink-0 text-xs font-medium text-stone-500">소싱한 날</span>
                 {["", ...poolDays].map((k) => (
-                  <button key={k || "all"} type="button" onClick={() => setDayF(k)} className={chip(dayF === k)}>
+                  <button key={k || "all"} type="button" onClick={() => (setDayF(k), setFront(c.itemIds))} className={chip(dayF === k)}>
                     {k ? dayTitle(k).replace(/^(\d+)월 (\d+)일/, "$1/$2") : "전체"}{" "}
                     <span className={dayF === k ? "text-stone-300" : "text-stone-400"}>{pool.filter((x) => (!k || sourcedOf(x) === k) && (!kindF || x.kind === kindF)).length}</span>
                   </button>
                 ))}
               </div>
             )}
-            {chosen.length > 0 && <p className="text-[11px] text-rose-700">고른 상품 {chosen.length}개는 맨 앞에 있어요</p>}
+            <p className={"text-[11px] " + (chosen.length ? "text-rose-700" : "text-stone-400")}>{chosen.length ? `고른 상품 ${chosen.length}개` : "누르면 골라져요"}</p>
           </div>
         )}
         {tab === "items" ? (
           items.length ? (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div ref={grid} className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {items.map((x) => (
-                <ItemCard key={x.id} x={x} url={d.urls[x.photo] || x.photoUrl} today={today} selectable selected={c.itemIds.includes(x.id)} onOpen={() => toggleItem(x.id)} />
+                <ItemCard key={x.id} x={x} url={d.urls[x.photo] || x.photoUrl} today={today} selectable selected={c.itemIds.includes(x.id)} onOpen={() => pickItem(x.id)} />
               ))}
             </div>
           ) : (
@@ -1333,6 +1359,16 @@ function CodiEdit({ codi, d, onClose }) {
           </button>
         ) : (
           <span />
+        )}
+        {/* 자리를 안 옮기니 맨 위 옵션 칸이 안 보인다 — 아직 안 고른 게 있으면 여기서 알려 주고, 누르면 그 칸으로(12/31) */}
+        {tab === "items" && noOptN > 0 && (
+          <button
+            type="button"
+            onClick={() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" })}
+            className="ml-auto min-h-10 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800"
+          >
+            색 안 고른 상품 {noOptN} ↑
+          </button>
         )}
         <button
           type="button"
@@ -1574,7 +1610,7 @@ function ShotSheet({ c, d, finish, onSave, onClose }) {
   );
 }
 
-function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename }) {
+function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename, onGoods }) {
   const its = codiItems(c, d.items);
   const rs = c.refIds.map((id) => d.refs.find((x) => x.id === id)).filter(Boolean);
   const [editing, setEditing] = useState(false);
@@ -1686,6 +1722,7 @@ function CodiCard({ c, d, onEdit, onShow, onShot, onUndo, onRename }) {
           </button>
         </span>
       </div>
+      {!c.done && <GoodsBar c={c} d={d} onOpen={onGoods} />}
     </div>
   );
 }
@@ -1715,7 +1752,13 @@ function ListView({ d, online, vendors, onVendor, dealt, only = "", onOther, ope
     return m.has("none") ? [...dated, ["none", m.get("none")]] : dated;
   }, [base, codiTab]);
   const cday = cDays.some(([k]) => k === cDay) ? cDay : "";
-  const codis = cday ? base.filter((c) => (c.shootDate || "none") === cday) : base;
+  const inDay = cday ? base.filter((c) => (c.shootDate || "none") === cday) : base;
+  // 신발·잡화를 아직 안 고른 코디만 (12/31) — 다 고르면 저절로 전부 보인다
+  const [bareOnly, setBareOnly] = useState(false);
+  const [goodsId, setGoodsId] = useState("");
+  const bare = codiTab === "todo" ? inDay.filter((c) => !hasGoods(c, d.items)) : [];
+  const codis = bareOnly && bare.length ? bare : inDay;
+  const goodsCodi = goodsId ? todo.find((c) => c.id === goodsId) : null;
   const short = (k) => dayTitle(k).replace(/^(\d+)월 (\d+)일/, "$1/$2");
   /** 촬영 끝 — 색상 저장, 상품은 '등록' 단계로, 상품의 촬영 차수에도 찍은 색상 */
   const finishShot = async (c, cols) => {
@@ -1826,6 +1869,11 @@ function ListView({ d, online, vendors, onVendor, dealt, only = "", onOther, ope
               ))}
             </div>
           )}
+          {bare.length > 0 && (
+            <button type="button" onClick={() => setBareOnly(!bareOnly)} aria-pressed={bareOnly} className={"mb-3 " + chip(bareOnly)}>
+              신발·잡화 안 고른 코디만 <span className={bareOnly ? "text-stone-300" : "text-stone-400"}>{bare.length}</span>
+            </button>
+          )}
           {codis.length === 0 ? (
             <p className="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-12 text-center text-sm text-stone-400">
               {codiTab === "done"
@@ -1846,6 +1894,7 @@ function ListView({ d, online, vendors, onVendor, dealt, only = "", onOther, ope
                   onShot={() => setShot({ c, finish: !c.done })}
                   onUndo={() => d.saveCodis(upsert({ ...c, done: false }))}
                   onRename={(name) => d.saveCodis(upsert({ ...c, name }))}
+                  onGoods={() => setGoodsId(c.id)}
                 />
               ))}
             </div>
@@ -1855,6 +1904,7 @@ function ListView({ d, online, vendors, onVendor, dealt, only = "", onOther, ope
       )}
 
       {codiEdit && <CodiEdit codi={codiEdit} d={d} onClose={() => setCodiEdit(null)} />}
+      {goodsCodi && <CodiGoods c={goodsCodi} list={todo.filter((x) => (x.shootDate || "") === (goodsCodi.shootDate || ""))} d={d} onMove={setGoodsId} onClose={() => setGoodsId("")} />}
       {shot && (
         <ShotSheet
           c={shot.c}
