@@ -41,6 +41,7 @@ import {
   SlidersHorizontal,
   Headset,
   CheckCheck,
+  Star,
 } from "lucide-react";
 
 export const SECTIONS = [
@@ -203,6 +204,8 @@ export const SECTIONS = [
           { key: "shootDays", label: "촬영 관리", icon: CalendarCheck },
           // 12/21 세원(02시): "블럭으로 움직일 수 있게 만들어봐봐 아니면 ERP에 보드 만들어" → 코디를 드랍 날짜(일·월·화) 칸 사이로 끌어 옮기는 보드(components/DropBoard.jsx)
           { key: "shootDrop", label: "드랍 보드", icon: SquareKanban },
+          // 2027-01-01 세원 "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??" — 촬영 원본을 폰에서 넘겨 보며 별로 고르고 A컷 폴더로 (components/PhotoPickPage.jsx, 사무실 PC poclo-cafe24/photo_sync.py)
+          { key: "photoPick", label: "사진 셀렉", icon: Star },
           // 11/1 세원: "모델들한테 보낼 사진 레퍼런스랑 영상 레퍼런스 모아서 보내 주고 싶어, 모델 기본 가이드 외에" (components/ModelRefsPage.jsx)
           // 12/14 세원 "모델 레퍼런스 … 하나로 합쳐줘" → 촬영 관리 안 세 번째 탭 '모델 레퍼런스'로(모델에게 보내는 시트·링크끼리, 화면 키는 남김)
           // { key: "shootModelRefs", label: "모델 레퍼런스", icon: FolderHeart },
