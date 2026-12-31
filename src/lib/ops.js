@@ -45,6 +45,7 @@ export const NEED_CAPS = [
   { from: "cs", cap: "npReturn", what: "네이버페이 주문 반품 접수(네이버페이센터에서 대신)" },
   { from: "cs", cap: "npDone", what: "네이버페이 반품 완료 처리(대신 누르기)" },
   { from: "cs", cap: "ezSplitBatch", what: "코쿤 기다리는 주문 — 콤비 먼저 한꺼번에 나누기" },
+  { from: "cs", cap: "exPart", what: "1+1 두 벌에서 한 색만 교환·수거" },
 ];
 /** [이건 끝났어요]를 붙이지 않는 줄 — PC 응답 없음·예전 코드는 PC 가 다시 살아나야 풀린다 */
 export const NO_DONE = ["pc", "pcOld"];

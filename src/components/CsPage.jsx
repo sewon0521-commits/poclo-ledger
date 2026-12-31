@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send, Loader2, Plus, Search, X, Copy, Check, RefreshCw, Wand2, AlertTriangle, ExternalLink, Trash2, Undo2, ImagePlus, Settings2, CircleCheck, Inbox, Package } from "lucide-react";
 import { loadKey, loadLatest, changeKey, upsert, remove, onSettingsChange, watchKeys } from "../lib/shoot";
 import { onReturn, pollEvery } from "../lib/poll";
-import { CHANNELS, channelOf, canSend, pcState, PC_CHANNELS, stockFor, learnRow, pickExamples, LEARN_MAX, etaFor, etaText, codeOf, TYPES, STATUS, TABS, inTab, finalText, openBlanks, blankOverlaps, bakeFills, closingOf, closerChips, npayLate, REVIEW_QUICK, isReview, reviewFlag, answerRow, answersFor, voiceFor, ANSWERS_MAX, staleDone, archiveKey, productUrl, orderAdminUrl, withDefaults, when, fixType, recentReplies, repliedTo, delaysFor } from "../lib/cs";
+import { CHANNELS, channelOf, canSend, pcState, PC_CHANNELS, stockFor, learnRow, pickExamples, LEARN_MAX, etaFor, etaText, codeOf, TYPES, STATUS, TABS, inTab, finalText, openBlanks, blankOverlaps, bakeFills, closingOf, closerChips, npayLate, REVIEW_QUICK, isReview, reviewFlag, answerRow, answersFor, voiceFor, ANSWERS_MAX, staleDone, archiveKey, productUrl, orderAdminUrl, withDefaults, workdays, when, fixType, recentReplies, repliedTo, delaysFor } from "../lib/cs";
 import DelayPage from "./DelayPage";
 import LateOrders from "./LateOrders";
 import ReturnsBoard from "./ReturnsBoard";
@@ -13,7 +13,7 @@ import CancelBatch from "./CancelBatch";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
-import { NP_REASONS, npBooked, npBookedText, npFail, npJobFor } from "../lib/returns";
+import { NP_REASONS, exColors, exCombo, exPair, npBooked, npBookedText, npFail, npJobFor } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -1177,7 +1177,7 @@ function ReturnBox({ v, D, pcOn }) {
           <ul className="mt-1 list-disc pl-4">
             {(info.doneItems || []).map((i, k) => (
               <li key={k}>
-                {cleanName(i.name)} · {i.option} · {i.qty}개{i.to ? ` → ${i.to}` : ""}
+                {cleanName(i.name)} · {i.option} · {i.qty}개{i.parts?.length ? ` → ${partText(i.parts)}` : i.to ? ` → ${i.to}` : ""}
               </li>
             ))}
           </ul>
@@ -1425,17 +1425,26 @@ function SplitForm({ info, v, busy, onShip }) {
   );
 }
 
+/** 1+1 에서 고른 색만 — '아이보리만 같은 색 새 상품' · '아이보리만 → 버건디' */
+const partText = (ps) => ps.map((p) => (p.to && p.to !== p.from ? `${p.from}만 ${p.to}(으)로` : `${p.from}만 같은 색 새 상품으로`)).join(" · ");
+
 function ReturnForm({ info, v, busy, onSubmit, onReread }) {
   const ex = info.want === "exchange";
-  const [pick, setPick] = useState(() => Object.fromEntries((info.items || []).filter((i) => i.can).map((i) => [i.code, { on: true, qty: i.qty, to: "" }])));
+  const [pick, setPick] = useState(() => Object.fromEntries((info.items || []).filter((i) => i.can).map((i) => [i.code, { on: true, qty: i.qty, to: "", parts: [{ on: false, to: "" }, { on: false, to: "" }] }])));
   const [reason, setReason] = useState(info.reasonKey || "change");
   const [note, setNote] = useState("");
   const np = !!info.npay && !ex;
   const [npEdit, setNpEdit] = useState(null); // 손님에게 보이는 글 — 안 고치면 사유에 맞는 기본 글
   const npText = npEdit ?? npRetText(reason);
   const set = (code, p) => setPick((m) => ({ ...m, [code]: { ...m[code], ...p } }));
-  const chosen = (info.items || []).filter((i) => i.can && pick[i.code]?.on);
-  const missTo = ex && chosen.some((i) => !pick[i.code].to);
+  const setPart = (code, k, p) => setPick((m) => ({ ...m, [code]: { ...m[code], parts: m[code].parts.map((x, j) => (j === k ? { ...x, ...p } : x)) } }));
+  // 12/31 1+1 두 벌이 한 줄이면 색마다 따로 고른다 — 안 고른 색은 그대로 둔 조합 옵션으로 접수(카페24는 추가금이 같은 두 벌끼리만 바꿔 준다)
+  const pairs = Object.fromEntries((info.items || []).map((i) => [i.code, ex && i.can ? exPair(i, info.variants?.[String(i.pno)]) : null]));
+  const two = (i) => !!pairs[i.code]?.two;
+  const partsOf = (i) => pick[i.code].parts.map((p, k) => ({ ...p, from: pairs[i.code].cur[k], to: p.to === "same" ? pairs[i.code].cur[k] : p.to })).filter((p) => p.on).map(({ from, to }) => ({ from, to }));
+  const toOf = (i) => (two(i) ? exCombo(pairs[i.code], pick[i.code].parts)?.code || "" : pick[i.code].to);
+  const chosen = (info.items || []).filter((i) => i.can && (two(i) ? pick[i.code].parts.some((p) => p.on) : pick[i.code]?.on));
+  const missTo = ex && chosen.some((i) => (two(i) ? pick[i.code].parts.some((p) => p.on && !p.to) : !pick[i.code].to) || !toOf(i));
   const npPart = np && chosen.length > 1 && chosen.some((i) => pick[i.code].qty !== i.qty); // 네이버는 여러 상품을 같이 접수하면 전체 수량만
   const optsOf = (i) => info.variants?.[String(i.pno)] || [];
   const toLabel = (i) => {
@@ -1444,7 +1453,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
     return optsOf(i).find((o) => o.code === to)?.label || to;
   };
   const submit = () => {
-    const lines = chosen.map((i) => `${cleanName(i.name)} ${i.option || ""} ×${pick[i.code].qty}${ex ? ` → ${toLabel(i)}` : ""}`).join("\n");
+    const lines = chosen.map((i) => `${cleanName(i.name)} ${i.option || ""} ×${pick[i.code].qty}${two(i) ? ` → ${partText(partsOf(i))}${partsOf(i).length < 2 ? " (다른 한 벌은 손님이 그대로)" : ""}` : ex ? ` → ${toLabel(i)}` : ""}`).join("\n");
     const head = ex ? "카페24에 교환 접수할까요?" : np ? "네이버페이에 반품 접수할까요?" : "카페24에 반품 접수할까요?";
     const tail = np
       ? `손님에게 보이는 글: ${npText.trim()}\n\n※ 사무실 PC가 네이버페이센터에서 이 주문을 찾아 접수해요. 우체국택배가 배송받은 주소로 자동 수거 가요.\n※ 접수만 해요 — 돈은 안 움직여요.`
@@ -1452,7 +1461,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
       ? "※ 접수만 해요. 카페24 교환엔 사유 칸이 없어서 사유는 ERP 반품·교환 칸 분류로만 남아요."
       : "※ 접수만 해요 — 돈은 안 움직여요. 수거는 [넥스트팩 수거 접수], 환불은 반품·교환 칸 [환불 처리]에서 따로 해요.";
     if (!window.confirm(`${head}\n\n주문 ${info.orderNo} · ${v.customer || "손님"}\n${lines}\n사유: ${np ? NP_RET[reason] : retLabel(reason)}\n\n${tail}`)) return;
-    onSubmit({ kind: ex ? "exchange_create" : "return_create", items: chosen.map((i) => ({ code: i.code, qty: pick[i.code].qty, to: ex && pick[i.code].to !== "same" ? pick[i.code].to : "" })), reasonKey: reason, note: note.trim(), ...(np ? { npText: npText.trim() } : {}) });
+    onSubmit({ kind: ex ? "exchange_create" : "return_create", items: chosen.map((i) => ({ code: i.code, qty: pick[i.code].qty, to: ex && toOf(i) !== "same" ? toOf(i) : "", ...(two(i) ? { parts: partsOf(i) } : {}) })), reasonKey: reason, note: note.trim(), ...(np ? { npText: npText.trim() } : {}) });
   };
   return (
     <div className="space-y-2 rounded-lg border border-stone-200 bg-white p-2.5">
@@ -1460,6 +1469,49 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
       <ul className="space-y-1.5">
         {(info.items || []).map((i) => {
           const p = pick[i.code];
+          const pair = pairs[i.code];
+          if (pair?.two)
+            return (
+              <li key={i.code} className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate">{cleanName(i.name)} · 1+1 두 벌</span>
+                  {i.qty > 1 && (
+                    <select value={p.qty} onChange={(e) => set(i.code, { qty: Number(e.target.value) })} className="rounded-md border border-stone-300 px-1 py-0.5" aria-label="몇 세트">
+                      {Array.from({ length: i.qty }, (_, k) => k + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n}세트
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <span className="text-stone-400">{i.status}</span>
+                </div>
+                <p className="text-stone-500">교환할 색만 골라요. 안 고른 색은 손님이 그대로 가지고 계세요.</p>
+                {pair.cur.map((c, k) => (
+                  <div key={k} className="flex flex-wrap items-center gap-2 pl-2">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={p.parts[k].on} onChange={(e) => setPart(i.code, k, { on: e.target.checked })} className="accent-amber-700" />
+                      <span className={p.parts[k].on ? "font-semibold text-stone-900" : ""}>
+                        {c}
+                        {pair.cur[0] === pair.cur[1] ? ` (${k ? "둘째" : "첫째"} 장)` : ""}
+                      </span>
+                    </label>
+                    {p.parts[k].on && (
+                      <select value={p.parts[k].to} onChange={(e) => setPart(i.code, k, { to: e.target.value })} aria-label={`${c} 대신 보낼 색`} className={"rounded-md border px-1 py-0.5 " + (p.parts[k].to ? "border-stone-300" : "border-amber-400 bg-amber-50")}>
+                        <option value="">바꿀 색 고르기</option>
+                        <option value="same">같은 색(불량 교환)</option>
+                        {exColors(pair, p.parts, k).map(({ c: to, row }) => (
+                          <option key={to} value={to}>
+                            {to}
+                            {row.selling ? "" : " (판매 안 함)"}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                ))}
+              </li>
+            );
           return (
             <li key={i.code} className={"flex flex-wrap items-center gap-2 " + (i.can ? "" : "text-stone-400")}>
               <label className="flex min-w-0 items-center gap-1.5">
@@ -1482,10 +1534,10 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
                       <option value="">바꿀 옵션 고르기</option>
                       <option value={i.variant || "same"}>같은 옵션(불량 교환)</option>
                       {optsOf(i)
-                        .filter((o) => o.code !== i.variant)
+                        .filter((o) => o.code !== i.variant && (!pair || o.label.endsWith(" / 선택안함"))) // 1+1 상품을 한 장만 산 줄은 한 장짜리 옵션으로만
                         .map((o) => (
                           <option key={o.code} value={o.code}>
-                            {o.label}
+                            {pair ? o.label.replace(" / 선택안함", "") : o.label}
                             {o.selling ? "" : " (판매 안 함)"}
                           </option>
                         ))}
@@ -1527,6 +1579,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
           {ex ? "이대로 교환 접수" : np ? "네이버페이에 반품 접수" : "이대로 반품 접수"}
         </button>
         {missTo && <span className="text-amber-800">바꿀 옵션을 골라 주세요</span>}
+          {ex && !chosen.length && <span className="text-amber-800">교환할 상품(색)을 골라 주세요</span>}
         {npPart && <span className="text-amber-800">네이버페이는 여러 상품을 같이 접수하면 전체 수량만 돼요 — 한 상품씩 접수해 주세요</span>}
       </div>
     </div>
@@ -1950,7 +2003,7 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
                   {/* 11/17 세원 "빈칸 넣어두고 하는 것도 불편" — AI 가 낸 채울 말 2~4개, 한 번 누르면 채워짐 */}
                   {!sentLike && (b.options || []).length > 0 && (
                     <span className="mt-1 flex flex-wrap gap-1">
-                      {b.options.map((o) => (
+                      {[...new Set(b.options.map(workdays))].map((o) => (
                         <button
                           key={o}
                           type="button"

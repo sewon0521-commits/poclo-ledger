@@ -282,6 +282,58 @@ function npHow(np) {
 
 /** 넥스트팩 반품 사유 라디오(11/24 화면) ← ERP 사유 */
 export const NP_REASONS = ["변심·상품불만족", "사이즈·색상", "불량·오염·냄새", "오배송·출고문제", "기타"];
+/**
+ * 1+1 두 벌이 한 줄인 주문에서 한 색만 — 12/31 세원 "콤비 1+1 샀는데 거기서 한색상만 변경하고 싶다는거니까 하나만 고를 수 있게 만들어줘"
+ * 카페24는 '아이보리 / 인디핑크'를 옵션 하나로 보고, 넥스트팩은 색마다 따로 한 장씩 본다. 실제로 나가는 옷은 넥스트팩에서 고른 것.
+ */
+const NO_PAIR = "선택안함";
+const SIZE_LIKE = /^(?:(?:기본|롱|숏)?\s*(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|F|FREE|프리|\d{1,3}호?)|기본|롱|숏|기모\s*[OX]?|기모\s*(?:있음|없음)|누빔|기본안감)$/i;
+/** '아이보리, 핑크' → ['아이보리', '핑크'] · 한 장(선택안함)이나 사이즈 옵션('블랙, M')이면 [] */
+export function pairColors(o) {
+  const v = String(o || "").split(",").map((x) => x.trim()).filter(Boolean);
+  return v.length === 2 && !v.some((x) => x === NO_PAIR || SIZE_LIKE.test(x)) ? v : [];
+}
+/** 교환 접수 칸 — 그 상품 옵션 목록(라벨 '색 / 색')으로 1+1 인지, 지금 두 벌인지. 1+1 이 아니면 null */
+export function exPair(item, opts) {
+  const rows = (opts || []).map((o) => ({ ...o, v: String(o.label || "").split(" / ") })).filter((o) => o.v.length === 2);
+  if (!rows.some((r) => r.v[1] === NO_PAIR)) return null;
+  const cur = rows.find((r) => r.code === item.variant)?.v;
+  return cur ? { rows, cur, two: cur[1] !== NO_PAIR } : null;
+}
+/** 고른 색만 바꾼 뒤의 조합 옵션(못 찾으면 undefined) — parts[k] = {on, to}, to 가 비었거나 'same' 이면 그 색 그대로 */
+export const exCombo = (pair, parts) => {
+  const want = pair.cur.map((c, k) => (parts?.[k]?.on && parts[k].to && parts[k].to !== "same" ? parts[k].to : c));
+  return pair.rows.find((r) => r.v[0] === want[0] && r.v[1] === want[1]);
+};
+/** k 번째 색 대신 고를 수 있는 색들 — 다른 한 벌은 지금 고른 대로 둔 조합이 카페24 옵션에 있는 것만(두 벌은 추가금이 같은 두 벌끼리만 바뀜) */
+export const exColors = (pair, parts, k) =>
+  pair.rows
+    .filter((r) => r.v[1] !== NO_PAIR && r.v[k] !== pair.cur[k])
+    .map((r) => r.v[k])
+    .filter((c, i, a) => a.indexOf(c) === i)
+    .map((c) => ({ c, row: exCombo(pair, [0, 1].map((j) => (j === k ? { on: true, to: c } : parts?.[j]))) }))
+    .filter((x) => x.row);
+
+/** 수거 신청 칸 — 상품 줄을 넥스트팩처럼 색마다 나눈다. 같은 색 두 장은 넥스트팩에서도 한 줄(2장)이라 안 나눔. ex = 교환 접수 때 고른 색(returns_marks[줄].ex) */
+export function pickRows(x, ex) {
+  return (x.items || []).map((it) => {
+    const c = pairColors(it.o);
+    if (c.length < 2) return { it, colors: [], on: [true] };
+    if (c[0] === c[1]) return { it, colors: [], on: [true], same: true };
+    if (x.kind !== "E") return { it, colors: c, on: [true, true] };
+    const from = (ex || []).find((e) => pairColors(e.o).join() === c.join())?.from; // 접수 때 고른 색을 모르면 안 고른 채로 둔다 — 멀쩡한 한 벌까지 새로 나가지 않게
+    return { it, colors: c, on: c.map((k) => !!from?.includes(k)) };
+  });
+}
+/** 고른 것 → 넥스트팩 일감 상품. 색 하나만이면 o = 그 색, full = 주문 줄의 원래 옵션 글 */
+export const pickItems = (rows, kind) =>
+  rows.flatMap(({ it, colors, on }) => {
+    const base = { n: it.n, o: it.o, q: it.q };
+    if (!colors.length) return on[0] ? [base] : [];
+    const sel = colors.filter((_, k) => on[k]);
+    return kind !== "exchange" && sel.length === colors.length ? [base] : sel.map((c) => ({ ...base, o: c, full: it.o }));
+  });
+
 export const npReasonOf = (x) => (x.cls === "defect" ? "불량·오염·냄새" : x.cls === "wrong" ? "오배송·출고문제" : x.grp === "사이즈·핏" ? "사이즈·색상" : "변심·상품불만족");
 
 const BANK = /cash|tcash|icash/; // 무통장입금 · 계좌이체 · 가상계좌

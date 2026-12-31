@@ -19,7 +19,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { readProduct } from "./_product.js";
 import { costOf } from "./_cost.js";
 import { wellFormed } from "./_text.js";
-import { DEFAULT_GUIDE } from "../src/lib/cs.js";
+import { DEFAULT_GUIDE, workdays } from "../src/lib/cs.js";
 
 export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 120 };
 
@@ -112,7 +112,7 @@ ${String(guide).slice(0, 6000)}
 function examplesText(xs) {
   if (!Array.isArray(xs) || !xs.length) return "";
   const NL = String.fromCharCode(10);
-  const out = xs.slice(0, 3).map((x, i) => [`예시 ${i + 1}${x.type ? ` (${x.type})` : ""}`, "AI 초안:", String(x.before || "").slice(0, 700), "세원이 고쳐서 보낸 글:", String(x.after || "").slice(0, 700)].join(NL));
+  const out = xs.slice(0, 3).map((x, i) => [`예시 ${i + 1}${x.type ? ` (${x.type})` : ""}`, "AI 초안:", String(x.before || "").slice(0, 700), "세원이 고쳐서 보낸 글:", workdays(x.after).slice(0, 700)].join(NL));
   return ["", "--- 세원이 예전에 고친 예 — 고친 글의 말투·길이·내용 방향을 따를 것(사실은 이번 문의 것만) ---", out.join(NL + NL)].join(NL);
 }
 
@@ -120,7 +120,7 @@ function examplesText(xs) {
 function voiceText(xs) {
   if (!Array.isArray(xs) || !xs.length) return "";
   const NL = String.fromCharCode(10);
-  const out = xs.slice(0, 10).map((v) => `${v.ctx ? `손님: ${String(v.ctx).slice(0, 120)}${NL}` : ""}우리: ${String(v.text || "").slice(0, 280)}`);
+  const out = xs.slice(0, 10).map((v) => `${v.ctx ? `손님: ${String(v.ctx).slice(0, 120)}${NL}` : ""}우리: ${workdays(v.text).slice(0, 280)}`);
   return ["", "--- 세원·지원이 실제로 보낸 말 — 이 말투·길이·부호(..!! · ㅠㅠ · ㅎㅎ)를 따라 쓸 것(내용·사실은 이번 문의 것만) ---", out.join(NL + NL)].join(NL);
 }
 
@@ -128,7 +128,7 @@ function voiceText(xs) {
 function answersText(xs) {
   if (!Array.isArray(xs) || !xs.length) return "";
   const NL = String.fromCharCode(10);
-  const out = xs.slice(0, 5).map((r) => [`[${r.at || ""} ${r.product || ""}${r.type ? ` · ${r.type}` : ""}]`, r.q ? `손님: ${String(r.q).slice(0, 200)}` : "", `우리가 보낸 답: ${String(r.a || "").slice(0, 600)}`].filter(Boolean).join(NL));
+  const out = xs.slice(0, 5).map((r) => [`[${r.at || ""} ${r.product || ""}${r.type ? ` · ${r.type}` : ""}]`, r.q ? `손님: ${String(r.q).slice(0, 200)}` : "", `우리가 보낸 답: ${workdays(r.a).slice(0, 600)}`].filter(Boolean).join(NL));
   return ["", "--- 같은 상품에 전에 보낸 답 — 상품 사실(실측·늘어남·소재·두께·비침 등)은 그대로 다시 써도 됨(빈칸 대신). 날짜·재고·주문 상태는 옛날 것이라 쓰지 말 것 ---", out.join(NL + NL)].join(NL);
 }
 
@@ -259,6 +259,11 @@ ${String(body.stock).slice(0, 1500)}` : "",
     if (r.stop_reason === "refusal") return fail(res, 422, "refusal", "이 문의로는 초안을 만들지 못했어요. 직접 써 주세요.");
     if (!r.parsed_output) return fail(res, 422, "unreadable", "초안이 잘렸어요. 다시 만들어 주세요.");
     const out = r.parsed_output;
+    // 12/31 세원 "1~2일 안에 → 영업일 기준 1~3일 안에" — 대화 속 우리 옛 말을 따라 써도 여기서 맞춘다(세원이 '1~2일'이라고 고쳐 달라고 한 때만 그대로)
+    if (!/1\s*일?\s*[~-]\s*2\s*일/.test(String(body.instruct || ""))) {
+      out.draft = workdays(out.draft);
+      out.blanks = (out.blanks || []).map((b) => ({ ...b, key: workdays(b?.key), options: (b?.options || []).map(workdays) }));
+    }
     if (body.channel === "cafe24_review") Object.assign(out, { type: "후기", closing: false }); // 후기는 마무리 인사 카드로 안 감
     // '[1+1]' · '[MD추천]' 같은 상품명 머리말은 빈칸이 아니다(11/10 강다인 초안에서 [1+1] 이 빈칸으로 잡혀 보내기가 막힘)
     const notBlank = (m) => /^\[[\d+\s]+\]$/.test(m) || /추천|할인|얼리윈터|BEST|NEW/i.test(m);

@@ -5,7 +5,7 @@ import { costText } from "../lib/smsCost";
 import { orderAdminUrl, when } from "../lib/cs";
 import { todayStr } from "../lib/orderTrack";
 import { newId } from "../lib/id";
-import { c24JobsByReturn, C24_CS, refundQueue, returnRows, returnSummary, exchStock, draftOf, draftBlank, draftBlanks, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npFail, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
+import { pickItems, pickRows, c24JobsByReturn, C24_CS, refundQueue, returnRows, returnSummary, exchStock, draftOf, draftBlank, draftBlanks, smsDraft, SMS_KINDS, rateOf, pct, won, md, shortName, naverLabel, reasonParts, jobsByReturn, npFail, npReasonOf, NP_REASONS, KIND, KIND_TONE, CLS, STAGE_LABEL, STALE, DONE_KEEP } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -269,7 +269,7 @@ export default function ReturnsBoard({ online }) {
       )}
       {batch && <RefundBatchSheet rows={batch} onClose={() => setBatch(null)} onGo={goBatch} />}
       {acceptOf && <AcceptSheet x={acceptOf} onClose={() => setAcceptOf(null)} onGo={(cs) => queueC24(acceptOf, "accept", { cs }).then(() => setAcceptOf(null))} />}
-      {pickOf && <PickupSheet x={pickOf} live={npLive} onClose={() => setPickOf(null)} onGo={(f) => queuePickup(pickOf, f).then(() => setPickOf(null))} />}
+      {pickOf && <PickupSheet x={pickOf} live={npLive} ex={marks[pickOf.id]?.ex} exPc={(D.cs_worker?.caps || []).includes("exPart")} onClose={() => setPickOf(null)} onGo={(f) => queuePickup(pickOf, f).then(() => setPickOf(null))} />}
     </section>
   );
 }
@@ -961,15 +961,18 @@ function AcceptSheet({ x, onClose, onGo }) {
 }
 
 /** 넥스트팩 수거 접수 — 넥스트팩 '반품 교환 신청' 칸 그대로(종류 · 상품 · 반품 사유 · 메모). 수거지·연락처·상자·수거일은 넥스트팩이 주문으로 채운다 */
-function PickupSheet({ x, live, onClose, onGo }) {
+function PickupSheet({ x, live, ex, exPc, onClose, onGo }) {
   const [kind, setKind] = useState(x.kind === "E" ? "exchange" : "return");
-  const [picked, setPicked] = useState(() => x.items.map(() => true));
+  const [rows, setRows] = useState(() => pickRows(x, ex)); // 12/31 1+1 두 벌은 색마다 따로 고른다
+  const flip = (i, k) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, on: r.on.map((v, m) => (m === k ? !v : v)) } : r)));
   const [reason, setReason] = useState(() => npReasonOf(x));
   // 보내는 때 — 변심은 손님 안내 글대로 받은 뒤(후교환), 불량·오배송은 새 옷 먼저(선교환). 바꿀 수 있음(12/29)
   const [swap, setSwap] = useState(() => (x.cls === "change" ? "후교환" : "선교환"));
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
-  const items = x.items.filter((_, i) => picked[i]).map((it) => ({ n: it.n, o: it.o, q: it.q }));
+  const items = pickItems(rows, kind);
+  const oldPc = !exPc && items.some((i) => i.full);
+  const noColor = kind === "exchange" && rows.some((r) => r.colors.length && !r.on.some(Boolean));
   return (
     <Sheet onClose={onClose}>
       <SheetHead title={`넥스트팩 수거 접수 · ${x.name || "손님"}`} onClose={onClose} />
@@ -998,17 +1001,26 @@ function PickupSheet({ x, live, onClose, onGo }) {
         <div>
           <p className="mb-1 text-xs font-semibold text-stone-700">상품</p>
           <ul className="space-y-1">
-            {x.items.map((it, i) => (
-              <li key={i}>
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={picked[i]} onChange={() => setPicked((p) => p.map((v, k) => (k === i ? !v : v)))} />
-                  <span className="min-w-0 truncate">{shortName(it.n)}</span>
-                  {it.o && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{it.o}</span>}
-                  <span className="text-xs text-stone-500">{it.q}장</span>
-                </label>
-              </li>
-            ))}
+            {rows.flatMap(({ it, colors, on }, i) =>
+              (colors.length ? colors : [it.o]).map((o, k) => (
+                <li key={`${i}-${k}`}>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={on[k]} onChange={() => flip(i, k)} />
+                    <span className="min-w-0 truncate">{shortName(it.n)}</span>
+                    {o && <span className="rounded bg-stone-800 px-1.5 py-px text-[11px] font-semibold text-white">{o}</span>}
+                    <span className="text-xs text-stone-500">{it.q}장</span>
+                  </label>
+                </li>
+              )),
+            )}
           </ul>
+          {rows.some((r) => r.colors.length) && (
+            <p className={"mt-1.5 text-xs " + (noColor ? "font-semibold text-amber-800" : "text-stone-500")}>
+              {noColor ? "1+1 두 벌이에요 — 교환할 색만 골라 주세요." : "1+1 두 벌은 색마다 따로 골라요. 안 고른 색은 손님이 그대로 가지고 계세요."}
+            </p>
+          )}
+          {rows.some((r) => r.same) && <p className="mt-1.5 text-xs text-stone-500">같은 색 두 장은 여기서 한 장만 나눌 수 없어요 — 한 장만이면 넥스트팩에서 직접 신청해 주세요.</p>}
+          {oldPc && <p className="mt-1.5 text-xs font-semibold text-amber-800">사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 한 색만 신청할 수 있어요.</p>}
         </div>
         {kind === "exchange" && (
           <div>
@@ -1023,7 +1035,7 @@ function PickupSheet({ x, live, onClose, onGo }) {
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-xs text-stone-500">보낼 상품은 카페24 교환 접수에 적힌 것 그대로 골라요. 교환 접수가 없거나, 다른 상품·1+1 두 벌이면 신청하지 않고 알려 드려요.</p>
+            <p className="mt-1.5 text-xs text-stone-500">보낼 상품은 카페24 교환 접수에 적힌 것 그대로 골라요. 교환 접수가 없거나, 다른 상품·같은 색 두 장이면 신청하지 않고 알려 드려요.</p>
           </div>
         )}
         <div>
@@ -1048,7 +1060,7 @@ function PickupSheet({ x, live, onClose, onGo }) {
         </button>
         <button
           type="button"
-          disabled={busy || !items.length}
+          disabled={busy || !items.length || oldPc || noColor}
           onClick={async () => {
             setBusy(true);
             await onGo({ kind, items, reason, memo: memo.trim(), ...(kind === "exchange" ? { swap } : {}) });
