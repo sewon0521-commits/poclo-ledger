@@ -1,6 +1,7 @@
 /**
  * 촬영 › 사진 셀렉 (2027-01-01) — 폰에서 촬영 원본을 넘겨 보며 별로 고르고 [A컷에 넣기]. 저장·PC 잇기는 lib/photoPick.js 머리말.
  * 세원: "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??" (PC 는 바탕화면 '사진 셀렉', 별은 서로 이어진다)
+ * [A컷 한번에 넣기]·[이보토에 넣기] = PhotoPickBulk (1/1 세원 "erp 사진셀렉 칸에도 A컷 한번에 넣기. 이보토 넣기 버튼")
  * 첫 화면 = 드랍 보드 순서(1/1 세원 "사진 셀렉에서 드랍보드 순서대로 만들어줘"), 위 단추로 촬영일별로도 본다. 보드에서 옮기면 여기도 따라 바뀐다.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -8,8 +9,8 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Star, X } from "lucide-react";
 import { EMPTY, KEY as BOARD_KEY, todayYmd } from "../lib/dropBoard";
 import { loadKey, md, onSettingsChange, watchKeys } from "../lib/shoot";
-import { newId } from "../lib/id";
-import { DAYS_KEY, NO_DAYS, bare, bigOf, byDrop, docKey, openMarks, sendLeft, signUrls, smallOf, starred, urlOf } from "../lib/photoPick";
+import { DAYS_KEY, NO_DAYS, bare, bigOf, byDrop, docKey, openMarks, request, sendLeft, signUrls, smallOf, starred, urlOf, waiting } from "../lib/photoPick";
+import PhotoPickBulk from "./PhotoPickBulk";
 import { Sheet, SheetHead } from "./ShootBits";
 import { Empty } from "./ui";
 
@@ -59,6 +60,7 @@ export default function PhotoPickPage({ online }) {
   const [board, setBoard] = useState(EMPTY);
   const [day, setDay] = useState(""); // "" = 드랍 순서
   const [open, setOpen] = useState(null); // {id, date, day}
+  const [bulk, setBulk] = useState(""); // "put" | "evo"
   const [mine, setMine] = useState({}); // 방금 고르고 나온 코디의 별 수 — PC 가 새로 적기 전까지
 
   const read = useCallback(
@@ -98,12 +100,15 @@ export default function PhotoPickPage({ online }) {
 
   if (!days) return <Empty title={bad ? "목록을 못 읽었어요" : "불러오는 중"} hint={bad ? "인터넷을 확인하고 새로고침해 주세요" : ""} />;
   if (!days.length) return <Empty title="고를 촬영본이 아직 없어요" hint="사무실 PC에 촬영본 폴더가 생기면 여기에 저절로 올라와요" />;
+  const all = byDrop(days, board, todayYmd()).flatMap((x) => x.list);
+  const toPut = all.filter((c) => c.left > 0 || (mine[c.id] ?? c.stars) !== c.stars);
+  const toEvo = all.filter((c) => c.evo > 0);
   const shown = open && days.find((d) => d.id === open.day)?.codis.find((c) => c.id === open.id);
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-xl font-bold text-stone-900">사진 셀렉</h2>
-        {[["", "드랍 순서"], ...days.map((d) => [d.id, `${md(d.date)} 촬영`])].map(([id, t]) => {
+        {[["", "드랍 순서"], ...days.filter((d) => !d.old).map((d) => [d.id, `${md(d.date)} 촬영`])].map(([id, t]) => {
           const on = id === (cur ? cur.id : "");
           return (
             <button key={id} type="button" aria-pressed={on} onClick={() => setDay(id)} className={"min-h-11 rounded-full border px-4 text-sm font-semibold " + (on ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300 bg-white text-stone-600")}>
@@ -112,12 +117,23 @@ export default function PhotoPickPage({ online }) {
           );
         })}
       </div>
+      <div className="mb-5 grid grid-cols-2 gap-2 sm:flex">
+        {[
+          ["put", "A컷 한번에 넣기", toPut.length],
+          ["evo", "이보토에 넣기", toEvo.length],
+        ].map(([k, t, n]) => (
+          <button key={k} type="button" onClick={() => setBulk(k)} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 text-sm font-bold text-stone-900 hover:border-stone-500">
+            {t}
+            {n > 0 && <span className="rounded-full bg-rose-700 px-2 py-0.5 text-xs text-white tabular-nums">{n}</span>}
+          </button>
+        ))}
+      </div>
       {groups.map(({ key, title, list, away }) => {
         return (
           <div key={key} className="mb-6" data-pick-group={key}>
             <h3 className={"mb-2 font-semibold " + (cur ? "text-sm text-stone-500" : "text-base text-stone-900")}>
               {title} {(cur || key === "rest") && list.length}
-              {away.length > 0 && <span className="ml-2 text-[13px] font-normal text-stone-500">{away.join("·")}번 코디는 최근 촬영본에 없어요</span>}
+              {away.length > 0 && <span className="ml-2 text-[13px] font-normal text-stone-500">{away.join("·")}번 코디는 촬영 사진이 아직 없어요</span>}
             </h3>
             <ul className="grid gap-2 sm:grid-cols-2">
               {list.map((c) => {
@@ -137,6 +153,7 @@ export default function PhotoPickPage({ online }) {
                           {c.ready < c.n ? <span>사진 올리는 중 {c.ready}/{c.n}</span> : <span>사진 {c.n}장</span>}
                           {stars > 0 && <span className="font-semibold text-amber-700">★ {stars}장</span>}
                           {c.acut > 0 && <span className="font-semibold text-emerald-700">A컷 {c.acut}장</span>}
+                          {c.acut > 0 && c.evo === 0 && <span>이보토에 있음</span>}
                         </span>
                       </span>
                     </button>
@@ -147,7 +164,8 @@ export default function PhotoPickPage({ online }) {
           </div>
         );
       })}
-      {shown && <Work key={open.id} codi={{ ...open, name: shown.name, ready: shown.ready, acut: shown.acut }} online={online} onClose={(n) => (n != null && setMine((v) => ({ ...v, [open.id]: n })), setOpen(null))} />}
+      {shown && <Work key={open.id} codi={{ ...open, name: shown.name, ready: shown.ready, acut: shown.acut, evo: shown.evo }} online={online} onClose={(n) => (n != null && setMine((v) => ({ ...v, [open.id]: n })), setOpen(null))} />}
+      {bulk && <PhotoPickBulk kind={bulk} list={bulk === "put" ? toPut : toEvo} by={who()} online={online} onClose={() => setBulk("")} />}
     </section>
   );
 }
@@ -170,10 +188,11 @@ const Cell = memo(function Cell({ i, f, src, on, inA, onOpen, onStar }) {
 
 function Work({ codi, online, onClose }) {
   const [doc, setDoc] = useState(null);
-  const [mk, setMk] = useState({ m: null, put: null, state: "ok" });
+  const [mk, setMk] = useState({ m: null, put: null, evo: null, state: "ok" });
   const [only, setOnly] = useState(null); // ★ 고른 것만 볼 때의 이름들(누른 순간의 것 — 별을 빼도 그 자리에 남게)
   const [at, setAt] = useState(null);
   const [asking, setAsking] = useState(false);
+  const [evoOpen, setEvoOpen] = useState(false);
   const [say, setSay] = useState("");
   const marks = useRef(null);
   const key = docKey(codi);
@@ -212,7 +231,7 @@ function Work({ codi, online, onClose }) {
 
   const ready = doc && mk.m;
   const put = mk.put;
-  const busy = put && (put.state === "ask" || put.state === "doing");
+  const busy = waiting(put);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     setSlow(false);
@@ -265,13 +284,21 @@ function Work({ codi, online, onClose }) {
                 {line}
               </p>
             )}
-            <button type="button" disabled={busy || (!stars.size && !inA.size)} onClick={() => (setSay(""), setAsking(true))} className="min-h-12 w-full rounded-xl bg-rose-700 text-base font-bold text-white hover:bg-rose-800 disabled:bg-stone-200 disabled:text-stone-400">
-              {busy ? "넣는 중" : `A컷에 넣기 ${stars.size}장`}
-            </button>
+            <div className="flex gap-2">
+              {inA.size > 0 && codi.evo != null && (
+                <button type="button" disabled={!codi.evo || waiting(mk.evo)} onClick={() => setEvoOpen(true)} className="min-h-12 shrink-0 rounded-xl border border-stone-300 bg-white px-4 text-sm font-bold text-stone-900 disabled:border-stone-200 disabled:text-stone-400">
+                  {waiting(mk.evo) ? "이보토에 넣는 중" : codi.evo ? "이보토에 넣기" : "이보토에 있음"}
+                </button>
+              )}
+              <button type="button" disabled={busy || (!stars.size && !inA.size)} onClick={() => (setSay(""), setAsking(true))} className="min-h-12 flex-1 rounded-xl bg-rose-700 text-base font-bold text-white hover:bg-rose-800 disabled:bg-stone-200 disabled:text-stone-400">
+                {busy ? "넣는 중" : `A컷에 넣기 ${stars.size}장`}
+              </button>
+            </div>
           </footer>
         </>
       )}
       {at != null && list.length > 0 && <Viewer codi={codi} list={list} start={Math.min(at, list.length - 1)} stars={stars} inA={inA} online={online} onStar={star} onClose={() => setAt(null)} />}
+      {evoOpen && <PhotoPickBulk kind="evo" list={[codi]} by={who()} online={online} onClose={() => setEvoOpen(false)} />}
       {asking && (
         <Sheet onClose={() => setAsking(false)}>
           <SheetHead title="A컷 폴더에 넣기" onClose={() => setAsking(false)} />
@@ -290,7 +317,7 @@ function Work({ codi, online, onClose }) {
               type="button"
               onClick={() => {
                 setAsking(false);
-                marks.current.ask({ id: newId("p"), state: "ask", at: new Date().toISOString(), by: who(), n: stars.size }).catch((e) => setSay(e.message || "보내지 못했어요. 다시 눌러 주세요"));
+                marks.current.ask(request(who(), stars.size)).catch((e) => setSay(e.message || "보내지 못했어요. 다시 눌러 주세요"));
               }}
               className="min-h-12 rounded-xl bg-rose-700 font-bold text-white hover:bg-rose-800"
             >

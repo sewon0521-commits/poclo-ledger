@@ -1,13 +1,16 @@
 // 촬영 › 사진 셀렉 (2027-01-01) — 세원: "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??"
 //
 // 사무실 PC(poclo-cafe24/photo_sync.py)가 촬영본 사진을 작게 줄여 보관함(reels 버킷 pick/<날짜>/<이름>_t·_b.jpg)에 올리고 목록을 적는다.
-//   pick_days                {items:[{id:'261230', date, codis:[{id, g, name, n, ready, videos, stars, acut, cover, dc}]}]}   PC 만 씀 (dc = 신상 관리 코디 번호)
+//   pick_days                {items:[{id:'261230', date, codis:[{id, g, name, n, ready, videos, stars, acut, left, evo, cover, dc}], old}]}   PC 만 씀
+//                            dc = 신상 관리 코디 번호 · left = 별과 A컷이 다른 장수 · evo = A컷 중 이보토에 없는 장수 · old = 예전 촬영본(드랍 날이 잡힌 코디만)
 //   pick_<코디>_<날짜>       {name, files:[[파일 이름, 보관 이름]], a:[A컷 폴더에 있는 파일 이름]}                          PC 만 씀
-//   pickm_<코디>_<날짜>      {m:{파일 이름:[1|0, 시각]}, put:{id, state:'ask'|'doing'|'done'|'fail', …}}                    폰·PC 같이 씀
+//   pickm_<코디>_<날짜>      {m:{파일 이름:[1|0, 시각]}, put:{id, state:'ask'|'doing'|'done'|'fail', …}, evo:{같은 꼴}}     폰·PC 같이 씀
 // 별은 사진마다 마지막에 누른 것이 이긴다. PC 의 '사진 셀렉' 창에서 준 별도 여기로 온다.
+// 이보토에 넣기(evo)도 사람이 누를 때만 — 사무실 PC 에서 이보토 창이 앞으로 뜬다 (1/1 세원 "다른 일을 하고있을 때 이보토가 계속 켜지넹")
 // ⛔ A컷 폴더에 복사하는 건 사람이 [A컷에 넣기]를 눌렀을 때 PC 가 한다. 원본은 옮기거나 지우지 않는다.
 import { isRemote, supabase } from "./supabase";
 import { dayLabel, normBoard } from "./dropBoard";
+import { newId } from "./id";
 import { changeKey, loadKey, onSettingsChange, watchKeys } from "./shoot";
 
 export const DAYS_KEY = "pick_days";
@@ -29,15 +32,15 @@ export const newer = (a, b) => {
 /**
  * 드랍 보드 순서로 묶기 (1/1 세원 "사진 셀렉에서 드랍보드 순서대로 만들어줘") → [{key, title, list:[{…코디, day, date, no}], away:[번호]}]
  * 가까운 드랍 날짜부터, 날짜 안은 보드 위 → 아래 그대로(no = 보드에서 몇 번째). 날짜 없는 코디 → 지난 드랍 순으로 아래에.
- * away = 보드엔 있는데 여기 사진이 없는 번호(예전에 찍어 이미 골랐거나 아직 안 찍은 코디)
+ * away = 보드엔 있는데 여기 사진이 없는 번호(아직 안 찍은 코디)
  */
 export function byDrop(days, board, today) {
   const b = normBoard(board);
   const all = days.flatMap((d) => d.codis.map((c) => ({ ...c, day: d.id, date: d.date })));
-  const of = (ids) => ids.map((id, i) => all.filter((c) => c.dc === id).map((c) => ({ ...c, no: i + 1 })));
+  const of = (ids, drop) => ids.map((id, i) => all.filter((c) => c.dc === id).map((c) => ({ ...c, no: i + 1, drop })));
   const drops = b.days
     .map((d) => {
-      const hit = of(d.codis);
+      const hit = of(d.codis, d.date);
       return { key: d.date, title: dayLabel(d.date), list: hit.flat(), away: hit.flatMap((x, i) => (x.length ? [] : [i + 1])) };
     })
     .filter((d) => d.list.length);
@@ -51,6 +54,11 @@ export function byDrop(days, board, today) {
     ...drops.filter((d) => d.key < today).reverse().map((d) => ({ ...d, title: `지난 드랍 ${d.title}` })),
   ];
 }
+
+// ───────────── 사무실 PC 에 부탁 — kind = 'put'(A컷에 넣기) | 'evo'(이보토에 넣기)
+export const request = (by, n) => ({ id: newId("p"), state: "ask", at: new Date().toISOString(), by, n });
+export const askFor = (codi, online, kind, req) => changeKey(markKey(codi), online, (v) => ({ ...v, [kind]: req }), { m: {} });
+export const waiting = (r) => r?.state === "ask" || r?.state === "doing";
 
 // ───────────── 사진 주소 — 4시간짜리라 3시간 반까지 다시 쓴다
 const URLS = new Map(); // 보관 이름 → [주소, 받은 시각]
@@ -99,7 +107,7 @@ export function openMarks(codi, online, on) {
   let job = null;
   let closed = false;
   let state = "ok";
-  const tell = () => !closed && on({ m: newer(server.m, left), put: server.put || null, state });
+  const tell = () => !closed && on({ m: newer(server.m, left), put: server.put || null, evo: server.evo || null, state });
   const read = async () => {
     server = await loadKey(key, online, empty);
     tell();
