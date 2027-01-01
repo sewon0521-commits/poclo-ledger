@@ -21,6 +21,14 @@ export const docKey = (c) => `pick_${c.id}_${c.date}`;
 export const markKey = (c) => `pickm_${c.id}_${c.date}`;
 export const smallOf = (c, h) => `pick/${c.day}/${h}_t.jpg`;
 export const bigOf = (c, h) => `pick/${c.day}/${h}_b.jpg`;
+/** 누가 눌렀나 — 업무일지에서 고른 사람 */
+export const who = () => {
+  try {
+    return { sewon: "세원", jiwon: "지원" }[localStorage.getItem("poclo_journal_me")] || "";
+  } catch {
+    return "";
+  }
+};
 export const bare = (n) => String(n || "").replace(/\.[^.]+$/, "");
 
 export const starred = (m) => new Set(Object.keys(m || {}).filter((n) => m[n]?.[0]));

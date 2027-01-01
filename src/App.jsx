@@ -48,6 +48,7 @@ import SubsPage from "./components/SubsPage";
 import SettlePage from "./components/SettlePage";
 import ConfirmPage from "./components/ConfirmPage";
 import PhotoPickPage from "./components/PhotoPickPage";
+import PhotoSortPage from "./components/PhotoSortPage";
 import { useConfirm } from "./lib/useConfirm";
 import ManualPage from "./components/ManualPage";
 import EventsPage from "./components/EventsPage";
@@ -93,11 +94,11 @@ export default function App() {
   // 11/11 사무실 PC 의 CS 알림(poclo-cafe24/pc_notify.py)을 누르면 …/#cs 로 열린다 → 바로 CS 관리(11/30부터 큰 갈래)
   // 12/2 밤 자동 발주 알림(poclo-cafe24/ez_order.py)은 …/#so → SO+ 발주 변환
   // 12/23 …/#confirm 은 오늘 볼 것
-  const HASH_PAGE = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm", "#pick": "photoPick" };
+  const HASH_PAGE = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm", "#pick": "photoPick", "#sort": "photoSort" };
   const [page, setPage] = useState(() => HASH_PAGE[window.location.hash] || "home");
   useEffect(() => {
     const toCs = () => {
-      const to = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm", "#pick": "photoPick" }[window.location.hash];
+      const to = { "#cs": "cs", "#so": "soOrder", "#confirm": "confirm", "#pick": "photoPick", "#sort": "photoSort" }[window.location.hash];
       if (!to) return;
       setPage(to);
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -566,9 +567,11 @@ pg === "home" ? (
               ) : pg === "settle" ? (
                 <SettlePage online={L.mode === "remote" && !!L.session} onPage={go} />
               ) : pg === "confirm" ? (
-                <ConfirmPage q={CQ} />
+                <ConfirmPage q={CQ} onPage={go} />
               ) : pg === "photoPick" ? (
                 <PhotoPickPage online={L.mode === "remote" && !!L.session} />
+              ) : pg === "photoSort" ? (
+                <PhotoSortPage online={L.mode === "remote" && !!L.session} />
               ) : pg === "subs" ? (
                 <SubsPage online={L.mode === "remote" && !!L.session} />
               ) : pg === "journal" ? (

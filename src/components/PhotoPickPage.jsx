@@ -10,8 +10,10 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Star, X } from "lucide-react";
 import { EMPTY, KEY as BOARD_KEY, todayYmd } from "../lib/dropBoard";
 import { loadKey, md, onSettingsChange, watchKeys } from "../lib/shoot";
-import { DAYS_KEY, NO_DAYS, bare, bigOf, byDrop, docKey, openMarks, outLeft, request, sendLeft, signUrls, smallOf, starred, urlOf, waiting } from "../lib/photoPick";
+import { DAYS_KEY, NO_DAYS, bare, bigOf, byDrop, docKey, openMarks, outLeft, request, sendLeft, smallOf, starred, urlOf, waiting, who } from "../lib/photoPick";
+import { useUrls } from "../lib/usePhotoUrls";
 import PhotoPickBulk from "./PhotoPickBulk";
+import PhotoSlide from "./PhotoSlide";
 import { Sheet, SheetHead } from "./ShootBits";
 import { Empty } from "./ui";
 
@@ -20,41 +22,6 @@ const GROUPS = [
   ["2. 업데이트 예정", "업데이트 예정"],
   ["1. 완료", "완료"],
 ];
-const who = () => {
-  try {
-    return { sewon: "세원", jiwon: "지원" }[localStorage.getItem("poclo_journal_me")] || "";
-  } catch {
-    return "";
-  }
-};
-
-/** 보관 이름들의 주소를 받아 두고, 오면 다시 그린다 */
-function useUrls(keys, online, chunk = 200) {
-  const [, tick] = useState(0);
-  const sig = keys.length ? `${keys.length}|${keys[0]}|${keys[keys.length - 1]}` : "";
-  useEffect(() => {
-    let stop = false;
-    (async () => {
-      for (let i = 0; i < keys.length && !stop; i += chunk) {
-        const part = keys.slice(i, i + chunk);
-        if (part.every(urlOf)) continue;
-        for (let n = 0; n < 4 && !stop; n++) {
-          try {
-            await signUrls(part, online);
-            break;
-          } catch {
-            await new Promise((r) => setTimeout(r, 1500 * (n + 1)));
-          }
-        }
-        if (!stop) tick((x) => x + 1);
-      }
-    })();
-    return () => {
-      stop = true;
-    };
-  }, [sig, online]); // eslint-disable-line react-hooks/exhaustive-deps
-}
-
 export default function PhotoPickPage({ online }) {
   const [days, setDays] = useState(null);
   const [bad, setBad] = useState(false);
@@ -431,7 +398,7 @@ function Viewer({ codi, list, start, stars, inA, online, onStar, onClose }) {
         >
           {list.map((x, i) => (
             <div key={x.n} onClick={tap} className="relative h-full w-full shrink-0 snap-center snap-always cursor-zoom-in">
-              {Math.abs(i - at) <= 2 && <Slide small={urlOf(smallOf(codi, x.h))} big={urlOf(bigOf(codi, x.h))} name={bare(x.n)} />}
+              {Math.abs(i - at) <= 2 && <PhotoSlide small={urlOf(smallOf(codi, x.h))} big={urlOf(bigOf(codi, x.h))} name={bare(x.n)} />}
             </div>
           ))}
         </div>
@@ -453,15 +420,5 @@ function Viewer({ codi, list, start, stars, inA, online, onStar, onClose }) {
         </button>
       </div>
     </div>
-  );
-}
-
-function Slide({ small, big, name }) {
-  const [ok, setOk] = useState(false);
-  return (
-    <>
-      {small && !ok && <img src={small} alt="" className="absolute inset-0 h-full w-full object-contain" />}
-      {big && <img src={big} alt={name} draggable={false} onLoad={() => setOk(true)} className={"absolute inset-0 h-full w-full object-contain " + (ok ? "" : "opacity-0")} />}
-    </>
   );
 }

@@ -4,8 +4,10 @@
  * ⛔ 여기서 카페24·인스타에 올리는 일은 없다(답을 적기만). 전체 OK 단추도 만들지 않는다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Eye, Film, Maximize2, Play, Undo2 } from "lucide-react";
-import { photoUrls, FIELD } from "../lib/shoot";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, Film, Maximize2, Play, Undo2 } from "lucide-react";
+import { photoUrls, FIELD, loadKey, watchKeys } from "../lib/shoot";
+import { todayYmd } from "../lib/dropBoard";
+import { SORT_DAYS, todoCount } from "../lib/photoSort";
 import { when } from "../lib/cs";
 import { NO_WHERE, QUESTION, answerCard, answerText, byDay, dayHead, doneCards, fullOrder, kindCounts, okBlock, openCards, pickLabel, undoCard } from "../lib/confirmQueue";
 import { BigSlides } from "./ContentBits";
@@ -523,7 +525,27 @@ function DayHead({ day, n, now }) {
   );
 }
 
-export default function ConfirmPage({ q }) {
+/** 사진 순서는 여기서 안 정한다 — 몇 개 남았는지만 알리고 그 화면으로 (1/2 세원 "오늘 볼것에서 진행하면 상세 순서 변경하기가 너무 어려워서") */
+function SortLine({ online, onPage }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const read = () =>
+      loadKey(SORT_DAYS, online, { items: [] })
+        .then((v) => setN(todoCount(v.items, todayYmd())))
+        .catch(() => {});
+    read();
+    return watchKeys([SORT_DAYS], read, 15000);
+  }, [online]);
+  if (!n) return null;
+  return (
+    <button type="button" onClick={() => onPage("photoSort")} className="mb-4 flex min-h-12 w-full items-center gap-2 rounded-2xl border border-stone-200 bg-white px-4 text-left text-sm font-semibold text-stone-900 hover:border-stone-400" data-confirm-sort>
+      <span className="min-w-0 flex-1">사진 순서 정할 상품 {n}개</span>
+      <ChevronRight size={20} className="shrink-0 text-stone-400" />
+    </button>
+  );
+}
+
+export default function ConfirmPage({ q, onPage }) {
   const { value, ready, err, online, load, change } = q;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -648,6 +670,7 @@ export default function ConfirmPage({ q }) {
         </h2>
         <p className="mt-0.5 text-sm text-stone-500">보고 OK나 고칠 말만 눌러 주세요. 답은 만든 창이 읽어 가요.</p>
       </div>
+      <SortLine online={online} onPage={onPage} />
 
       {msg && (
         <p role="alert" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">

@@ -5,6 +5,7 @@ import {
   Home,
   Truck,
   ListChecks,
+  ListOrdered,
   NotebookPen,
   Wallet,
   Palette,
@@ -206,6 +207,8 @@ export const SECTIONS = [
           { key: "shootDrop", label: "드랍 보드", icon: SquareKanban },
           // 2027-01-01 세원 "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??" — 촬영 원본을 폰에서 넘겨 보며 별로 고르고 A컷 폴더로 (components/PhotoPickPage.jsx, 사무실 PC poclo-cafe24/photo_sync.py)
           { key: "photoPick", label: "사진 셀렉", icon: Star },
+          // 2027-01-02 세원 "사진 순서 erp에서 정할 수 있게 만들어 줄래?" — 상세 사진 순서·뺄 사진·썸네일을 정해 상품 폴더에 (components/PhotoSortPage.jsx)
+          { key: "photoSort", label: "사진 순서", icon: ListOrdered },
           // 11/1 세원: "모델들한테 보낼 사진 레퍼런스랑 영상 레퍼런스 모아서 보내 주고 싶어, 모델 기본 가이드 외에" (components/ModelRefsPage.jsx)
           // 12/14 세원 "모델 레퍼런스 … 하나로 합쳐줘" → 촬영 관리 안 세 번째 탭 '모델 레퍼런스'로(모델에게 보내는 시트·링크끼리, 화면 키는 남김)
           // { key: "shootModelRefs", label: "모델 레퍼런스", icon: FolderHeart },
