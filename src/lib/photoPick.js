@@ -1,12 +1,13 @@
 // 촬영 › 사진 셀렉 (2027-01-01) — 세원: "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??"
 //
 // 사무실 PC(poclo-cafe24/photo_sync.py)가 촬영본 사진을 작게 줄여 보관함(reels 버킷 pick/<날짜>/<이름>_t·_b.jpg)에 올리고 목록을 적는다.
-//   pick_days                {items:[{id:'261230', date, codis:[{id, g, name, n, ready, videos, stars, acut, cover}]}]}   PC 만 씀
+//   pick_days                {items:[{id:'261230', date, codis:[{id, g, name, n, ready, videos, stars, acut, cover, dc}]}]}   PC 만 씀 (dc = 신상 관리 코디 번호)
 //   pick_<코디>_<날짜>       {name, files:[[파일 이름, 보관 이름]], a:[A컷 폴더에 있는 파일 이름]}                          PC 만 씀
 //   pickm_<코디>_<날짜>      {m:{파일 이름:[1|0, 시각]}, put:{id, state:'ask'|'doing'|'done'|'fail', …}}                    폰·PC 같이 씀
 // 별은 사진마다 마지막에 누른 것이 이긴다. PC 의 '사진 셀렉' 창에서 준 별도 여기로 온다.
 // ⛔ A컷 폴더에 복사하는 건 사람이 [A컷에 넣기]를 눌렀을 때 PC 가 한다. 원본은 옮기거나 지우지 않는다.
 import { isRemote, supabase } from "./supabase";
+import { dayLabel, normBoard } from "./dropBoard";
 import { changeKey, loadKey, onSettingsChange, watchKeys } from "./shoot";
 
 export const DAYS_KEY = "pick_days";
@@ -24,6 +25,32 @@ export const newer = (a, b) => {
   for (const [n, v] of Object.entries(b || {})) if (!out[n] || out[n][1] <= v[1]) out[n] = v;
   return out;
 };
+
+/**
+ * 드랍 보드 순서로 묶기 (1/1 세원 "사진 셀렉에서 드랍보드 순서대로 만들어줘") → [{key, title, list:[{…코디, day, date, no}], away:[번호]}]
+ * 가까운 드랍 날짜부터, 날짜 안은 보드 위 → 아래 그대로(no = 보드에서 몇 번째). 날짜 없는 코디 → 지난 드랍 순으로 아래에.
+ * away = 보드엔 있는데 여기 사진이 없는 번호(예전에 찍어 이미 골랐거나 아직 안 찍은 코디)
+ */
+export function byDrop(days, board, today) {
+  const b = normBoard(board);
+  const all = days.flatMap((d) => d.codis.map((c) => ({ ...c, day: d.id, date: d.date })));
+  const of = (ids) => ids.map((id, i) => all.filter((c) => c.dc === id).map((c) => ({ ...c, no: i + 1 })));
+  const drops = b.days
+    .map((d) => {
+      const hit = of(d.codis);
+      return { key: d.date, title: dayLabel(d.date), list: hit.flat(), away: hit.flatMap((x, i) => (x.length ? [] : [i + 1])) };
+    })
+    .filter((d) => d.list.length);
+  const put = new Set(drops.flatMap((d) => d.list.map((c) => c.id)));
+  const at = new Map(b.undated.map((id, i) => [id, i]));
+  const rank = (c) => (c.name === "기타" ? 2e3 : (at.get(c.dc) ?? 1e3));
+  const rest = all.filter((c) => !put.has(c.id)).sort((x, y) => rank(x) - rank(y));
+  return [
+    ...drops.filter((d) => d.key >= today).map((d) => ({ ...d, title: `${d.title} 드랍` })),
+    ...(rest.length ? [{ key: "rest", title: "드랍 날짜 안 정함", list: rest, away: [] }] : []),
+    ...drops.filter((d) => d.key < today).reverse().map((d) => ({ ...d, title: `지난 드랍 ${d.title}` })),
+  ];
+}
 
 // ───────────── 사진 주소 — 4시간짜리라 3시간 반까지 다시 쓴다
 const URLS = new Map(); // 보관 이름 → [주소, 받은 시각]

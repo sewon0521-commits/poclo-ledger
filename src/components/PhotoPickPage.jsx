@@ -1,13 +1,15 @@
 /**
  * 촬영 › 사진 셀렉 (2027-01-01) — 폰에서 촬영 원본을 넘겨 보며 별로 고르고 [A컷에 넣기]. 저장·PC 잇기는 lib/photoPick.js 머리말.
  * 세원: "혹시 사진 셀렉하는거 폰에서도 가능하게 할 수 있나??" (PC 는 바탕화면 '사진 셀렉', 별은 서로 이어진다)
+ * 첫 화면 = 드랍 보드 순서(1/1 세원 "사진 셀렉에서 드랍보드 순서대로 만들어줘"), 위 단추로 촬영일별로도 본다. 보드에서 옮기면 여기도 따라 바뀐다.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Star, X } from "lucide-react";
+import { EMPTY, KEY as BOARD_KEY, todayYmd } from "../lib/dropBoard";
 import { loadKey, md, onSettingsChange, watchKeys } from "../lib/shoot";
 import { newId } from "../lib/id";
-import { DAYS_KEY, NO_DAYS, bare, bigOf, docKey, openMarks, sendLeft, signUrls, smallOf, starred, urlOf } from "../lib/photoPick";
+import { DAYS_KEY, NO_DAYS, bare, bigOf, byDrop, docKey, openMarks, sendLeft, signUrls, smallOf, starred, urlOf } from "../lib/photoPick";
 import { Sheet, SheetHead } from "./ShootBits";
 import { Empty } from "./ui";
 
@@ -54,7 +56,8 @@ function useUrls(keys, online, chunk = 200) {
 export default function PhotoPickPage({ online }) {
   const [days, setDays] = useState(null);
   const [bad, setBad] = useState(false);
-  const [day, setDay] = useState("");
+  const [board, setBoard] = useState(EMPTY);
+  const [day, setDay] = useState(""); // "" = 드랍 순서
   const [open, setOpen] = useState(null); // {id, date, day}
   const [mine, setMine] = useState({}); // 방금 고르고 나온 코디의 별 수 — PC 가 새로 적기 전까지
 
@@ -69,50 +72,68 @@ export default function PhotoPickPage({ online }) {
         .catch(() => setBad(true)),
     [online],
   );
+  const readBoard = useCallback(
+    () =>
+      loadKey(BOARD_KEY, online, EMPTY)
+        .then(setBoard)
+        .catch(() => {}), // 못 읽으면 모두 '날짜 안 정함'으로 보인다
+    [online],
+  );
   useEffect(() => {
     sendLeft(online);
     read();
-    const offs = [onSettingsChange((k) => k === DAYS_KEY && read()), watchKeys([DAYS_KEY], read, 8000)];
+    readBoard();
+    const again = (k) => (k === DAYS_KEY ? read() : k === BOARD_KEY && readBoard());
+    const offs = [onSettingsChange(again), watchKeys([DAYS_KEY, BOARD_KEY], again, 8000)];
     return () => offs.forEach((f) => f());
-  }, [online, read]);
+  }, [online, read, readBoard]);
 
-  const cur = days?.find((d) => d.id === day) || days?.[0];
-  useUrls(useMemo(() => (cur?.codis || []).filter((c) => c.cover).map((c) => smallOf({ day: cur.id }, c.cover)), [cur]), online);
+  const cur = day && days?.find((d) => d.id === day);
+  const groups = useMemo(() => {
+    if (!days) return [];
+    if (!cur) return byDrop(days, board, todayYmd());
+    return GROUPS.map(([g, title]) => ({ key: g, title, list: cur.codis.filter((c) => (c.g || "") === g).map((c) => ({ ...c, day: cur.id, date: cur.date })), away: [] })).filter((x) => x.list.length);
+  }, [days, board, cur]);
+  useUrls(useMemo(() => groups.flatMap((x) => x.list.filter((c) => c.cover).map((c) => smallOf(c, c.cover))), [groups]), online);
 
   if (!days) return <Empty title={bad ? "목록을 못 읽었어요" : "불러오는 중"} hint={bad ? "인터넷을 확인하고 새로고침해 주세요" : ""} />;
-  if (!cur) return <Empty title="고를 촬영본이 아직 없어요" hint="사무실 PC에 촬영본 폴더가 생기면 여기에 저절로 올라와요" />;
+  if (!days.length) return <Empty title="고를 촬영본이 아직 없어요" hint="사무실 PC에 촬영본 폴더가 생기면 여기에 저절로 올라와요" />;
   const shown = open && days.find((d) => d.id === open.day)?.codis.find((c) => c.id === open.id);
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-xl font-bold text-stone-900">사진 셀렉</h2>
-        {days.length > 1 &&
-          days.map((d) => (
-            <button key={d.id} type="button" aria-pressed={d === cur} onClick={() => setDay(d.id)} className={"min-h-11 rounded-full border px-4 text-sm font-semibold " + (d === cur ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300 bg-white text-stone-600")}>
-              {md(d.date)} 촬영
+        {[["", "드랍 순서"], ...days.map((d) => [d.id, `${md(d.date)} 촬영`])].map(([id, t]) => {
+          const on = id === (cur ? cur.id : "");
+          return (
+            <button key={id} type="button" aria-pressed={on} onClick={() => setDay(id)} className={"min-h-11 rounded-full border px-4 text-sm font-semibold " + (on ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300 bg-white text-stone-600")}>
+              {t}
             </button>
-          ))}
-        {days.length === 1 && <span className="text-sm text-stone-500">{md(cur.date)} 촬영</span>}
+          );
+        })}
       </div>
-      {GROUPS.map(([g, title]) => {
-        const list = cur.codis.filter((c) => (c.g || "") === g);
-        if (!list.length) return null;
+      {groups.map(({ key, title, list, away }) => {
         return (
-          <div key={g} className="mb-6">
-            <h3 className="mb-2 text-sm font-semibold text-stone-500">
-              {title} {list.length}
+          <div key={key} className="mb-6" data-pick-group={key}>
+            <h3 className={"mb-2 font-semibold " + (cur ? "text-sm text-stone-500" : "text-base text-stone-900")}>
+              {title} {(cur || key === "rest") && list.length}
+              {away.length > 0 && <span className="ml-2 text-[13px] font-normal text-stone-500">{away.join("·")}번 코디는 최근 촬영본에 없어요</span>}
             </h3>
             <ul className="grid gap-2 sm:grid-cols-2">
               {list.map((c) => {
                 const stars = mine[c.id] ?? c.stars;
-                const src = c.cover && urlOf(smallOf({ day: cur.id }, c.cover));
+                const src = c.cover && urlOf(smallOf(c, c.cover));
                 return (
                   <li key={c.id}>
-                    <button type="button" disabled={!c.ready} onClick={() => setOpen({ id: c.id, date: cur.date, day: cur.id })} className="flex w-full items-center gap-3 rounded-2xl border border-stone-200 bg-white p-2.5 text-left hover:border-stone-400 disabled:opacity-60">
+                    <button type="button" disabled={!c.ready} onClick={() => setOpen({ id: c.id, date: c.date, day: c.day })} className="flex w-full items-center gap-3 rounded-2xl border border-stone-200 bg-white p-2.5 text-left hover:border-stone-400 disabled:opacity-60">
                       <span className="block h-[92px] w-[69px] shrink-0 overflow-hidden rounded-lg bg-stone-200">{src && <img src={src} alt="" className="h-full w-full object-cover" />}</span>
                       <span className="min-w-0 flex-1">
-                        <b className="line-clamp-3 text-sm leading-snug font-semibold text-stone-900">{c.name}</b>
+                        <b className="line-clamp-3 text-sm leading-snug font-semibold text-stone-900">
+                          {c.no ? `${c.no}. ` : ""}
+                          {c.name}
+                        </b>
                         <span className="mt-1 flex flex-wrap gap-x-2 text-[13px] text-stone-500 tabular-nums">
+                          {!cur && <span>{md(c.date)} 촬영</span>}
                           {c.ready < c.n ? <span>사진 올리는 중 {c.ready}/{c.n}</span> : <span>사진 {c.n}장</span>}
                           {stars > 0 && <span className="font-semibold text-amber-700">★ {stars}장</span>}
                           {c.acut > 0 && <span className="font-semibold text-emerald-700">A컷 {c.acut}장</span>}
