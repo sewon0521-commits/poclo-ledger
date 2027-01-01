@@ -5390,3 +5390,9 @@ PC 새 파일 `poclo-cafe24/npay_act.py`(머리말에 화면·함정). caps `npR
   - 접수 때 고른 색 = returns_marks[줄].ex `[{o, from}]`. 모르면 수거 신청 칸에서 아무 색도 안 골라 둠. 같은 색 두 장은 못 나눔(넥스트팩에서 직접).
   - PC(cs_worker.exchange_create · np_returns.pair_send) caps `exPart` — 없으면 수거 신청 단추가 꺼지고 다시 켜라고 뜸.
 - 시험: `scratchpad/cs13/t_js.mjs`·`t_py.py`(가짜 카페24) · `ui/ex1231.mjs`(화면 PC·폰) · `cs13/dry.py`(실제 넥스트팩에서 칸만 채워 봄, 신청 안 누름).
+
+### 2027-01-01 — 사진 셀렉 세 번째 단추 [보정본 내보내기] (지금은 숨김)
+- 세원 "한 파일 보정하면 전체선택 -> 내보내기 -> JPEG (Large) … 이것도 걍 erp에 만드는게 편하겠지?" — `PhotoPickBulk` kind `out`, 부탁은 `pickm_<코디>.out`(put·evo 와 같은 꼴, 끝나면 `dir` = 폴더 이름). 보정이 끝난 것만 켜게 **처음엔 모두 꺼짐**(코디 안에서 열면 그 코디는 켜짐).
+- 장수 = `pick_days` 코디마다 `out {n: 이보토에 남은 장수, out: 이미 내보낸 장수}`(이보토 목록 복사본, 이보토_넣은것.json 의 프로젝트 번호로). 내보낼 땐 그 코디 사진을 모두 고르므로 앞서 내보낸 것도 같이 나간다.
+- **보이기 스위치 = 사무실 PC `photo_sync.py` 의 `OUT_ON`** → `pick_days.outOn`. 이보토에서 고르고 내보내는 `evoto_out.put()` 은 총괄매니저 창이 만든다 → 다 됐다고 하면 True 로 바꾸고 예약 작업 '포클로_사진셀렉폰' 만 다시 켠다(ERP 배포 필요 없음).
+- ⛔ 이보토는 사람이 단추를 눌렀을 때만. 시험은 가짜 이보토로: `scratchpad/out0101/t_pc.py`(PC) · `t_ui.py pc|phone`(화면).

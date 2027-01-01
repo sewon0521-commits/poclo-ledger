@@ -1,23 +1,34 @@
 /**
  * 사진 셀렉 › 여러 코디 한꺼번에 (2027-01-01 세원 "erp 사진셀렉 칸에도 A컷 한번에 넣기. 이보토 넣기 버튼을 만들어주든가")
+ *   kind "out" = 보정이 끝난 코디를 이보토에서 JPEG (Large)로 내보내기 — 끝난 것만 켜게 처음엔 모두 꺼 둔다(1/1 세원 "한 파일 보정하면 전체선택 -> 내보내기 -> JPEG (Large)")
  *   kind "put" = 별로 고른 사진을 코디마다 A컷 폴더에 · kind "evo" = A컷을 코디마다 이보토 새 프로젝트로(제목 = 드랍 날짜 + 코디)
  * 누르면 코디마다 pickm_<코디> 에 부탁을 적고, 사무실 PC(photo_sync.py)가 차례로 한다. 창을 닫아도 이어진다.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Check } from "lucide-react";
 import { loadKey, md, onSettingsChange, watchKeys } from "../lib/shoot";
-import { askFor, docKey, markKey, request, sendLeft, starred, waiting } from "../lib/photoPick";
+import { askFor, docKey, markKey, outLeft, request, sendLeft, starred, waiting } from "../lib/photoPick";
 import { Sheet, SheetHead } from "./ShootBits";
 
 const WORD = {
   put: { title: "A컷 한번에 넣기", none: "지금 넣을 사진이 없어요. 별로 고른 사진은 모두 A컷 폴더에 있어요.", going: "A컷 폴더에 넣는 중" },
   evo: { title: "이보토에 넣기", none: "지금 넣을 사진이 없어요. A컷에 있는 사진은 모두 이보토에 있어요.", going: "이보토에 넣는 중" },
+  out: { title: "보정본 내보내기", none: "지금 내보낼 사진이 없어요. 이보토에 넣은 사진은 모두 내보냈어요.", going: "이보토에서 내보내는 중" },
+};
+/** 단추·안내의 움직임 말 */
+const DO = { put: ["넣기", "넣어요", "넣는 중"], evo: ["넣기", "넣어요", "넣는 중"], out: ["내보내기", "내보내요", "내보내는 중"] };
+const NOTE = {
+  put: "별로 고른 사진을 사무실 PC의 A컷 폴더에 복사해요. 촬영 원본은 옮기거나 지우지 않아요.",
+  evo: "사무실 PC에 이보토가 켜져 있어야 해요. 넣는 동안 이보토가 화면 앞으로 뜨고, 코디마다 20초쯤 걸려요.",
+  out: "보정이 끝난 코디만 켜 주세요. 이보토에 남긴 사진을 JPEG (Large)로 보정본 폴더에 내보내요. 사무실 PC에 이보토가 켜져 있어야 하고, 내보내는 동안 이보토가 화면 앞으로 떠요.",
 };
 
 /** 지금 별·A컷을 다시 읽어 코디 하나가 몇 장 넣을 것인지 */
 async function look(c, kind, online) {
   const [v, doc] = await Promise.all([loadKey(markKey(c), online, { m: {} }), kind === "put" ? loadKey(docKey(c), online, { files: [] }) : null]);
   if (kind === "evo") return { c, req: v.evo, n: c.evo, text: `A컷 ${c.evo}장` };
+  // 내보낼 땐 그 코디 사진을 모두 고른다 — 앞서 내보낸 것도 같이 나간다
+  if (kind === "out") return { c, req: v.out, n: outLeft(c) && c.out.n, text: `이보토에 남긴 ${c.out.n}장${c.out.out ? ` · 그중 ${c.out.out}장은 전에 내보냈어요` : ""}` };
   const have = new Set((doc.files || []).map(([n]) => n));
   const a = new Set(doc.a || []);
   const stars = [...starred(v.m)].filter((n) => have.has(n));
@@ -27,18 +38,19 @@ async function look(c, kind, online) {
 }
 
 const resultOf = (r, kind) => {
-  if (r.state === "ask") return r.wait ? "사무실 PC에서 이보토를 쓰는 중이에요. 2분 동안 손을 멈추면 넣어요" : "차례를 기다려요";
+  if (r.state === "ask") return r.wait ? "사무실 PC에서 이보토를 쓰는 중이에요. 2분 동안 손을 멈추면 " + DO[kind][1] : "차례를 기다려요";
   if (r.state === "doing") return WORD[kind].going;
-  if (r.state === "fail") return r.msg || "넣지 못했어요. 다시 눌러 주세요";
+  if (r.state === "fail") return r.msg || (kind === "out" ? "내보내지 못했어요. 다시 눌러 주세요" : "넣지 못했어요. 다시 눌러 주세요");
+  if (kind === "out") return r.added ? `${r.added}장 내보냄${r.dir ? ` · ${r.dir} 폴더` : ""}` : "이미 모두 내보냈어요";
   if (kind === "evo") return r.added ? `${r.added}장 넣음` : "이미 이보토에 있어요";
   return [r.added && `${r.added}장 넣음`, r.gone && `${r.gone}장 뺌`].filter(Boolean).join(" · ") || "바뀐 것 없음";
 };
 
-export default function PhotoPickBulk({ kind, list, by, online, onClose }) {
+export default function PhotoPickBulk({ kind, list, by, online, one, onClose }) {
   const W = WORD[kind];
   const [first] = useState(list); // 넣는 동안 목록이 새로 와도 줄이 사라지지 않게
   const [rows, setRows] = useState(null);
-  const [off, setOff] = useState(() => new Set()); // 체크를 끈 코디
+  const [off, setOff] = useState(() => new Set(kind === "out" && !one ? list.map((c) => c.id) : [])); // 체크를 끈 코디(one = 코디 안에서 연 것이라 이미 고른 셈)
   const [sent, setSent] = useState({}); // 여기서 누른 부탁 {코디: 부탁}
   const [say, setSay] = useState("");
   const [slow, setSlow] = useState(false);
@@ -76,6 +88,8 @@ export default function PhotoPickBulk({ kind, list, by, online, onClose }) {
   }, [going]);
   const started = (rows || []).some((r) => reqOf(r) && (reqOf(r).state !== "ask" || reqOf(r).wait));
 
+  const pickFirst = kind === "out" && !pick.length && !(rows || []).some(reqOf); // 아직 하나도 안 켬
+
   const go = async () => {
     setSay("");
     const jobs = pick.map((r) => [r, request(by, r.n)]);
@@ -101,15 +115,13 @@ export default function PhotoPickBulk({ kind, list, by, online, onClose }) {
         ) : (
           <>
             <p className="mb-3 text-sm leading-relaxed text-stone-600">
-              {kind === "put"
-                ? "별로 고른 사진을 사무실 PC의 A컷 폴더에 복사해요. 촬영 원본은 옮기거나 지우지 않아요."
-                : "사무실 PC에 이보토가 켜져 있어야 해요. 넣는 동안 이보토가 화면 앞으로 뜨고, 코디마다 20초쯤 걸려요."}
+              {NOTE[kind]}
             </p>
             <ul className="space-y-2" data-pick-bulk={kind}>
               {rows.map((r) => {
                 const q = reqOf(r);
                 const on = !off.has(r.c.id);
-                const lock = q && q.state !== "fail"; // 못 넣은 것은 다시 고를 수 있게
+                const lock = q && q.state !== "fail"; // 못 한 것은 다시 고를 수 있게
                 return (
                   <li key={r.c.id}>
                     <label className={"flex items-start gap-3 rounded-xl border p-3 " + (lock || !on ? "border-stone-200 bg-stone-50" : "border-stone-300 bg-white")}>
@@ -137,9 +149,9 @@ export default function PhotoPickBulk({ kind, list, by, online, onClose }) {
       </div>
       {rows?.length > 0 && (
         <div className="shrink-0 border-t border-stone-200 px-4 py-3">
-          {(say || going) && <p className={"mb-2 text-center text-sm " + (say ? "font-semibold text-rose-700" : "text-stone-600")}>{say || (slow && !started ? "사무실 PC가 꺼져 있으면 켜질 때 넣어요" : "이 창은 닫아도 돼요. 사무실 PC가 이어서 넣어요")}</p>}
-          <button type="button" disabled={going && !pick.length} onClick={pick.length ? go : onClose} className="min-h-12 w-full rounded-xl bg-rose-700 font-bold text-white hover:bg-rose-800 disabled:bg-stone-200 disabled:text-stone-500">
-            {pick.length ? `코디 ${pick.length}개 · ${total}장 ${kind === "put" && pick.every((r) => r.text.endsWith("빼기")) ? "맞추기" : "넣기"}` : going ? "넣는 중" : "닫기"}
+          {(say || going) && <p className={"mb-2 text-center text-sm " + (say ? "font-semibold text-rose-700" : "text-stone-600")}>{say || (slow && !started ? `사무실 PC가 꺼져 있으면 켜질 때 ${DO[kind][1]}` : `이 창은 닫아도 돼요. 사무실 PC가 이어서 ${DO[kind][1]}`)}</p>}
+          <button type="button" disabled={(going && !pick.length) || pickFirst} onClick={pick.length ? go : onClose} className="min-h-12 w-full rounded-xl bg-rose-700 font-bold text-white hover:bg-rose-800 disabled:bg-stone-200 disabled:text-stone-500">
+            {pick.length ? `코디 ${pick.length}개 · ${total}장 ${kind === "put" && pick.every((r) => r.text.endsWith("빼기")) ? "맞추기" : DO[kind][0]}` : going ? DO[kind][2] : pickFirst ? "보정이 끝난 코디를 켜 주세요" : "닫기"}
           </button>
         </div>
       )}
