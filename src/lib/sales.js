@@ -528,6 +528,9 @@ export function totalPnl(days) {
   return t;
 }
 
+/** 이날부터 매출·환불·원가를 같은 주문 자료로 센다(poclo-cafe24 orders·revenue) — 주문이 안 남은 날도 '원가를 모르는 날'이 아니다 */
+export const SAME_SRC_FROM = "2026-06-01";
+
 /**
  * 하루치 목록. 택배비를 달 총액으로 넣은 경우를 위해 그 달 주문 건수를 먼저 세어
  * `monthly`에 실어 준다 — 그래야 날짜별로 건수 비율만큼 나눠 담을 수 있다.
@@ -555,10 +558,13 @@ export function buildDays(daily, costs, monthly, ctx) {
   // 광고비·물류·삼촌비·고정비는 넣는다(12/9 더블체크: 10/2 처럼 그날 비용까지 통째로 빠져 이익이 부풀었다).
   // 처음 원가를 안 날(2026-02-21 — 12/8 2~7월 원가를 채움, 그 전엔 2026-08-01) 전은 다 뺀다.
   const out = daily.map((d) => dayPnl(d, costs, null, withCount, ctx));
+  // 1/1 환불만 있는 날(9/28·10/27·10/31)·그날 주문이 전부 취소된 날(10/2)도 그대로 넣는다 — 빼면 환불이 사라져 이익이 부풀었다.
+  // 단 마지막으로 주문을 읽은 날 뒤는 '아직 안 읽은 날'일 수 있어 예전처럼 비용만(읽기가 며칠 멈춰도 원가 0원짜리 매출이 이익이 되지 않게).
   const first = out.find((d) => d.hasOrders)?.date;
+  const last = out.filter((d) => d.hasOrders).at(-1)?.date;
   for (const d of out) {
     const counted = !!first && d.date >= first;
-    d.inPnl = counted && (d.hasOrders || !(d.revenue > 0 || d.refund > 0));
+    d.inPnl = counted && (d.hasOrders || !(d.revenue > 0 || d.refund > 0) || (d.date >= SAME_SRC_FROM && d.date < last));
     d.costOnly = counted && !d.inPnl;
   }
   return applyAgency(out);
