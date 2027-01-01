@@ -27,7 +27,7 @@ async function look(c, kind, online) {
 }
 
 const resultOf = (r, kind) => {
-  if (r.state === "ask") return "차례를 기다려요";
+  if (r.state === "ask") return r.wait ? "사무실 PC에서 이보토를 쓰는 중이에요. 2분 동안 손을 멈추면 넣어요" : "차례를 기다려요";
   if (r.state === "doing") return WORD[kind].going;
   if (r.state === "fail") return r.msg || "넣지 못했어요. 다시 눌러 주세요";
   if (kind === "evo") return r.added ? `${r.added}장 넣음` : "이미 이보토에 있어요";
@@ -74,7 +74,7 @@ export default function PhotoPickBulk({ kind, list, by, online, onClose }) {
     const t = setTimeout(() => setSlow(true), 60000);
     return () => clearTimeout(t);
   }, [going]);
-  const started = (rows || []).some((r) => reqOf(r)?.state && reqOf(r).state !== "ask");
+  const started = (rows || []).some((r) => reqOf(r) && (reqOf(r).state !== "ask" || reqOf(r).wait));
 
   const go = async () => {
     setSay("");
