@@ -1328,6 +1328,33 @@ export function ItemSheet({ item, d, online, vendors, onVendor, today, onClose, 
   );
 }
 
+/**
+ * 다른 화면에서 여는 상품 창 — 신상 관리와 똑같은 창(ItemSheet)이고 저장하는 곳도 같다.
+ * 1/1 세원 "드랍 보드에서도 상품 클릭하면 신상관리에서 보여지는게 보여졌으면 좋겠어. 물론 당연히 연동가능하게."
+ * 여는 순간의 값을 붙잡아 둔다 — 창이 떠 있는 동안 지원이 다른 칸을 고쳐도, 저장할 때 이 창에서 바꾼 칸만 쓰게(save 의 changedOf).
+ */
+export function ItemWindow({ item, d, online, vendors, onVendor, onClose }) {
+  const [it] = useState(() => {
+    const x = normalize(item);
+    const v = x.vendorId && vendors.find((y) => y.id === x.vendorId);
+    return v && v.name !== x.vendor ? { ...x, vendor: v.name } : x;
+  });
+  const [sessions, setSessions] = useState([]); // 소싱 관리 '제일 잘 맞음' 별표
+  useEffect(() => {
+    let alive = true;
+    loadKey("shoot_sessions", online, { items: [] })
+      .then((v) => alive && setSessions(v.items || []))
+      .catch(() => {
+        /* 못 읽으면 별표만 안 보인다 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [online]);
+  const star = useMemo(() => starsOf(sessions, d.items.map(normalize), d.tags).get(it.id), [sessions, d.items, d.tags, it.id]);
+  return <ItemSheet item={it} d={d} online={online} vendors={vendors} onVendor={onVendor} today={dayKey()} onClose={onClose} star={star} />;
+}
+
 // ---------------------------------------------------------------- 거래처에 보낼 샘플 요청 글
 
 const copy = async (text) => {

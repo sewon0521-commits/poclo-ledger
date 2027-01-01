@@ -2001,7 +2001,7 @@ export default function ShootPage({ view, online, vendors = [], onVendor, dealt,
       ) : view === "modelRefs" ? (
         <ModelRefsPage d={d} online={online} />
       ) : view === "drop" ? (
-        <DropBoard d={d} online={online} />
+        <DropBoard d={d} online={online} vendors={vendors} onVendor={onVendor} />
       ) : (
         <ListView d={d} online={online} vendors={vendors} onVendor={onVendor} dealt={dealt} only={view === "codis" ? "codis" : ""} onOther={onOther} openPages={openPages} />
       )}

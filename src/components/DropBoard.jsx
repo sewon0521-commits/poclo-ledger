@@ -13,12 +13,15 @@
 //   총괄매니저 '드랍 계획' HTML 모양 — 머리(마지막 변경 · 새 상품 모두 · 날짜별 한 줄) · 날짜 칩 줄(위에 붙음, 끌어다 놓기도) ·
 //   주 묶음 → 날짜 칸(가로로 넓게, 카드 격자) · 카드 = 'n/N 등록' · 모델 · ★ · 보정 · 사진 · 사진 상태 · 상품 줄(작은 사진 · 이름(색) · 꼬리표).
 //   꼬리표 셈은 lib/dropBoard planOf. '안 놓은 코디'·'취소한 코디'는 예전처럼 작은 카드로 오른쪽(좁은 화면은 아래).
+// 상품 창(1/1 세원 "드랍 보드에서도 상품 클릭하면 신상관리에서 보여지는게 보여졌으면, 당연히 연동가능하게"): 상품 줄을 누르면 신상 관리와 같은 창
+//   (ShootItems ItemWindow) — 같은 목록에 저장하니 판매가·실측을 넣으면 보드 꼬리표도 바로 바뀐다. 카드를 끄는 데는 그대로 쓰게 단추 대신 role="button".
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Star, ChevronDown, ChevronRight, Loader2, Plus, X, ArrowUpDown, Maximize2, RotateCcw, AlertTriangle } from "lucide-react";
 import { loadKey, loadLatest, changeKey, onSettingsChange, watchKeys, codiItems, wearPart, photoUrls, NONAME, md } from "../lib/shoot.js";
 import * as B from "../lib/dropBoard.js";
 import { Photo } from "./ShootBits.jsx";
 import { BigSlides } from "./ContentBits.jsx";
+import { ItemWindow } from "./ShootItems.jsx";
 
 const DAYS_KEY = "shoot_days";
 const RECENT = 30; // '안 놓은 코디'는 최근 30일 촬영만 — 그 앞은 '예전 코디까지'
@@ -71,7 +74,7 @@ const secId = (k) => `drop-${k}`;
 const HOLD = 400;
 const SLOP_TOUCH = 10;
 
-export default function DropBoard({ d, online }) {
+export default function DropBoard({ d, online, vendors = [], onVendor }) {
   const today = B.todayYmd();
   const [board, setBoardState] = useState(() => B.normBoard(B.EMPTY));
   const boardRef = useRef(board);
@@ -92,6 +95,7 @@ export default function DropBoard({ d, online }) {
   const purlsRef = useRef({});
   const [view, setView] = useState(null); // {urls, at} 크게 보기
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [item, setItem] = useState(null); // 누른 상품 — 신상 관리 창
 
   const onlineRef = useRef(online);
   const pending = useRef(0); // 보내는 중인 저장 수
@@ -457,6 +461,11 @@ export default function DropBoard({ d, online }) {
     if (!urls?.length || Date.now() - dropAt.current < 400) return;
     setView({ urls, at });
   };
+  const openItem = (x) => {
+    if (Date.now() - dropAt.current < 400) return;
+    setItem(x);
+  };
+  const closeItem = useCallback(() => setItem(null), []);
   const goTo = (k) => document.getElementById(secId(k))?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   // 옮기기 고르기 칸 (끌기가 어려운 폰용)
@@ -481,7 +490,7 @@ export default function DropBoard({ d, online }) {
       </div>
     );
 
-  const ctx = { info, plan, board, byDate, known, upcoming, act, moveBy, onDown, over, dragId: dragView?.id, setCol, today, openView, goTo, urls: d.urls };
+  const ctx = { info, plan, board, byDate, known, upcoming, act, moveBy, onDown, over, dragId: dragView?.id, setCol, today, openView, openItem, goTo, urls: d.urls };
   const empty = !board.days.length && !board.undated.length;
   const totalNew = upcoming.reduce((s, x) => s + (plan.days[x]?.fresh || 0), 0) + (plan.days[B.UNDATED]?.fresh || 0);
   const lines = upcoming
@@ -537,7 +546,7 @@ export default function DropBoard({ d, online }) {
           <span className="text-stone-400">· </span>하루 안에서는 <b className="font-semibold text-stone-700">1번부터 등록 → 마지막이 카페24 목록 맨 위</b>. ★ = 그날 메인. 드랍은 일·월·화 18:00.
         </p>
       </div>
-      <p className="mb-1 text-xs text-stone-400">카드를 끌어 옮기세요(폰은 카드를 꾹 눌러서 끌기) — 위 날짜 칩에 놓아도 그 날 맨 뒤로 가요. 이 보드에서는 카페24 등록·진열이 일어나지 않아요.</p>
+      <p className="mb-1 text-xs text-stone-400">카드를 끌어 옮기세요(폰은 카드를 꾹 눌러서 끌기) — 위 날짜 칩에 놓아도 그 날 맨 뒤로 가요. 상품을 누르면 신상 관리 창이 떠요(고치면 신상 관리에도 똑같이 저장). 이 보드에서는 카페24 등록·진열이 일어나지 않아요.</p>
 
       {err && (
         <div className="my-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
@@ -622,6 +631,7 @@ export default function DropBoard({ d, online }) {
       </div>
 
       {view && <BigSlides urls={view.urls} start={view.at} onClose={() => setView(null)} swipeClose />}
+      {item && <ItemWindow key={item.id} item={item} d={d} online={online} vendors={vendors} onVendor={onVendor} onClose={closeItem} />}
 
       {dragView && (
         <div ref={ghostRef} className="pointer-events-none fixed left-0 top-0 z-50" style={{ width: dragView.w, transform: `translate(${dragView.x}px, ${dragView.y}px) rotate(1.5deg)` }}>
@@ -972,10 +982,20 @@ function ProdRow({ r, color, ctx }) {
   const dim = st === "acc" || st === "before";
   const name = x.pocloName || x.name;
   return (
-    <div className={"flex items-start gap-2.5 rounded-xl bg-stone-50 p-1.5 " + (dim ? "opacity-75" : "")}>
-      <div onClick={() => url && ctx.openView([url], 0)} className={url ? "cursor-zoom-in" : ""}>
-        <Photo url={url} className={(dim ? "h-10 w-10" : "h-[54px] w-[54px]") + " shrink-0 rounded-lg [&_img]:pointer-events-none"} />
-      </div>
+    <div
+      role="button"
+      tabIndex={0}
+      data-prod={x.id}
+      aria-label={`${name} — 신상 관리 창 열기`}
+      onClick={() => ctx.openItem(x)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        ctx.openItem(x);
+      }}
+      className={"flex cursor-pointer items-start gap-2.5 rounded-xl bg-stone-50 p-1.5 outline-none transition-colors hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-300 " + (dim ? "opacity-75" : "")}
+    >
+      <Photo url={url} className={(dim ? "h-10 w-10" : "h-[54px] w-[54px]") + " shrink-0 rounded-lg [&_img]:pointer-events-none"} />
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] font-semibold leading-snug text-stone-800 [overflow-wrap:anywhere] [word-break:keep-all]">{name}</p>
         {x.pocloName && <p className="text-[11px] leading-snug text-stone-400">{x.name}</p>}
@@ -993,6 +1013,7 @@ function ProdRow({ r, color, ctx }) {
           {st === "acc" && <span className={TAG + " border-stone-200 text-stone-500"}>잡화 · 등록은 따로</span>}
         </div>
       </div>
+      <ChevronRight size={15} className="mt-0.5 shrink-0 text-stone-300" />
     </div>
   );
 }
