@@ -13,7 +13,7 @@ import CancelBatch from "./CancelBatch";
 import { shrink } from "../lib/photos";
 import { clipImages, filesOf } from "../lib/pasteImages";
 import { newId } from "../lib/id";
-import { NP_REASONS, exColors, exCombo, exPair, npBooked, npBookedText, npFail, npJobFor } from "../lib/returns";
+import { NP_REASONS, exColors, exCombo, exPair, npBooked, npBookedText, npFail, npJobFor, placeOf } from "../lib/returns";
 import { Sheet, SheetHead } from "./ShootBits";
 
 /**
@@ -517,6 +517,7 @@ function CsInbox({ products = [], D, online, focus = null }) {
       .sort((a, b) => String(b.at || b.createdAt).localeCompare(String(a.at || a.createdAt)));
   }, [D.inbox, tab, ch, q]);
   const current = D.inbox.find((x) => x.id === sel) || (wide ? shown[0] : null) || null;
+  const places = usePlaces(D.inbox, online);
 
   const w = D.worker || {};
   const pcOn = w.at && now - new Date(w.at).getTime() < 3 * 60000;
@@ -702,6 +703,7 @@ ${lines}
                   </span>
                   <span className="mt-1 flex items-center gap-1.5 text-[11px] text-stone-500">
                     {x.orderNo && <span className="shrink-0 font-mono text-stone-600">{x.orderNo}</span>}
+                    {x.orderNo && <PlaceTag place={placeIn(x, x.orderNo, places)} />}
                     <span className="min-w-0 truncate">{shortGoods(x) || (x.summary || x.title || "").slice(0, 30)}</span>
                     {isReview(x) ? (
                       <span className={"ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-semibold " + (reviewFlag(x) ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800")}>
@@ -720,7 +722,7 @@ ${lines}
           </ul>
           {wide ? (
             current ? (
-              <Detail key={current.id} x={current} D={D} pcOn={pcOn} onMsg={setMsg} />
+              <Detail key={current.id} x={current} D={D} pcOn={pcOn} onMsg={setMsg} places={places} />
             ) : (
               <div className="rounded-2xl border border-dashed border-stone-300 px-6 py-16 text-center text-sm text-stone-400">왼쪽에서 문의를 고르면 원문과 답변 초안이 여기에 떠요.</div>
             )
@@ -729,7 +731,7 @@ ${lines}
               <Sheet onClose={() => setSel(null)} wide>
                 <SheetHead title={`${current.customer || "고객"}님 문의`} onClose={() => setSel(null)} />
                 <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                  <Detail key={current.id} x={current} D={D} pcOn={pcOn} onMsg={setMsg} bare />
+                  <Detail key={current.id} x={current} D={D} pcOn={pcOn} onMsg={setMsg} places={places} bare />
                 </div>
               </Sheet>
             )
@@ -833,6 +835,38 @@ function OrderLink({ no }) {
       주문 {no} <ExternalLink size={10} />
     </a>
   );
+}
+/** 1/1 세원 "주문 번호 옆에 네이버페이 주문건이면 네이버페이, 카페24면 카페24라구 남겨줘" — 경로를 모르면 안 띄운다(틀린 표시보다 낫다) */
+const PLACE_TONE = { 네이버페이: "bg-emerald-100 text-emerald-800", 톡체크아웃: "bg-yellow-100 text-yellow-800", 카페24: "bg-sky-100 text-sky-800" };
+function PlaceTag({ place }) {
+  if (!place) return null;
+  const k = placeOf(place);
+  return <span title="주문이 들어온 곳" className={"shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold " + PLACE_TONE[k]}>{k}</span>;
+}
+/** 그 주문의 경로 — PC 가 카드에 적어 둔 것(places) → 취소·반품 확인 때 읽은 것 → 주문 목록에서 찾은 것(usePlaces) */
+const placeIn = (x, no, map) =>
+  x?.places?.[no] || (x?.returnInfo?.orderNo === no && x.returnInfo.place) || (x?.cancelInfo?.orderNo === no && x.cancelInfo.place) || map?.[no] || "";
+const orderNos = (x) => [x?.orderNo, ...(x?.order?.orders || []).map((o) => o.id)].filter((n) => /^\d{8}-\d{7}$/.test(n || ""));
+/** PC 가 아직 경로를 안 적은 카드가 있을 때만 주문 목록을 작은 것부터 한 번 읽어 채운다 */
+function usePlaces(list, online) {
+  const [map, setMap] = useState({});
+  const tried = useRef(new Set());
+  const miss = [...new Set(list.flatMap((x) => orderNos(x).filter((n) => !placeIn(x, n))))].sort().join(",");
+  useEffect(() => {
+    const need = new Set(miss.split(",").filter((n) => n && !tried.current.has(n)));
+    if (!need.size) return;
+    need.forEach((n) => tried.current.add(n));
+    (async () => {
+      for (const [key, col] of [["orders_track_live", "id"], ["returns_live", "order"], ["orders_track", "id"]]) {
+        if (!need.size) break;
+        const rows = (await loadKey(key, online, { rows: [] }).catch(() => null))?.rows || [];
+        const got = Object.fromEntries(rows.filter((r) => need.has(r[col]) && r.place).map((r) => [r[col], r.place]));
+        Object.keys(got).forEach((n) => need.delete(n));
+        if (Object.keys(got).length) setMap((m) => ({ ...m, ...got }));
+      }
+    })();
+  }, [miss, online]);
+  return map;
 }
 const cleanName = (n) => String(n || "").replace(/^\s*(\[[^\]]*\]\s*)+/, "").replace(/\s*\(\d+\s*colou?r\)\s*$/i, "").trim();
 /** 11/11 '재고 ○시 기준' — 초안은 넥스트팩 현재고 + 입고 예정으로 쓴다. 6시간 넘으면 노랗게 */
@@ -1011,7 +1045,7 @@ function CancelBox({ v, D, pcOn }) {
       {fresh && !info.done && !(waiting && wait.kind === "info") && (
         <div className="mt-2 space-y-1 text-stone-700">
           <div>
-            <OrderLink no={info.orderNo} /> · {info.place} · 결제 {(info.pays || []).join("+")} · 환불 <b>{Number(info.amount || 0).toLocaleString()}원</b>
+            <OrderLink no={info.orderNo} /> <PlaceTag place={info.place} /> · 결제 {(info.pays || []).join("+")} · 환불 <b>{Number(info.amount || 0).toLocaleString()}원</b>
           </div>
           {/* 11/11 카페24 취소 필수 칸 — 취소사유 구분(배송지연·고객변심, 세원 "너가 취소 사유 종류를 선택해서") · 무통장은 환불 방식 '현금'(기록만, 돈은 세원이 직접) */}
           {info.reasonLabel ? (
@@ -1052,7 +1086,7 @@ function CancelBox({ v, D, pcOn }) {
  * 톡체크아웃·아직 출고 전(→ 주문 취소)·네이버페이 교환은 PC 가 막는다.
  * 12/25 세원 "네이버 페이 주문건 반품이어도 너가 진행할 수 있게 … 어사이드로 네이버페이 들어가서 주문번호 혹은 수령자명 쳐서 찾아서 반품 접수해줘" →
  *   네이버페이 주문(info.npay)은 PC 가 네이버페이센터 › 배송현황관리에서 찾아 [판매자 직접 반품]으로 접수(poclo-cafe24 npay_act.py) — 자동 수거(우체국택배),
- *   '반품요청'까지만(돈 X). 상세사유는 손님에게 보이는 글이라 칸에 보여 주고 고칠 수 있게. 넥스트팩 수거 단추는 안 뜬다(네이버가 수거).
+ *   '반품요청'까지만(돈 X). 1/1 부터 교환도 같은 길([판매자 직접 교환], '교환요청'까지만) — 네이버 창엔 바꿀 옵션 칸이 없어 상세사유에 'A → B'로 적는다. 상세사유는 손님에게 보이는 글이라 칸에 보여 주고 고칠 수 있게. 넥스트팩 수거 단추는 안 뜬다(네이버가 수거).
  */
 const RET_TYPES = ["반품·환불", "교환", "교환·반품 배송비", "불량·오배송"];
 const RET_REASONS = [
@@ -1064,14 +1098,17 @@ const RET_REASONS = [
 ];
 /** 네이버페이 반품요청사유로 옮긴 이름 — poclo-cafe24 npay_act.REASONS 와 같게 */
 const NP_RET = { change: "단순 변심", unhappy: "서비스 불만족", info: "상품정보 상이", defect: "파손 및 불량", wrong: "오배송" };
-const npRetText = (k) => `${k === "defect" ? "상품 불량으로 " : k === "wrong" ? "오배송으로 " : ""}고객님께서 요청하신 반품을 접수해 드렸습니다.`;
+const npReason = (k, ex) => (ex && k === "change" ? "색상 및 사이즈 변경" : NP_RET[k]); // 네이버 교환엔 '단순 변심'이 없다(npay_act.EX_REASONS)
+const npRetText = (k, ex = false, to = "") =>
+  `${k === "defect" ? "상품 불량으로 " : k === "wrong" ? "오배송으로 " : ""}고객님께서 요청하신 ${ex ? "교환" : "반품"}을 접수해 드렸습니다.${to ? ` (${to})` : ""}`.slice(0, 300);
 const retLabel = (k) => (RET_REASONS.find((r) => r[0] === k) || RET_REASONS[0])[1];
 /** CS 사유 → 넥스트팩 수거 사유(lib/returns NP_REASONS) */
 const npReasonOf = (k) => (k === "defect" ? NP_REASONS[2] : k === "wrong" ? NP_REASONS[3] : k === "info" ? NP_REASONS[4] : NP_REASONS[0]);
 const tms = (s) => (s ? new Date(s).getTime() || 0 : 0);
 const nowMs = () => Date.now();
 
-function ReturnBox({ v, D, pcOn }) {
+function ReturnBox({ v, D, pcOn, place }) {
+  const npOrder = !!place && placeOf(place) === "네이버페이";
   const [mountAt] = useState(() => Date.now());
   const [wait, setWait] = useState(null); // {kind: "info"|"create", at}
   const [npMsg, setNpMsg] = useState("");
@@ -1083,6 +1120,7 @@ function ReturnBox({ v, D, pcOn }) {
   const caps = D.worker?.caps || [];
   const oldPc = !caps.includes("csReturn");
   const npOld = info?.place === "네이버 페이" && !info.npay && info.want === "return" && !caps.includes("npReturn"); // 12/25 PC 가 예전 코드면 네이버페이를 막은 채로 읽어 온다
+  const npExOld = !!info?.npay && info.want === "exchange" && !caps.includes("npExch"); // 1/1 네이버페이 교환은 새 PC 코드부터
   const read = async (want) => {
     setWait({ kind: "info", at: nowMs() });
     await D.enqueue({ id: v.id, kind: "return_info", orderNo: v.orderNo, want });
@@ -1163,7 +1201,7 @@ function ReturnBox({ v, D, pcOn }) {
       {oldPc && <p className="mt-1 text-amber-800">사무실 PC 일꾼(PocloReels)이 예전 코드예요 — 다시 켜야 반품·교환 접수가 돼요.</p>}
       {waiting && (
         <p className="mt-1 text-stone-500">
-          {!pcOn ? "사무실 PC가 꺼져 있어요 — 켜지면 해요." : wait.kind === "create" ? (info?.npay ? "사무실 PC가 네이버페이센터에서 이 주문을 찾아 접수하는 중이에요(1~2분)." : "사무실 PC가 한 번 더 확인하고 카페24에 접수하는 중이에요(1분 안).") : "사무실 PC가 주문을 읽고 있어요(1분 안)."}
+          {!pcOn ? "사무실 PC가 꺼져 있어요 — 켜지면 해요." : wait.kind === "create" ? (info?.npay ? "사무실 PC가 네이버페이센터에서 이 주문을 찾아 접수하는 중이에요(1~2분)." : "사무실 PC가 한 번 더 확인하고 카페24에 접수하는 중이에요(1분 안).") : npOrder ? "사무실 PC가 네이버페이센터에서 이 주문을 찾고 있어요(1분쯤)." : "사무실 PC가 주문을 읽고 있어요(1분 안)."}
         </p>
       )}
       {info?.done && (
@@ -1182,7 +1220,9 @@ function ReturnBox({ v, D, pcOn }) {
             ))}
           </ul>
           <p className="mt-1 text-emerald-800">
-            {info.doneNpay
+            {info.doneNpay && info.doneKind === "exchange"
+              ? "수거는 네이버페이가 우체국택배로 자동 신청했어요. 새 상품은 아직 안 나갔어요 — 물건이 돌아오면 네이버페이센터 › 교환관리에서 [수거 완료처리] 하고, 새 상품을 보낸 뒤 [교환 재배송처리]를 해 주세요."
+              : info.doneNpay
               ? "수거는 네이버페이가 우체국택배로 자동 신청했어요. 돈은 안 움직였어요 — 물건이 돌아오면 CS 관리 › 반품·교환의 '네이버페이 반품'에서 완료 처리해요."
               : "돈은 안 움직였어요 — 환불은 CS 관리 › 반품·교환의 [환불 처리]에서 해요."}
           </p>
@@ -1216,17 +1256,19 @@ function ReturnBox({ v, D, pcOn }) {
       {fresh && !(waiting && wait.kind === "info") && (
         <div className="mt-2 space-y-1.5 text-stone-700">
           <div>
-            <OrderLink no={info.orderNo} /> · {info.place} · 결제 {(info.pays || []).join("+")}
+            <OrderLink no={info.orderNo} /> <PlaceTag place={info.place} /> · 결제 {(info.pays || []).join("+")}
           </div>
           {/* 12/23 세원 "반품이 된 건지 헷갈려" — 접수 끝난 주문을 또 누르면 초록 '접수 완료' 밑에 빨간 '접수 못 함'이 같이 떴다 */}
           {info.done && !more
             ? ((!info.ok && info.why) || info.error) && <p className="text-stone-500">{info.doneNpay ? "네이버페이" : "카페24"} {info.doneKind === "exchange" ? "교환" : "반품"}은 이미 접수됐어요 — 또 접수하지 않아도 돼요.</p>
-            : npOld
+            : npExOld
+              ? <p className="font-semibold text-amber-800">네이버페이 주문이에요 — 사무실 PC 일꾼(PocloReels)을 다시 켜면 여기서 바로 네이버페이에 교환 접수할 수 있어요.</p>
+              : npOld
               ? <p className="font-semibold text-amber-800">네이버페이 주문이에요 — 사무실 PC 일꾼(PocloReels)을 다시 켜면 여기서 바로 네이버페이에 반품 접수할 수 있어요.</p>
               : !info.ok && info.why && <p className="font-semibold text-rose-700">⚠ {info.why}</p>}
-          {info.warn && <p className="text-amber-800">⚠ {info.warn}</p>}
+          {info.warn && !npExOld && <p className="text-amber-800">⚠ {info.warn}</p>}
           {info.error && (!info.done || more) && <p className="font-semibold text-rose-700">{more ? "남은 상품 접수 못 함" : "접수 못 함"}: {info.error}</p>}
-          {info.ok && (!info.done || more) && (info.items || []).some((i) => i.can) && <ReturnForm key={info.at + info.want} info={info} v={v} busy={busy} onSubmit={create} onReread={() => read(info.want)} />}
+          {info.ok && !npExOld && (!info.done || more) && (info.items || []).some((i) => i.can) && <ReturnForm key={info.at + info.want} info={info} v={v} busy={busy} onSubmit={create} onReread={() => read(info.want)} />}
         </div>
       )}
     </section>
@@ -1433,9 +1475,8 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
   const [pick, setPick] = useState(() => Object.fromEntries((info.items || []).filter((i) => i.can).map((i) => [i.code, { on: true, qty: i.qty, to: "", parts: [{ on: false, to: "" }, { on: false, to: "" }] }])));
   const [reason, setReason] = useState(info.reasonKey || "change");
   const [note, setNote] = useState("");
-  const np = !!info.npay && !ex;
+  const np = !!info.npay;
   const [npEdit, setNpEdit] = useState(null); // 손님에게 보이는 글 — 안 고치면 사유에 맞는 기본 글
-  const npText = npEdit ?? npRetText(reason);
   const set = (code, p) => setPick((m) => ({ ...m, [code]: { ...m[code], ...p } }));
   const setPart = (code, k, p) => setPick((m) => ({ ...m, [code]: { ...m[code], parts: m[code].parts.map((x, j) => (j === k ? { ...x, ...p } : x)) } }));
   // 12/31 1+1 두 벌이 한 줄이면 색마다 따로 고른다 — 안 고른 색은 그대로 둔 조합 옵션으로 접수(카페24는 추가금이 같은 두 벌끼리만 바꿔 준다)
@@ -1452,15 +1493,23 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
     if (!to || to === i.variant) return "같은 옵션";
     return optsOf(i).find((o) => o.code === to)?.label || to;
   };
+  // 네이버 교환 창엔 바꿀 옵션 칸이 없어서 글에 'A → B'로 남긴다(교환관리에서 이걸 보고 새 상품을 보낸다)
+  const npTo = (i) => {
+    const t = two(i)
+      ? partsOf(i).map((p) => `${p.from} → ${p.to === p.from ? "같은 색 새 상품" : p.to || "?"}`).join(", ")
+      : `${i.option || "옵션 없음"} → ${toLabel(i) === "같은 옵션" ? "같은 옵션 새 상품" : pairs[i.code] ? toLabel(i).replace(" / 선택안함", "") : toLabel(i)}`;
+    return chosen.length > 1 ? `${cleanName(i.name)} ${t}` : t;
+  };
+  const npText = npEdit ?? npRetText(reason, ex, ex && !missTo ? chosen.map(npTo).join(" / ") : "");
   const submit = () => {
     const lines = chosen.map((i) => `${cleanName(i.name)} ${i.option || ""} ×${pick[i.code].qty}${two(i) ? ` → ${partText(partsOf(i))}${partsOf(i).length < 2 ? " (다른 한 벌은 손님이 그대로)" : ""}` : ex ? ` → ${toLabel(i)}` : ""}`).join("\n");
-    const head = ex ? "카페24에 교환 접수할까요?" : np ? "네이버페이에 반품 접수할까요?" : "카페24에 반품 접수할까요?";
+    const head = `${np ? "네이버페이" : "카페24"}에 ${ex ? "교환" : "반품"} 접수할까요?`;
     const tail = np
-      ? `손님에게 보이는 글: ${npText.trim()}\n\n※ 사무실 PC가 네이버페이센터에서 이 주문을 찾아 접수해요. 우체국택배가 배송받은 주소로 자동 수거 가요.\n※ 접수만 해요 — 돈은 안 움직여요.`
+      ? `손님에게 보이는 글: ${npText.trim()}\n\n※ 사무실 PC가 네이버페이센터에서 이 주문을 찾아 접수해요. 우체국택배가 배송받은 주소로 자동 수거 가요.\n※ ${ex ? "접수만 해요 — 새 상품은 물건이 돌아온 뒤 네이버페이센터 › 교환관리에서 따로 보내요." : "접수만 해요 — 돈은 안 움직여요."}`
       : ex
       ? "※ 접수만 해요. 카페24 교환엔 사유 칸이 없어서 사유는 ERP 반품·교환 칸 분류로만 남아요."
       : "※ 접수만 해요 — 돈은 안 움직여요. 수거는 [넥스트팩 수거 접수], 환불은 반품·교환 칸 [환불 처리]에서 따로 해요.";
-    if (!window.confirm(`${head}\n\n주문 ${info.orderNo} · ${v.customer || "손님"}\n${lines}\n사유: ${np ? NP_RET[reason] : retLabel(reason)}\n\n${tail}`)) return;
+    if (!window.confirm(`${head}\n\n주문 ${info.orderNo} · ${v.customer || "손님"}\n${lines}\n사유: ${np ? npReason(reason, ex) : retLabel(reason)}\n\n${tail}`)) return;
     onSubmit({ kind: ex ? "exchange_create" : "return_create", items: chosen.map((i) => ({ code: i.code, qty: pick[i.code].qty, to: ex && toOf(i) !== "same" ? toOf(i) : "", ...(two(i) ? { parts: partsOf(i) } : {}) })), reasonKey: reason, note: note.trim(), ...(np ? { npText: npText.trim() } : {}) });
   };
   return (
@@ -1553,7 +1602,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
         })}
       </ul>
       <div>
-        <div className="mb-1 text-stone-500">사유{ex ? " (ERP 분류만 — 카페24 교환엔 사유 칸이 없어요)" : np ? ` → 네이버페이엔 '${NP_RET[reason]}'(으)로 들어가요` : ""}</div>
+        <div className="mb-1 text-stone-500">사유{np ? ` → 네이버페이엔 '${npReason(reason, ex)}'(으)로 들어가요` : ex ? " (ERP 분류만 — 카페24 교환엔 사유 칸이 없어요)" : ""}</div>
         <div className="flex flex-wrap gap-1">
           {RET_REASONS.map(([k, label]) => (
             <button key={k} type="button" onClick={() => setReason(k)} className={"rounded-full px-2.5 py-1 " + (reason === k ? "bg-amber-700 font-semibold text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200")}>
@@ -1564,7 +1613,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
       </div>
       {np && (
         <label className="block">
-          <span className="mb-1 block text-stone-500">손님에게 보이는 글(네이버페이 반품 상세 사유)</span>
+          <span className="mb-1 block text-stone-500">손님에게 보이는 글(네이버페이 {ex ? "교환" : "반품"} 상세 사유)</span>
           <textarea value={npText} onChange={(e) => setNpEdit(e.target.value)} rows={2} maxLength={300} className="w-full rounded-md border border-stone-300 px-2 py-1" />
         </label>
       )}
@@ -1576,7 +1625,7 @@ function ReturnForm({ info, v, busy, onSubmit, onReread }) {
           다시 확인
         </button>
         <button type="button" onClick={submit} disabled={busy || !chosen.length || missTo || npPart || (np && !npText.trim())} className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white disabled:bg-stone-300">
-          {ex ? "이대로 교환 접수" : np ? "네이버페이에 반품 접수" : "이대로 반품 접수"}
+          {np ? `네이버페이에 ${ex ? "교환" : "반품"} 접수` : ex ? "이대로 교환 접수" : "이대로 반품 접수"}
         </button>
         {missTo && <span className="text-amber-800">바꿀 옵션을 골라 주세요</span>}
           {ex && !chosen.length && <span className="text-amber-800">교환할 상품(색)을 골라 주세요</span>}
@@ -1695,7 +1744,7 @@ function ClosingBox({ v, clo, D, auto, kakaoNext, onSkip, onOwn, onMsg, save }) 
 
 // ------------------------------------------------------------------ 문의 하나
 
-function Detail({ x, D, pcOn, onMsg, bare = false }) {
+function Detail({ x, D, pcOn, onMsg, places, bare = false }) {
   const [v, setV] = useState(x);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -1851,9 +1900,11 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
         <section className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
             {v.orderNo && <OrderLink no={v.orderNo} />}
+            {v.orderNo && <PlaceTag place={placeIn(v, v.orderNo, places)} />}
             {(v.order?.orders || []).slice(0, 3).map((o) => (
               <span key={o.id} className="inline-flex items-center gap-1.5">
                 {o.id && o.id !== v.orderNo && <OrderLink no={o.id} />}
+                {o.id && o.id !== v.orderNo && <PlaceTag place={placeIn(v, o.id, places)} />}
                 {[o.date, o.status, o.invoice && `송장 ${o.invoice}`].filter(Boolean).join(" · ")}
               </span>
             ))}
@@ -1909,7 +1960,7 @@ function Detail({ x, D, pcOn, onMsg, bare = false }) {
       {/* 11/11 세원 "강다인님은 취소 요청 없는 사람인데 왜 취소 요청이 있다고 뜨냐" — '주문 취소' 유형에만 */}
       {v.orderNo && fixType(v.type, threadOf(v).filter((m) => m.from === "them").map((m) => m.text).join(" ")) === "주문 취소" && <CancelBox v={v} D={D} pcOn={pcOn} />}
       {/* 12/15 세원 "CS관리에 반품 관련 내용오면 반품 or 교환 버튼 생기게 해줘. 주문 취소 건 처럼" */}
-      {v.orderNo && (RET_TYPES.includes(fixType(v.type)) || v.returnInfo?.orderNo === v.orderNo) && <ReturnBox v={v} D={D} pcOn={pcOn} />}
+      {v.orderNo && (RET_TYPES.includes(fixType(v.type)) || v.returnInfo?.orderNo === v.orderNo) && <ReturnBox v={v} D={D} pcOn={pcOn} place={placeIn(v, v.orderNo, places)} />}
       {/* 12/21 세원 "CS관리에서 만약 분할배송 문의가 오면 나눌 수 있게 버튼" — 이지어드민 합포 제외 */}
       {v.orderNo && /^\d{8}-\d{7}$/.test(v.orderNo) && (() => {
         const strong = SPLIT_RE.test(themText(v));
